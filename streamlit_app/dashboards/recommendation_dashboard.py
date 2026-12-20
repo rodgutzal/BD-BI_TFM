@@ -257,6 +257,13 @@ def build_neutral_mask(out, criterios, tabla: Optional[pd.DataFrame] = None) -> 
     return mascara
 
 
+# Sin ningún color fijo, a propósito: no hay config.toml y el tema (claro u oscuro) lo decide el sistema de quien abre la
+# app. Un fondo gris claro fijo salía como un recuadro blanco brillante sobre el tema oscuro, justo lo contrario de
+# atenuar. Un velo gris semitransparente se mezcla con lo que haya debajo, y `opacity` atenúa el texto respecto al color
+# del tema en vez de imponerle uno que puede quedar ilegible en uno de los dos.
+ESTILO_NEUTRAL = "background-color: rgba(128, 128, 128, 0.18); opacity: 0.6"
+
+
 def style_contributions(tabla: pd.DataFrame, mascara: pd.DataFrame):
     """La tabla de aportes con las celdas neutrales a la vista. Un neutral es `0,5 × peso`: un número que parece mérito
     y no lo es, y la tabla de resultados ya deja esos huecos en blanco. Aquí no se puede dejar en blanco (el aporte suma
@@ -267,7 +274,7 @@ def style_contributions(tabla: pd.DataFrame, mascara: pd.DataFrame):
         if filas:
             estilo = estilo.format("{:.3f} (neutral)", subset=pd.IndexSlice[filas, [columna]])
     return estilo.apply(
-        lambda _: mascara.map(lambda x: "color: #8a8a8a; background-color: #f0f0f0" if x else ""),
+        lambda _: mascara.map(lambda x: ESTILO_NEUTRAL if x else ""),
         axis=None,
     )
 

@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**60 archivos · 1341 funciones de test · 1597 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**60 archivos · 1342 funciones de test · 1598 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -58,7 +58,7 @@
 | [`tests/test_predictive_modeling_dashboard.py`](#teststest_predictive_modeling_dashboardpy) | 13 | 13 |
 | [`tests/test_predictive_modeling_ondemand.py`](#teststest_predictive_modeling_ondemandpy) | 6 | 6 |
 | [`tests/test_query_measurements_polyline.py`](#teststest_query_measurements_polylinepy) | 8 | 8 |
-| [`tests/test_recommendation_dashboard.py`](#teststest_recommendation_dashboardpy) | 36 | 36 |
+| [`tests/test_recommendation_dashboard.py`](#teststest_recommendation_dashboardpy) | 37 | 37 |
 | [`tests/test_recommendation_interpretacion_ui.py`](#teststest_recommendation_interpretacion_uipy) | 8 | 8 |
 | [`tests/test_recommendation_panorama_ui.py`](#teststest_recommendation_panorama_uipy) | 82 | 82+ |
 | [`tests/test_sectores.py`](#teststest_sectorespy) | 17 | 21+ |
@@ -1536,6 +1536,7 @@
 - `test_con_puntaje_cero_no_se_afirma_una_parte_del_total` — QA de Codex: una zona que queda la última en TODOS los criterios saca exactamente 0, y entonces dividir entre el puntaje para sacar el «% del total» no tiene sentido. `parte` queda en None y la pantalla lo dice con palabras.
 - `test_la_mascara_de_neutrales_marca_solo_los_aportes_sin_dato` — Marsaskala no tiene demografía: su aporte de población es 0,5 × peso y parece mérito. La máscara lo marca, y solo ese: tiene la misma forma que la tabla de aportes y deja en False Zona, Puntaje y lo que sí se midió.
 - `test_la_tabla_de_aportes_enseña_el_neutral_con_texto_y_color` — Solo el color no basta (no lo ve todo el mundo): la celda neutral lleva además «(neutral)», y las medidas no.
+- `test_el_estilo_neutral_no_lleva_ningun_color_fijo_que_presuponga_un_tema` — Regresión de la revisión en el navegador: el neutral llevaba `#f0f0f0` de fondo, que sobre el tema oscuro (`rgb(14, 17, 23)`) sale como un recuadro blanco brillante. No hay config.toml, así que el tema lo decide el sistema de quien abre la app: el estilo no puede llevar ningún color absoluto (hex, rgb sin transparencia ni nombre), solo un velo semitransparente y `opacity`. Los tests de AppTest no ven el color, por eso se vigila aquí.
 - `test_la_cabecera_del_aporte_lleva_el_peso_que_trae_la_columna_y_no_uno_recalculado` — Hallazgo 2 del code-review: `peso_<clave>` no lo leía nadie. La cabecera «Etiqueta (peso 0.30)» deja ver «peso × normalizado = aporte» sin columna extra, y el peso sale de `peso_<clave>`: si esa columna dice otra cosa, la cabecera la sigue (un recálculo desde los pesos por defecto no lo haría).
 - `test_la_mascara_se_alinea_con_la_tabla_por_zona_aunque_cambie_el_orden` — Hallazgo 3 del code-review: la máscara reconstruía la tabla y la alineación fila a fila era una coincidencia. Ahora recibe la tabla y alinea por nombre de zona: con la tabla reordenada, cada celda marcada sigue siendo la de la zona que su fila nombra. Con la alineación posicional antigua este test falla.
 - `test_la_pantalla_del_desglose_pinta_la_cabecera_con_peso_y_marca_la_celda_neutral` — De punta a punta: la tabla que llega a la pantalla trae el peso en la cabecera y la celda neutral sigue marcada (la máscara indexa por la misma cabecera, no por la etiqueta pelada).
