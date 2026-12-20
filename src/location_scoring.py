@@ -248,7 +248,10 @@ def score_zones(features: pd.DataFrame, weights: Optional[Dict[str, float]] = No
     un criterio que esta tabla no puede puntuar es un error: callarlo daría un puntaje que no es el que se pidió.
 
     Añade, por cada criterio puntuado, `<clave>_norm` (0-1, ya orientado) y `aporte_<clave>` (peso × normalizado), para
-    que la pantalla pueda enseñar de dónde sale cada puntaje en vez de un número suelto."""
+    que la pantalla pueda enseñar de dónde sale cada puntaje en vez de un número suelto. Añade también `peso_<clave>`:
+    el peso efectivo (tras renormalizar y quitar los criterios sin datos), constante en todas las filas, de modo que
+    `aporte_<clave> = peso_<clave> × <clave>_norm` (con 0,5 donde falta el dato) se pueda comprobar leyendo solo el
+    resultado."""
     disponibles = criterios_disponibles(features)
     if weights is None:
         weights = pesos_por_defecto(disponibles)
@@ -281,6 +284,10 @@ def score_zones(features: pd.DataFrame, weights: Optional[Dict[str, float]] = No
         df[f"{clave}_norm"] = norm
         # «No lo sabemos» entra como neutral (0.5), no como el peor caso: una zona sin dato no debe hundirse por eso.
         df[f"aporte_{clave}"] = peso * norm.fillna(0.5)
+        # El peso que de verdad se usó (ya renormalizado y sin los criterios omitidos), no el que se pidió: es constante
+        # en las filas, igual que `criterios_puntuados`, pero así el resultado se explica solo, sin que quien lo lea
+        # tenga que reconstruir los pesos que se pasaron.
+        df[f"peso_{clave}"] = peso
         df["score"] = df["score"] + df[f"aporte_{clave}"]
     # Cuántos de los criterios puntuados tenían dato real para esa zona, para avisar si un puntaje se apoya en menos
     # información que otro.

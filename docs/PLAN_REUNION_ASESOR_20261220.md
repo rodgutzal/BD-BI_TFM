@@ -1,0 +1,328 @@
+# Plan de trabajo a partir de la reunión con el asesor (20-dic-2026)
+
+Este documento convierte los puntos de la reunión en un plan ejecutable. Para cada bloque dice **qué pidió el asesor**, **qué hay hoy de verdad en el código** (verificado, con rutas y líneas), **los pasos**, **lo que cada cambio arrastra** y una **estimación** de esfuerzo.
+
+Las estimaciones son eso, estimaciones; no están probadas. El estado del código sí está verificado contra el repositorio en `a7a83f2`.
+
+---
+
+## 0. Tres hallazgos que cambian cómo hay que leer la lista del asesor
+
+Antes del plan, porque condicionan tres de sus puntos.
+
+### 0.1 No hay ninguna red neuronal en el recomendador
+
+El asesor pide «revisar la red neuronal», «ver si se puede cambiar por un árbol de decisión» y «analizar qué tanto compensa la red neuronal contra los árboles». **El recomendador de ubicación no usa ninguna red neuronal, ni ningún árbol, ni ningún modelo entrenado.**
+
+Decide con una **suma ponderada de seis criterios** sobre las siete zonas (`src/location_scoring.py:283-284`):
+
+```python
+df[f"aporte_{clave}"] = peso * norm.fillna(0.5)
+df["score"] = df["score"] + df[f"aporte_{clave}"]
+```
+
+Pesos de fábrica (`location_scoring.py:69-125`), ajustables por el usuario con deslizadores: demanda 0,30 · competencia 0,25 · accesibilidad 0,20 · mercado 0,10 · proveedores 0,10 · diversidad 0,05. Cada criterio se normaliza min-max entre las siete zonas, y lo que es «menos es mejor» se invierte con `1 - norm`.
+
+Es un **MCDA** (análisis multicriterio) clásico, no aprendizaje automático. La propia pantalla lo dice (`recommendation_dashboard.py:547-550`).
+
+Dónde sí hay redes neuronales, y por qué no cuentan:
+
+| Dónde | Qué es | Estado |
+|---|---|---|
+| `src/ml/models.py:111` | `MLPRegressor(32,16)`, 3 semillas promediadas | **Candidato de validación**, no está en la app. Solo lo usan `src/ml/validation.py` y `tools/validate_location_model.py` |
+| `src/ml/text_training.py:76` | `MLPClassifier(64,)` | Solo se evalúa. El modelo que se guardó es TF-IDF + regresión logística, y el manifiesto dice `adoptado: false` |
+
+**Implicación, y es la más importante de todo el documento:** hay que aclarar esto con el asesor antes de trabajar. Caben dos lecturas y llevan a planes distintos:
+
+- **(a) Malentendido.** Cree que el recomendador usa una red neuronal porque el TFM es de analítica. Entonces la respuesta no es cambiar nada: es **explicar mejor** cómo decide, que es justo su primer punto.
+- **(b) Propuesta de fondo.** Quiere que el recomendador *deje de ser* una fórmula escrita a mano y pase a ser un modelo aprendido. Eso es un cambio de método con un problema serio detrás: **no hay variable objetivo**. No existe un conjunto de «ubicaciones buenas y malas» etiquetado con el que entrenar. Es exactamente el muro contra el que ya chocó la fase 4 del riesgo de cierre (AUC 0,52, no utilizable, `docs/DISENO_ML_RECOMENDACION.md` §3.M).
+
+Mi recomendación: llevarle el bloque 1 (el desglose) y el bloque 2 (el árbol medido) a la vez. El primero responde al «cómo decide» sin inventar nada; el segundo responde al «red contra árbol» con una medición real.
+
+### 0.2 El problema de los puntos en el mar ya está medio resuelto
+
+El asesor pasó un enlace de *point-in-polygon* con GeoJSON y Shapely. La técnica es la correcta, y **ya la tenemos implementada**: `src/ml/places.py` hace ray casting propio (`_dentro_de_anillo`, `contained_mask`) contra los polígonos de las localidades de OSM (`admin_level=8`), y ya clasifica cada celda como *dentro*, *cercana* (centro en el mar pero borde a ≤250 m) o vacía.
+
+Lo que falta no es la geometría: es que **ese resultado solo rotula la celda, no la filtra**. Detalle en el bloque 3.
+
+### 0.3 Plotly 6.7 ha dejado obsoletos los trazos que usamos
+
+Comprobado en el entorno del proyecto:
+
+```
+plotly 6.7.0
+DeprecationWarning: *scattermapbox* is deprecated! Use *scattermap* instead.
+```
+
+Los seis mapas del proyecto usan `go.Scattermapbox`. `go.Scattermap` y `go.Choroplethmap` ya existen (MapLibre). Esto atraviesa todos los puntos de mapas del asesor: conviene migrar **una vez**, al principio del bloque 3, y no arrastrar la deuda en cada cambio.
+
+---
+
+## Bloque 1 — Desglose y justificación de la recomendación
+
+> *«buscar dar el desglose más amplio para que el cliente lo pueda tomar, mejorar la justificación del porqué se seleccionó el lugar»* · *«cómo toma la decisión»*
+
+### Lo que hay
+
+**Corrección (20-dic-2026).** La primera versión de este bloque decía que el desglose «se calcula y se tira» y que «hoy no se muestra». **Es falso**, y se comprobó contra el código: el commit `8bb10f0` («Ajustes: registro de criterios, filtro de zonas y desglose de aportacion»), ya en `develop`, construyó buena parte de lo que este bloque proponía. Lo que sigue es el estado verificado.
+
+Ya está hecho:
+
+| Qué | Dónde |
+|---|---|
+| **Tabla de resultados con desglose:** valor crudo (población, locales, minutos) + normalizado 0-1 ya orientado + «Datos completos (de N)»; una zona sin dato queda en blanco (`na_rep="sin dato"`) | `recommendation_dashboard.py:240-283` |
+| **Tabla de aportes** en el desplegable «🔍 De dónde sale cada puntaje»: peso × normalizado por criterio, y la fila suma el puntaje | `:205-227` |
+| **Frase de justificación generada** de los `aporte_*`: «Lo que más pesa en ese puntaje: **demanda** 0,300 (41 %) · …», ordenada por aporte y con la parte del total | `build_summary:290-331`, `render_summary:356-360` |
+| **El `fillna(0.5)` hecho explícito:** aviso por zona nombrando los factores sin dato y diciendo que «suma al puntaje sin ser mérito», más un aviso global | `:361-366`, `:638-639` |
+| **Las columnas `<clave>_norm`** se exponen junto a los aportes, así que el normalizado es visible, no solo el aporte | `location_scoring.py:281` |
+| **Trazabilidad de la celda, explicada:** la pantalla dice que el puntaje es de la zona y que las celdas salen de las lentes (conteos de OSM), no de una predicción | `:384-388` |
+
+### Lo que falta de verdad
+
+0. **Está escondido.** La tabla de aportes vive en `st.expander("🔍 De dónde sale cada puntaje")` **sin `expanded=True`** (`:218`), así que la pantalla lo muestra **plegado**: hay que saber que está ahí y hacer clic. Es la hipótesis más probable de por qué el asesor pidió «dar el desglose más amplio» sobre algo que ya existe. Abrirlo por defecto es un parámetro, y es el cambio de mayor retorno de todo el bloque.
+1. **Comparación contra la segunda zona.** El resumen describe a la ganadora en aislamiento. Nada dice «gana sobre Birkirkara por demanda y accesibilidad, y pierde en competencia». La pregunta del cliente no es «¿por qué esta?» sino **«¿por qué esta y no aquella?»**, y hoy tiene que deducirla comparando filas de una tabla.
+2. **Ningún gráfico.** Todo el desglose es tabular. No hay `go.Waterfall` ni barras apiladas en el proyecto (los `go.Bar` existentes son de una sola serie). Unas barras apiladas de los aportes, ganadora contra segunda, se leen de un vistazo.
+3. **Análisis de sensibilidad de los pesos.** No existe nada. ¿Cuánto hay que mover un peso para que cambie la ganadora? Un barrido que diga «la recomendación se mantiene mientras el peso de demanda esté entre 0,18 y 0,52». **Es lo que convierte una recomendación en una recomendación defendible**, y es ahora el grueso del bloque. Decisión de diseño: al mover un peso, los demás se **reescalan proporcionalmente** para que sigan sumando 1,00; dejarlos fijos rompería la suma y los puntajes dejarían de ser comparables.
+4. **La tabla de aportes no marca los neutrales.** La de resultados deja la celda en blanco cuando falta el dato; la de aportes enseña `0,5 × peso`, un número que parece mérito. El aviso está en el resumen, pero no en la celda donde se mira el número.
+5. **El peso usado no viaja en el resultado** (`score_zones` no guarda una columna por peso), así que la tabla no puede enseñar «peso» y «aporte» lado a lado, que es lo que haría evidente la aritmética.
+
+### Lo que arrastra
+
+- Solo UI y presentación: **no cambia ninguna decisión ya medida**, así que no toca el protocolo de preregistro.
+- El punto 3 (sensibilidad) es un cálculo nuevo; conviene precalcularlo (ver bloque 4) si resulta lento.
+- Queda fuera, como bloque aparte: **darle a la celda un puntaje propio**. Hoy las celdas se ordenan por conteos de POIs, no por un puntaje (`panorama_section.py:422-425`), y la pantalla lo admite. Pasar de explicarlo a arreglarlo tiene fondo metodológico (¿con qué criterio se puntúa una celda, y cómo se defiende?) y no cabe en un PR de presentación.
+
+**Estimación:** media sesión para los puntos 1, 2, 4 y 5; una sesión para el 3. Era de 1-2 sesiones antes de descubrir que la mitad ya estaba hecha.
+
+---
+
+## Bloque 2 — Red neuronal contra árbol de decisión, medido
+
+> *«revisar red neuronal y cómo se prepara»* · *«buscar si se puede cambiar la red neuronal con un árbol de decisión»* · *«analizar qué tanto compensa»* · *«qué hace el modelo, entradas vs salidas»*
+
+### Lo que hay
+
+El único sitio donde la comparación tiene sentido es el **modelo de oferta esperada** de `src/ml/models.py`, que ya enfrenta dos candidatos contra líneas base:
+
+| | Qué es | Dónde |
+|---|---|---|
+| Candidato 1 | `HistGradientBoostingRegressor`, pérdida de Poisson | `models.py:88` |
+| Candidato 2 | `MLPRegressor(32,16)`, 3 semillas | `models.py:111` |
+| Líneas base | media · solo distancia · solo población · solo densidad | `models.py:37` |
+
+- **Entradas:** conteos de POIs de contexto de OSM por celda y su vecindad (anillos 1,0 / 0,5 / 0,25).
+- **Salida:** `log(1 + conteo)` de oferta esperada de la celda.
+- **Decisión:** `src/ml/validation.py:183-211`, `decide()`, con bootstrap por bloques contra la mejor línea base.
+
+**Y aquí está la buena noticia: la infraestructura de comparación ya existe y está probada** (`tests/test_ml_validation.py`), y la usan cuatro herramientas de validación. Añadir un árbol es añadir un candidato más con la misma interfaz `fit_predict` (`models.py:126-151`).
+
+### Pasos
+
+1. **Documentar primero lo que ya hay.** Una ficha por modelo: entradas, salida, algoritmo, dónde vive el artefacto, qué pantalla lo consume. El asesor pide literalmente «qué hace el modelo, entradas vs salidas», y hoy esa ficha no existe en ningún sitio. Esto va al documento de diseño y a la memoria.
+2. **Preregistrar la comparación**, antes de ejecutarla y antes de mirar nada. Candidatos (`arbol`, `boosting`, `mlp`), líneas base, métrica, regla de decisión y criterio de empate. Commit del protocolo **antes** de tocar los datos. Es el procedimiento que ya sigue el proyecto (§3.M, §3.L3) y es lo que hace defendible el resultado.
+3. **Añadir `DecisionTreeRegressor` como tercer candidato**, con profundidad máxima acotada y elegida por validación cruzada dentro del entrenamiento, nunca mirando el conjunto de prueba.
+4. **Ejecutar la comparación una sola vez** y publicar la tabla: cada candidato contra la mejor línea base, con intervalos de confianza.
+5. **Añadir el argumento que al asesor le importa de verdad: la interpretabilidad.** Dibujar el árbol (ya hay `plot_tree` en el proyecto, `predictive_modeling_dashboard.py:45`) y sus reglas. Un árbol que pierde por poco pero se puede *leer* puede ser la mejor elección para un TFM cuyo producto es una recomendación que hay que justificar ante un cliente. Esto conecta directamente con el bloque 1.
+6. **Escribir la conclusión en los dos sentidos posibles**, decida lo que decida la medición. Si el árbol pierde, el TFM dice por qué y cuánto. Si gana, se adopta.
+
+### Lo que arrastra
+
+- **Este es un experimento con regla preregistrada**, como la fase 4. Eso significa: protocolo commiteado antes, datos congelados antes, ejecución única, y el resultado se acepta sea el que sea. El proyecto ya tiene dos resultados negativos publicados con este método, y es una de sus mayores fortalezas: no se puede empezar a probar árboles hasta ver cuál sale bien.
+- No toca la pantalla de recomendación, porque allí no hay ningún modelo que sustituir. Hay que decírselo al asesor con claridad.
+- Si el árbol se adopta, cambia `data/ml/` y su manifiesto con sha256.
+
+**Estimación:** 2-3 sesiones, de las cuales una es solo escribir el protocolo y la ficha de modelos.
+
+---
+
+## Bloque 3 — Geometría: mar, polígonos y mapas por capas
+
+> *«analizar el link del geo-json, puede resolver el problema de los puntos en el mar, comparar las lentes con los polígonos para quitar los que están en el mar»* · *«buscar mapas con capas: mapa de calor, pines, coroplético para polígonos»* · *«mapa de color por porcentaje de ajuste del área seleccionada, poner las celdas en cuadros con colores»*
+
+### Lo que hay
+
+- **Las celdas se dibujan como puntos en su centro**, no como cuadros. La geometría de las cuatro esquinas **ya existe** (`src/ml/grid.py:68-72`, `cell_bounds`) pero solo se usa para contornear la celda elegida (`panorama_section.py:133-136`).
+- **El filtro actual de mar es indirecto:** `grid.active_mask` (`grid.py:116-124`) da por activa la celda que tenga al menos un POI en ella o en sus ocho vecinas. Su docstring dice que sirve «para dejar fuera el mar», y funciona a medias: 1.139 celdas activas de 2.295.
+- **El filtro bueno ya está escrito pero no se usa para filtrar:** `src/ml/places.py` hace ray casting contra los polígonos `admin_level=8` de OSM y clasifica cada celda en *dentro* / *cercana* / vacía. Hoy eso **solo rotula**.
+- **No hay ninguna dependencia geoespacial** (`shapely`, `geopandas`, `fiona`, `pyproj`) en ningún `requirements*.txt`.
+- Los colores son escalas continuas con rango automático: `YlOrRd` para lentes, `RdBu_r` con `cmid=0` para la brecha, `RdYlGn` para el puntaje de zonas.
+
+### Pasos
+
+1. **Migrar de `*mapbox` a `*map`** (hallazgo 0.3), en los seis mapas, antes de tocar nada más. Cambio mecánico, con los tests de UI existentes como red.
+2. **Decidir la fuente de los polígonos de costa**, y es una decisión con consecuencias:
+   - **Opción A — reutilizar lo que ya tenemos.** Los polígonos `admin_level=8` que ya descarga `tools/build_cell_places.py`. Coste casi nulo, sin dependencias nuevas, ya probado. Limitación: las fronteras administrativas no siempre siguen la costa exactamente.
+   - **Opción B — GeoJSON de costa de verdad** (`natural=coastline` de OSM, o el GeoJSON que el asesor tenga en mente). Más preciso, pero hay que versionar el archivo y **declararlo en `docs/DATOS_Y_LICENCIAS.md`**, porque OSM es ODbL con *share-alike*.
+   - Mi recomendación: **A primero**, porque mide el tamaño real del problema sin coste. Si quedan celdas en el mar que importen, entonces B.
+   - Sobre Shapely: el enlace del asesor la propone y es la herramienta estándar, pero **ya tenemos ray casting propio que hace lo mismo**. Añadir la dependencia solo se justifica si pasamos a operaciones que no sabemos hacer (intersecciones, áreas, *buffers*). Si se añade, va a `requirements.txt` con versión fijada, como el resto.
+3. **Convertir `places` en filtro, no solo en etiqueta.** Decidir explícitamente qué pasa con las celdas *cercanas* (centro en el mar, borde en tierra): ¿entran, salen, o se marcan en el mapa? Hay que escribirlo, porque cambia el conteo de celdas activas.
+4. **Medir el impacto antes de aplicarlo.** Cuántas de las 1.139 celdas activas caen fuera de tierra, y si alguna aparecía recomendada. **Esto puede cambiar resultados ya publicados** (ver «lo que arrastra»).
+5. **Coroplético de celdas.** Generar un GeoJSON de las 1.139 celdas desde `cell_bounds` y pasar a `go.Choroplethmap`. Es barato: la geometría ya existe y son pocas celdas.
+6. **Mapa por capas, con conmutador:** pines (POIs por categoría, ya existe), mapa de calor (`go.Densitymap`, nuevo), coroplético de celdas (paso 5), rutas coloreadas por retraso (ya existe). Que el usuario encienda y apague capas.
+7. **Mapa de ajuste por porcentaje**, que es lo que el asesor pide al final: colorear cada celda por su **percentil de ajuste** al negocio buscado, no por el valor bruto. Ojo: hoy los mapas pintan el valor bruto y los percentiles solo se usan en el filtro de oportunidad (`panorama_view.py:194-196`). Pintar por percentil es más legible porque los valores extremos dejan de comprimir la escala, y permite ver de un vistazo **otras zonas potenciales**, que es exactamente lo que pidió.
+
+### Lo que arrastra
+
+- **El punto 4 es delicado.** Si el filtro de costa cambia qué celdas están activas, cambian los conteos, y con ellos `data/ml/cell_counts.csv`, `panorama.csv` y sus manifiestos con sha256. Peor: **puede cambiar números ya publicados en la memoria**. Hay que medirlo primero y decidir conscientemente si se republica (y se declara el cambio, como se hizo con la brecha de oferta) o se deja como limitación documentada.
+- Un GeoJSON nuevo versionado es un dato de terceros: va a `docs/DATOS_Y_LICENCIAS.md` con su licencia y atribución. El repositorio es público.
+- La migración a `*map` toca los tests de UI que afirman sobre `layout.mapbox` (`tests/test_recommendation_panorama_ui.py:189-201, 711-714`).
+
+**Estimación:** 3-4 sesiones. La migración y el coroplético son mecánicos; el filtro de costa es el que requiere criterio.
+
+---
+
+## Bloque 4 — Guardar las predicciones para que la visualización vaya rápida
+
+> *«guardar los predicts de la red para que sea más rápida la visualización (archivo pickle)»*
+
+### Lo que hay
+
+| Qué se recalcula | Dónde | Caché |
+|---|---|---|
+| Puntaje de las 7 zonas | `recommendation_dashboard.py:75-79` | `@st.cache_data(ttl=60)` — se rehace cada minuto |
+| Competencia por zona | `location_scoring.py:175-189` | **Ninguna.** Recorre POIs con `pois.apply(haversine)` |
+| Vista de celdas | `panorama_section.py:431` → `pv.compute_view` | **Ninguna.** Recalcula las lentes en cada rerun |
+| Modelado predictivo | `predictive_modeling_dashboard.py` | Se entrena al pulsar un botón; tarda minutos |
+
+### Pasos
+
+1. **Medir antes de optimizar.** Cronometrar cada paso del render con la base real. Sin esto se optimiza lo que no duele. El propio proyecto ya tiene el precedente: el diagnóstico de Analyst midió 82 s y ~9 min en Docker, y por eso se arregló lo correcto.
+2. **Cachear `compute_view`** con clave en el hash del perfil de negocio. Es la ganancia más probable y la más barata.
+3. **Precalcular la competencia por zona**, que es el `apply` de haversine sobre todos los POIs. Sale a una tabla.
+4. **Para el modelado predictivo, artefacto en disco con manifiesto**, siguiendo el patrón que el proyecto ya usa en `data/ml/panorama.csv` y `text_classifier_manifest.json`: archivo + sha256 + procedencia + fecha.
+5. **Sobre pickle, que es lo que sugiere el asesor:** funciona, pero el proyecto deliberadamente **no** lo usa para los artefactos publicados. `text_classifier.json` es JSON con inferencia en numpy puro justamente para no depender de scikit-learn en el dashboard y para que el artefacto sea legible y verificable. Un pickle es opaco, frágil entre versiones de biblioteca y **ejecuta código al cargarse**, lo que en un repositorio público es un riesgo real. Recomiendo **CSV/JSON con manifiesto** para lo publicado, y reservar pickle para caché local descartable (`models/*.pkl`, que ya está en `.gitignore`). Merece la pena explicárselo al asesor: es un argumento de reproducibilidad, que es la columna vertebral del TFM.
+
+### Lo que arrastra
+
+- Precalcular congela: hay que decir **con qué datos y en qué fecha** se calculó, o la pantalla miente sin avisar. De ahí el manifiesto.
+- Si se precalcula el puntaje, los deslizadores de pesos dejan de poder mover cualquier cosa en vivo. Hay que precalcular los **componentes** (los `aporte_*` normalizados), no el puntaje final, para que el usuario siga pudiendo ajustar pesos. Detalle fácil de pasar por alto y que rompería el bloque 1.
+
+**Estimación:** 1-2 sesiones, dependiendo de lo que diga la medición del paso 1.
+
+---
+
+## Bloque 5 — Analítica: velocidad, tiempo, geografía, PCA y clusters
+
+> *«buscar correlacionar velocidad, tiempo, geo»* · *«entender y explicar modelos mostrados»* · *«pensar en plots por cluster aparte del PCA»* · *«para el PCA definir qué es PC1 y PC2»* · *«más plots de analítica»*
+
+### Lo que hay
+
+- **No existe ninguna pantalla que cruce velocidad o tiempo con el mapa.** Velocidad y tiempo solo entran en el clustering por corredor (`predictive_modeling_dashboard.py:546-548`), que **no tiene mapa**. Lo único geo-temporal es el color de las rutas por retraso de la última hora, que es estado actual, no correlación.
+- **El PCA no se explica.** `PCA(n_components=2)` sobre cuatro variables estandarizadas (distancia media, duración media, velocidad media, % alta demora). Los ejes se rotulan «PC1» y «PC2» y nada más: **no se muestra varianza explicada ni las cargas**. Lo confirmé con una búsqueda de «varianza|explicad|explained»: sin resultados.
+- **Solo hay el plano PC1-PC2.** No hay ninguna gráfica por cluster.
+- **k se elige a dedo**, con un deslizador de 2 a 6 (por defecto 3). Hay método del codo, pero no silueta ni criterio automático.
+
+### Pasos
+
+1. **Nombrar PC1 y PC2, que es lo que pidió.** Mostrar las **cargas** (cuánto pesa cada variable original en cada componente) y la **varianza explicada** de cada eje. Con cuatro variables la interpretación suele salir sola: lo normal es que PC1 sea un eje «corredor largo y lento contra corto y rápido» y PC2 separe la congestión. **Hay que mirarlo, no suponerlo**, y luego rotular los ejes con el nombre interpretado además de «PC1».
+2. **Gráficas por cluster:** perfil de cada grupo (barras de las medias estandarizadas por variable, que es lo que de verdad explica qué es cada cluster), tamaño de cada grupo, y la lista de corredores que caen en cada uno. Esto responde mejor que el plano PCA a «qué son estos grupos».
+3. **Silueta junto al codo**, para que la elección de k tenga un argumento y no solo un deslizador.
+4. **Velocidad / tiempo / geografía, que es un bloque nuevo:**
+   - Mapa de las rutas coloreadas por **velocidad media** (hoy es por retraso de la última hora).
+   - Mapa de calor **hora × día** de velocidad, por corredor.
+   - **Correlación entre la congestión de un corredor y las características de las celdas que atraviesa.** Esto es lo más interesante del bloque y lo que conecta las dos mitades del TFM (la de movilidad y la de ubicación): ¿las zonas con más POIs son las más congestionadas? Sería el primer puente real entre ambas.
+   - Aviso: hay que mirar la correlación con cuidado y no venderla como causa. El proyecto ya se dio ese golpe con la temperatura (el efecto de −1,00 min resultó ser confusión por la ruta; `tools/analyze_weather_effect.py`).
+5. **Explicar los modelos que ya se muestran.** La pantalla de Modelado Predictivo enseña ROC, importancia de variables, real contra predicho, SARIMA y el codo, sin decir qué significan. Añadir texto corto por gráfica: qué mide, cómo se lee y qué sería un mal resultado.
+
+### Lo que arrastra
+
+- Son añadidos de análisis y presentación: no tocan ninguna decisión medida.
+- El punto 4 tercera viñeta es **análisis nuevo**: si va a la memoria como hallazgo, necesita su protocolo y sus límites declarados, igual que los anteriores.
+
+**Estimación:** 2-3 sesiones. Los puntos 1-3 son una sesión corta; el 4 es el grueso.
+
+---
+
+## Bloque 6 — Replicabilidad en otra ciudad
+
+> *«contemplar la posibilidad de replicarse en cualquier ciudad»* · *«posibilidad de escalabilidad»* · *«ver si se puede mover a otras ciudades»*
+
+### Lo que hay: inventario honesto de ataduras a Malta
+
+| Dónde | Qué está atado |
+|---|---|
+| `src/locations.py:23-52` | 7 localidades y 12 rutas con lat/lon fijas |
+| `src/ml/grid.py:21-22` | Extensión de la rejilla escrita a mano (35,840-35,940 N; 14,440-14,580 E) → 45×51 = 2.295 celdas |
+| `src/ml/places.py:37` | `NIVEL_LOCALIDAD = 8`, que es el nivel de los consejos locales malteses |
+| `src/location_scoring.py:44` | `FOOD_DRINK_OSM_COVERAGE = 0.611`, **medido solo en Malta** |
+| `src/demographics_extraction.py:340` | `country/MLT` por defecto |
+| `src/foursquare_client.py:119-160` | Categorías «ajustadas para Malta» |
+| `src/business_type_classifier.py`, `src/sectores.py` | Palabras clave y catálogo en español |
+| Dashboards | Zoom fijo y textos con «Malta» |
+
+**No hay ningún archivo de configuración de ciudad.** `src/config.py` solo tiene claves de API y la conexión a la base.
+
+### El coste real, dicho sin adornos
+
+**El código es la parte barata.** Cambiar esas constantes es del orden de un día. Lo que pesa es otra cosa:
+
+1. **El histórico de tráfico no se puede retroactivar.** Son meses de recolección cada 15/27 minutos. Para otra ciudad hay que empezar de cero y esperar. Esto no se acelera con dinero ni con código.
+2. **Hay que regenerar todo `data/ml/`** y Overpass obliga a pausas de 12 s entre trozos.
+3. **No hay ninguna evidencia de transferencia.** El sistema no se ha validado nunca fuera de Malta. `FOOD_DRINK_OSM_COVERAGE = 0.611` es el ejemplo perfecto: es una corrección medida en Malta, y en otra ciudad sería otro número desconocido.
+
+### Pasos
+
+1. **Escribir la sección «Replicabilidad» de la memoria**, con la tabla de arriba y la distinción entre coste de código y coste de datos. **Este es el entregable que el asesor realmente necesita**, y es el que más valor tiene: un análisis honesto de escalabilidad vale más en un TFM que una implementación a medias.
+2. **Extraer una configuración de ciudad** (`src/city_config.py` o un YAML): localidades, rutas, extensión de la rejilla, nivel administrativo, país de Data Commons, idioma. Refactor mecánico con la suite como red.
+3. **Marcar las constantes calibradas** que *no* son configuración sino medición local, `FOOD_DRINK_OSM_COVERAGE` la primera, para que nadie las copie a otra ciudad pensando que son universales.
+4. **Opcional, si queda tiempo: una prueba de humo en otra ciudad.** Elegir una con buena cobertura de OSM, generar solo la rejilla y las lentes (que no necesitan histórico de tráfico) y enseñar que el panorama se construye. **No** prometería el recomendador completo: sin histórico de tráfico no hay accesibilidad, y sin accesibilidad falta uno de los seis criterios.
+
+### Lo que arrastra
+
+- El paso 2 toca 14 módulos y unas 15 pruebas. Es mecánico pero amplio: merece su propio PR, sin mezclar.
+- El paso 4 es el único que consume datos externos y tiempo real.
+
+**Estimación:** paso 1, media sesión (y es el de mayor retorno). Paso 2, 2 sesiones. Paso 4, incierto; depende de la ciudad.
+
+---
+
+## Bloque 7 — Web scraping de páginas de alquiler
+
+> *«explorar la posibilidad de web scraping de páginas de alquiler»*
+
+**El dato sería valioso:** hoy el recomendador no sabe nada del **coste** del local. Una recomendación de ubicación que ignora el precio del alquiler es una recomendación incompleta, y el cliente lo va a notar. Añadir precio por m² por zona sería el séptimo criterio, y probablemente uno de los más pesados.
+
+**Pero hay que mirarlo con los ojos abiertos**, y este proyecto ya tiene cicatrices de esto: hubo que reescribir el historial de git por los datos de TomTom, cuyos términos prohíben almacenar y redistribuir resultados.
+
+### Pasos
+
+1. **Primero los términos, después el código.** Leer los términos de uso y el `robots.txt` de cada portal candidato. Si prohíben el scraping o la redistribución, se acabó: **el repositorio es público**, así que no se puede versionar lo que no se puede republicar.
+2. **Buscar antes una fuente abierta.** Datos oficiales de vivienda de Malta, el NSO, Eurostat, o un portal con API y términos claros. Mucho más barato y sin riesgo legal.
+3. **Si se hace scraping:** respetar `robots.txt`, limitar la frecuencia, identificarse, y versionar **solo agregados** (mediana de precio por zona), nunca los anuncios en bruto. Un agregado estadístico está en una posición legal muy distinta a una copia de la base de datos ajena.
+4. **Declararlo en `docs/DATOS_Y_LICENCIAS.md`** con su origen y condiciones, como todo lo demás.
+5. **Integrarlo como séptimo criterio** del MCDA, con su peso, invertido (menos alquiler es mejor).
+
+### Lo que arrastra
+
+- **Riesgo legal real**, y el precedente de TomTom en este mismo proyecto demuestra que no es teórico.
+- Un séptimo criterio cambia los pesos de fábrica, que suman 1,00. Hay que rebalancear y decir por qué.
+
+**Estimación:** paso 1-2, media sesión de investigación, **antes de escribir una línea de código**. El resto depende por completo de lo que se encuentre.
+
+---
+
+## Orden propuesto
+
+No es el orden de la lista del asesor: es el orden que maximiza lo que se puede enseñar en la próxima reunión.
+
+| # | Bloque | Por qué aquí |
+|---|---|---|
+| 1 | **Aclarar el malentendido de la red neuronal** (§0.1) | Condiciona los bloques 2 y 5. Una conversación, no código |
+| 2 | **Bloque 1: lo que falta del desglose** | La mitad ya está hecha (`8bb10f0`); quedan la comparación contra la segunda zona, el gráfico y la sensibilidad |
+| 3 | **Bloque 6 paso 1: sección de replicabilidad** | Media sesión y responde dos puntos del asesor con honestidad |
+| 4 | **Bloque 3: migración a `*map` + filtro de costa + coroplético** | La migración hay que hacerla una vez y antes del resto de mapas |
+| 5 | **Bloque 5 puntos 1-3: PCA y clusters explicados** | Barato y visible |
+| 6 | **Bloque 2: árbol contra red, preregistrado** | El de más fondo metodológico; necesita su protocolo |
+| 7 | **Bloque 4: precálculo** | Después de medir, y después de saber qué se va a mostrar |
+| 8 | **Bloque 5 punto 4: velocidad/tiempo/geo** | El puente entre las dos mitades del TFM |
+| 9 | **Bloque 7: alquiler** | Empezar por los términos de uso, no por el código |
+| 10 | **Bloque 6 paso 2: configuración de ciudad** | Refactor amplio; al final, cuando nada más vaya a moverse |
+
+Un PR por bloque, como hasta ahora: rama `b#NN_Nombre` desde `develop`, `/code-review` antes de abrir, tests documentados y `docs/TESTS.md` regenerado.
+
+---
+
+## Dos avisos que no salen de la reunión pero bloquean el trabajo
+
+1. **OneDrive ha resucitado archivos borrados.** Hay 47 copias de conflicto `-D3ceiver00` y, peor, han vuelto al disco `src/api_extraction.py`, `src/cleaning.py`, `src/scheduler.py` y `data/raw/traffic_weather_data.csv`, que el PR #89 borró. Verificado: las 47 copias son idénticas a versiones ya commiteadas (8-11 nov), así que **no se pierde nada al borrarlas**. El riesgo es un `git add -A` descuidado que vuelva a meter en el repositorio el archivo con la clave de ORS en claro.
+2. **La clave de ORS sigue sin rotar.** Está en el historial de un repositorio público. Ningún cambio de código la saca de ahí.

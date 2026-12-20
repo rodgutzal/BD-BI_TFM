@@ -412,3 +412,25 @@ def test_build_zone_features_une_las_lentes_del_panorama(db):
     assert {"mercado_mediana", "proveedores_mediana", "diversidad_mediana"} <= set(con.columns)
     sin = ls.build_zone_features(db, "food_drink")
     assert "mercado_mediana" not in sin.columns
+
+
+def test_el_resultado_trae_el_peso_usado_de_cada_criterio_puntuado():
+    """Cada criterio puntuado deja su `peso_<clave>`, igual al pasado (aquí ya suman 1), constante en todas las filas.
+    Importa porque así `aporte = peso × normalizado` se comprueba leyendo solo el resultado, sin reconstruir los pesos.
+    """
+    pesos = {"demanda": 0.5, "competencia": 0.3, "accesibilidad": 0.2}
+    out = score_zones(_features(competencia=[1.0, 5.0, 9.0], tiempo_viaje_prom=[5.0, 15.0, 30.0]), pesos)
+    for clave, peso in pesos.items():
+        assert out[f"peso_{clave}"].tolist() == pytest.approx([peso] * 3)
+        assert out[f"aporte_{clave}"].tolist() == pytest.approx((peso * out[f"{clave}_norm"].fillna(0.5)).tolist())
+
+
+def test_el_peso_del_resultado_es_el_efectivo_tras_renormalizar_y_quitar_lo_que_no_tiene_datos():
+    """Sin rutas, la accesibilidad se omite y los otros dos se reparten su peso (0,5 : 0,25 -> 2/3 : 1/3). El
+    `peso_<clave>` debe ser ese peso EFECTIVO, el que produjo el aporte, no el 0,5 que se pidió; y no hay columna para
+    el criterio omitido."""
+    sin_rutas = _features(tiempo_viaje_prom=[float("nan")] * 3)
+    out = score_zones(sin_rutas, {"demanda": 0.5, "competencia": 0.25, "accesibilidad": 0.25})
+    assert out["peso_demanda"].tolist() == pytest.approx([2 / 3] * 3)
+    assert out["peso_competencia"].tolist() == pytest.approx([1 / 3] * 3)
+    assert "peso_accesibilidad" not in out.columns

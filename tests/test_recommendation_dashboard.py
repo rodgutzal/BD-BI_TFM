@@ -24,10 +24,16 @@ from src.location_scoring import (
 )
 from src.locations import LOCATIONS
 from streamlit_app.dashboards.recommendation_dashboard import (
+    build_comparison,
+    build_comparison_chart,
     build_contributions_table,
+    build_neutral_mask,
     build_results_table,
     build_summary,
+    cabecera_aporte,
+    frase_comparacion,
     normalize_weights,
+    style_contributions,
 )
 
 
@@ -162,8 +168,9 @@ def test_la_tabla_solo_trae_los_factores_que_se_puntuaron(out, criterios):
 def test_el_desglose_dice_cuanto_puso_cada_factor_y_suma_el_puntaje(out, criterios):
     """Con varios pesos el número final solo es creíble si se puede abrir: cada columna es peso × normalizado."""
     tabla = build_contributions_table(out, criterios).set_index("Zona")
-    assert list(tabla.columns) == ["Puntaje"] + [c.etiqueta for c in criterios]
-    aportes = tabla[[c.etiqueta for c in criterios]]
+    cabeceras = [f"{c.etiqueta} (peso {out[f'peso_{c.clave}'].iloc[0]:.2f})" for c in criterios]
+    assert list(tabla.columns) == ["Puntaje"] + cabeceras  # cambiado: la cabecera lleva ahora el peso
+    aportes = tabla[cabeceras]
     assert aportes.sum(axis=1).round(9).equals(tabla["Puntaje"].round(9))
     assert (aportes >= 0).all().all()
 
@@ -293,3 +300,303 @@ rd.render_summary(out, [ls.POR_CLAVE["demanda"]], None, "Gzira")
     md = " ".join(m.value for m in at.markdown)
     assert "Ningún factor suma a ese puntaje" in md
     assert "0%" not in md and "0 %" not in md  # no se inventa un porcentaje
+
+
+# ---- aportes neutrales -------------------------------------------------------------------------------------------
+def test_la_mascara_de_neutrales_marca_solo_los_aportes_sin_dato(out, criterios):
+    """Marsaskala no tiene demografía: su aporte de población es 0,5 × peso y parece mérito. La máscara lo marca, y solo
+    ese: tiene la misma forma que la tabla de aportes y deja en False Zona, Puntaje y lo que sí se midió."""
+    tabla = build_contributions_table(out, criterios)
+    mascara = build_neutral_mask(out, criterios)
+    assert mascara.shape == tabla.shape and list(mascara.columns) == list(tabla.columns)
+    fila = int(tabla.index[tabla["Zona"] == "Marsaskala"][0])
+    assert mascara.loc[fila, cabecera_aporte(out, POR_CLAVE["demanda"])]  # cambiado: la cabecera lleva el peso
+    # exactamente los huecos de los datos crudos: las zonas sin rutas guardadas también quedan neutrales en accesibilidad
+    huecos = sum(int(out[c.columna].isna().sum()) for c in criterios)
+    assert mascara.to_numpy().sum() == huecos > 1
+    assert not mascara[["Zona", "Puntaje"]].to_numpy().any()
+    assert not mascara[
+        cabecera_aporte(out, POR_CLAVE["competencia"])
+    ].any()  # competencia sin POIs es un 0 medido, no un hueco
+
+
+def test_la_tabla_de_aportes_enseña_el_neutral_con_texto_y_color(out, criterios):
+    """Solo el color no basta (no lo ve todo el mundo): la celda neutral lleva además «(neutral)», y las medidas no."""
+    tabla = build_contributions_table(out, criterios)
+    html = style_contributions(tabla, build_neutral_mask(out, criterios)).to_html()
+    assert html.count("(neutral)") == int(build_neutral_mask(out, criterios).to_numpy().sum()) > 1
+    assert "background-color: #f0f0f0" in html
+
+
+def test_la_cabecera_del_aporte_lleva_el_peso_que_trae_la_columna_y_no_uno_recalculado(out, criterios):
+    """Hallazgo 2 del code-review: `peso_<clave>` no lo leía nadie. La cabecera «Etiqueta (peso 0.30)» deja ver
+    «peso × normalizado = aporte» sin columna extra, y el peso sale de `peso_<clave>`: si esa columna dice otra cosa, la
+    cabecera la sigue (un recálculo desde los pesos por defecto no lo haría)."""
+    manipulado = out.copy()
+    manipulado["peso_demanda"] = 0.77  # un valor que ningún recálculo produciría
+    tabla = build_contributions_table(manipulado, criterios)
+    assert f"{POR_CLAVE['demanda'].etiqueta} (peso 0.77)" in tabla.columns
+    for c in criterios:
+        assert cabecera_aporte(out, c) == f"{c.etiqueta} (peso {out[f'peso_{c.clave}'].iloc[0]:.2f})"
+    assert "," not in "".join(cabecera_aporte(out, c).split("(peso")[1] for c in criterios)  # punto decimal
+
+
+def test_la_mascara_se_alinea_con_la_tabla_por_zona_aunque_cambie_el_orden(out, criterios):
+    """Hallazgo 3 del code-review: la máscara reconstruía la tabla y la alineación fila a fila era una coincidencia.
+    Ahora recibe la tabla y alinea por nombre de zona: con la tabla reordenada, cada celda marcada sigue siendo la de la
+    zona que su fila nombra. Con la alineación posicional antigua este test falla."""
+    tabla = build_contributions_table(out, criterios)
+    invertida = tabla.iloc[::-1].reset_index(drop=True)
+    mascara = build_neutral_mask(out, criterios, invertida)
+    assert list(mascara.columns) == list(invertida.columns) and len(mascara) == len(invertida)
+    for c in criterios:
+        cab = cabecera_aporte(out, c)
+        esperado = [bool(out.loc[z, c.columna] != out.loc[z, c.columna]) for z in invertida["Zona"]]  # NaN != NaN
+        assert list(mascara[cab]) == esperado
+    assert build_neutral_mask(out, criterios).equals(build_neutral_mask(out, criterios, tabla))
+    # y el estilo, con las cabeceras nuevas, sigue marcando las celdas neutrales (si la máscara indexara por la etiqueta
+    # pelada, las columnas no casarían y no saldría ninguna marca)
+    html = style_contributions(tabla, build_neutral_mask(out, criterios, tabla)).to_html()
+    assert html.count("(neutral)") == int(build_neutral_mask(out, criterios, tabla).to_numpy().sum()) > 1
+
+
+def test_la_pantalla_del_desglose_pinta_la_cabecera_con_peso_y_marca_la_celda_neutral():
+    """De punta a punta: la tabla que llega a la pantalla trae el peso en la cabecera y la celda neutral sigue marcada
+    (la máscara indexa por la misma cabecera, no por la etiqueta pelada)."""
+    from streamlit.testing.v1 import AppTest
+
+    codigo = """
+import sys
+sys.path.insert(0, {raiz!r})
+import pandas as pd
+from src import location_scoring as ls
+from streamlit_app.dashboards import recommendation_dashboard as rd
+
+out = ls.score_zones(
+    pd.DataFrame({{"demanda": [10.0, None, 5.0]}}, index=pd.Index(["A", "B", "C"], name="zone_name")),
+    {{"demanda": 1.0}},
+)
+rd.render_contributions(out, [ls.POR_CLAVE["demanda"]])
+"""
+    at = AppTest.from_string(codigo.format(raiz=str(Path(__file__).resolve().parents[1])), default_timeout=60)
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    df = at.dataframe[0].value
+    assert any("(peso 1.00)" in c for c in df.columns)
+
+
+def test_el_desglose_se_pinta_abierto_y_explica_la_marca():
+    """Regresión de la petición del asesor: el desglose salía plegado y había que saber que existía. Ahora sale
+    abierto, y el pie dice qué significa el gris."""
+    from streamlit.testing.v1 import AppTest
+
+    codigo = """
+import sys
+sys.path.insert(0, {raiz!r})
+import pandas as pd
+from src import location_scoring as ls
+from streamlit_app.dashboards import recommendation_dashboard as rd
+
+out = ls.score_zones(
+    pd.DataFrame({{"demanda": [10.0, None, 5.0]}}, index=pd.Index(["A", "B", "C"], name="zone_name")),
+    {{"demanda": 1.0}},
+)
+rd.render_contributions(out, [ls.POR_CLAVE["demanda"]])
+"""
+    at = AppTest.from_string(codigo.format(raiz=str(Path(__file__).resolve().parents[1])), default_timeout=60)
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert at.expander[0].proto.expanded is True
+    assert "(neutral)" in " ".join(c.value for c in at.caption)
+
+
+# ---- comparación contra la zona rival ----------------------------------------------------------------------------
+def test_la_comparacion_de_la_ganadora_elige_a_la_segunda_como_rival(out, criterios):
+    """Si la zona elegida gana, su rival es la segunda del ranking; la diferencia total es positiva y es la resta de los
+    puntajes, y por criterio las diferencias suman esa misma diferencia."""
+    c = build_comparison(out, criterios, out.index[0])
+    assert c["zona"] == out.index[0] and c["rival"] == out.index[1]
+    assert c["diferencia"] == pytest.approx(out["score"].iloc[0] - out["score"].iloc[1])
+    assert c["diferencia"] >= 0
+    assert sum(f["diferencia"] for f in c["criterios"]) == pytest.approx(c["diferencia"])
+    difs = [f["diferencia"] for f in c["criterios"]]
+    assert difs == sorted(difs, reverse=True)
+
+
+def test_la_comparacion_de_una_zona_que_no_gano_toma_a_la_ganadora_como_rival(out, criterios):
+    """Caso que la pantalla permite (render_summary contempla posicion != 1): si la elegida NO es la primera, el rival es
+    la ganadora, no la segunda, y la diferencia sale negativa. Con rival = «la siguiente» se compararía contra quien va
+    detrás y se diría que gana a quien en realidad pierde."""
+    zona = out.index[3]
+    c = build_comparison(out, criterios, zona)
+    assert c["rival"] == out.index[0]
+    assert c["diferencia"] < 0
+    assert c["diferencia"] == pytest.approx(out.loc[zona, "score"] - out.iloc[0]["score"])
+    assert sum(f["diferencia"] for f in c["criterios"]) == pytest.approx(c["diferencia"])
+
+
+def test_la_comparacion_de_la_segunda_toma_a_la_ganadora(out, criterios):
+    """El rival es «la mejor que no sea la elegida»: para la segunda, la primera (no ella misma, ni la tercera)."""
+    assert build_comparison(out, criterios, out.index[1])["rival"] == out.index[0]
+
+
+def test_la_comparacion_sin_rival_devuelve_none_y_no_falla(out, criterios):
+    """Con una sola zona (filtro) no hay con quién comparar: None, y la pantalla no pinta nada. Una zona desconocida o
+    ninguna tampoco revientan."""
+    sola = out.iloc[:1]
+    assert build_comparison(sola, criterios, sola.index[0]) is None
+    assert build_comparison(out, criterios, "Atlantis") is None
+    assert build_comparison(out, criterios, None) is None
+
+
+def test_la_pantalla_con_una_sola_zona_no_pinta_comparacion():
+    """Con una sola zona `render_summary` sigue funcionando y no enseña ninguna frase ni gráfico de comparación."""
+    from streamlit.testing.v1 import AppTest
+
+    codigo = """
+import sys
+sys.path.insert(0, {raiz!r})
+import pandas as pd
+from src import location_scoring as ls
+from streamlit_app.dashboards import recommendation_dashboard as rd
+
+out = ls.score_zones(pd.DataFrame({{"demanda": [10.0]}}, index=pd.Index(["Sliema"], name="zone_name")), {{"demanda": 1.0}})
+rd.render_summary(out, [ls.POR_CLAVE["demanda"]], None, "Sliema")
+"""
+    at = AppTest.from_string(codigo.format(raiz=str(Path(__file__).resolve().parents[1])), default_timeout=60)
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    md = " ".join(m.value for m in at.markdown)
+    assert "la única zona que comparas" in md
+    assert "gana a" not in md and "va por detrás" not in md
+    assert len(at.get("plotly_chart")) == 0
+
+
+def test_la_frase_de_la_ganadora_dice_que_gana_y_en_que(out, criterios):
+    """La ganadora «gana a» su rival por la diferencia, nombra donde le saca ventaja y, si pierde en algo, lo dice."""
+    c = build_comparison(out, criterios, out.index[0])
+    frase = frase_comparacion(c)
+    assert f"**{out.index[0]}** gana a **{out.index[1]}** por {c['diferencia']:.3f}" in frase
+    mejor = c["criterios"][0]
+    assert "le saca ventaja sobre todo en" in frase and f"**{mejor['etiqueta']}**" in frase
+    assert "va por detrás" not in frase
+
+
+def test_la_frase_no_corona_a_una_zona_que_va_por_detras(out, criterios):
+    """La cautela de render_summary (:346) llevada a la comparación: si la elegida va por detrás del rival, la frase lo
+    dice en ese sentido («va por detrás de»), con la diferencia en positivo, y no afirma que gane."""
+    zona = out.index[3]
+    c = build_comparison(out, criterios, zona)
+    frase = frase_comparacion(c)
+    assert f"**{zona}** va por detrás de **{out.index[0]}** por {-c['diferencia']:.3f}" in frase
+    assert "gana a" not in frase
+    assert "pierde sobre todo en" in frase
+
+
+def test_la_frase_distingue_ventajas_de_perdidas_con_su_signo():
+    """Con diferencias a favor y en contra, la frase nombra cada una con su signo (+/−) y en su sitio."""
+    import pandas as pd
+
+    from src import location_scoring as ls
+
+    out = ls.score_zones(
+        pd.DataFrame(
+            {"demanda": [10.0, 5.0, 0.0], "competencia": [9.0, 1.0, 5.0], "tiempo_viaje_prom": [10.0, 10.0, 10.0]},
+            index=pd.Index(["Alfa", "Beta", "Gamma"], name="zone_name"),
+        ),
+        {"demanda": 0.7, "competencia": 0.3},
+    )
+    criterios = [ls.POR_CLAVE["demanda"], ls.POR_CLAVE["competencia"]]
+    assert out.index[0] == "Alfa"  # 0,35 de ventaja en demanda contra 0,3 en contra en competencia
+    frase = frase_comparacion(build_comparison(out, criterios, "Alfa"))
+    assert "gana a **Beta**" in frase
+    assert "**Población** (+" in frase and "**Baja competencia** (−" in frase
+    assert "pierde en" in frase
+
+
+def test_la_frase_avisa_cuando_la_diferencia_sale_de_un_aporte_neutral(out, criterios):
+    """Marsaskala no tiene población: si una diferencia nombrada sale de ese aporte neutral, la frase no la vende como
+    mérito medido."""
+    c = build_comparison(out, criterios, "Marsaskala")
+    poblacion = next(f for f in c["criterios"] if f["clave"] == "demanda")
+    assert poblacion["neutral_zona"] and not poblacion["neutral_rival"]
+    for f in c["criterios"]:
+        f["diferencia"] = 0.0 if f["clave"] != "demanda" else -0.05
+    c["diferencia"] = -0.05
+    assert "con aporte neutral" in frase_comparacion(c)
+
+
+def _pie_de_comparacion(valores_tiempo, valores_demanda=(10.0, 5.0, 0.0)):
+    from streamlit.testing.v1 import AppTest
+
+    codigo = """
+import sys
+sys.path.insert(0, {raiz!r})
+import pandas as pd
+from src import location_scoring as ls
+from streamlit_app.dashboards import recommendation_dashboard as rd
+
+nan = float("nan")
+out = ls.score_zones(
+    pd.DataFrame(
+        {{"demanda": {demanda!r}, "tiempo_viaje_prom": {tiempos!r}}},
+        index=pd.Index(["Alfa", "Beta", "Gamma"], name="zone_name"),
+    ),
+    {{"demanda": 0.5, "accesibilidad": 0.5}},
+)
+rd.render_comparison(out, [ls.POR_CLAVE["demanda"], ls.POR_CLAVE["accesibilidad"]], "Alfa")
+"""
+    raiz = str(Path(__file__).resolve().parents[1])
+    at = AppTest.from_string(
+        codigo.format(raiz=raiz, tiempos=valores_tiempo, demanda=list(valores_demanda)), default_timeout=60
+    )
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    return " ".join(c.value for c in at.caption)
+
+
+def test_el_pie_distingue_que_falte_el_dato_en_una_zona_o_en_las_dos():
+    """Hallazgo 1 del code-review: el pie decía «una de las dos zonas no tiene dato» también cuando faltaba en las DOS
+    (dos zonas con tiempo de viaje NaN). Ese caso es más fuerte: la diferencia de ese factor es cero y no distingue
+    nada. Con el texto antiguo la afirmación «una de las dos» salía igual en ambos casos."""
+    una = _pie_de_comparacion([10.0, float("nan"), 20.0])
+    assert "una de las dos zonas no tiene dato" in una and "ninguna de las dos" not in una
+
+    ninguna = _pie_de_comparacion([float("nan"), float("nan"), 10.0])
+    assert "ninguna de las dos zonas tiene dato" in ninguna
+    assert "no distingue nada" in ninguna
+    assert "una de las dos zonas no tiene dato" not in ninguna
+
+
+def test_el_pie_con_los_dos_casos_a_la_vez_lleva_el_prefijo_una_sola_vez():
+    """Regresión de la revisión: con un factor sin dato en UNA zona (demanda de Beta, el rival) y otro sin dato en LAS DOS
+    (accesibilidad de Alfa y Beta), el pie repetía «⚠️ Rayado = aporte neutral:». Ahora es un solo aviso con el prefijo
+    una vez y las dos cláusulas, sin perder que en el segundo caso la diferencia es cero y no distingue nada."""
+    nan = float("nan")
+    pie = _pie_de_comparacion([nan, nan, 10.0], [10.0, nan, 0.0])
+    assert pie.count("Rayado = aporte neutral") == 1 and pie.count("⚠️") == 1
+    assert "una de las dos zonas no tiene dato" in pie
+    assert "ninguna de las dos zonas tiene dato" in pie
+    assert "no distingue nada entre ellas" in pie
+
+
+def test_el_grafico_son_dos_barras_apiladas_con_un_tramo_por_criterio(out, criterios):
+    """Una barra por zona (elegida y rival), un trazo por criterio, apiladas: cada barra suma el puntaje de su zona, que
+    es lo que permite ver los dos totales y de dónde sale la diferencia a la vez."""
+    c = build_comparison(out, criterios, out.index[3])
+    fig = build_comparison_chart(c, criterios)
+    assert fig.layout.barmode == "stack"
+    assert len(fig.data) == len(criterios)
+    assert all(list(t.x) == [c["zona"], c["rival"]] for t in fig.data)
+    assert sum(t.y[0] for t in fig.data) == pytest.approx(c["puntaje_zona"])
+    assert sum(t.y[1] for t in fig.data) == pytest.approx(c["puntaje_rival"])
+
+
+def test_el_grafico_raya_el_aporte_neutral(out, criterios):
+    """Un aporte sin dato aporta al total sin ser mérito: va rayado en la barra de su zona y liso en las demás."""
+    c = build_comparison(out, criterios, "Marsaskala")
+    fig = build_comparison_chart(c, criterios)
+    poblacion = next(t for t in fig.data if t.name == "Población")
+    assert list(poblacion.marker.pattern.shape) == ["/", ""]
+    competencia = next(t for t in fig.data if t.name == "Baja competencia")
+    assert list(competencia.marker.pattern.shape) == ["", ""]

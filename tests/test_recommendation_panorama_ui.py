@@ -953,7 +953,11 @@ def test_el_desglose_de_aportacion_sale_en_la_pantalla(pagina):
     assert any("De dónde sale cada puntaje" in e.label for e in pagina.expander)
     etiquetas = {s.label for s in pagina.slider}
     columnas = [list(getattr(d.value, "columns", [])) for d in pagina.dataframe]
-    desglose = next(c for c in columnas if "Puntaje" in c and etiquetas <= set(c))
+    # Cambiado: las cabeceras de aporte llevan ahora el peso («Población (censo) (peso 0.30)»), así que cada etiqueta del
+    # slider es el comienzo de una cabecera, ya no la cabecera entera.
+    desglose = next(
+        c for c in columnas if "Puntaje" in c and all(any(h.startswith(f"{e} (peso ") for h in c) for e in etiquetas)
+    )
     tabla = next(d.value for d in pagina.dataframe if list(d.value.columns) == desglose)
     aportes = tabla[[c for c in desglose if c not in ("Zona", "Puntaje")]]
     assert aportes.sum(axis=1).round(9).equals(tabla["Puntaje"].round(9))
