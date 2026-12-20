@@ -62,28 +62,37 @@ Los seis mapas del proyecto usan `go.Scattermapbox`. `go.Scattermap` y `go.Choro
 
 > *«buscar dar el desglose más amplio para que el cliente lo pueda tomar, mejorar la justificación del porqué se seleccionó el lugar»* · *«cómo toma la decisión»*
 
-**Es el punto de mayor valor por unidad de esfuerzo, y el más barato.** Porque el dato ya se calcula y se tira.
-
 ### Lo que hay
 
-`location_scoring.py:283` ya escribe una columna `aporte_<criterio>` por cada criterio: **la contribución exacta de cada criterio al puntaje de cada zona**. Hoy no se muestra. La pantalla enseña el puntaje final y el orden, no de dónde sale.
+**Corrección (20-dic-2026).** La primera versión de este bloque decía que el desglose «se calcula y se tira» y que «hoy no se muestra». **Es falso**, y se comprobó contra el código: el commit `8bb10f0` («Ajustes: registro de criterios, filtro de zonas y desglose de aportacion»), ya en `develop`, construyó buena parte de lo que este bloque proponía. Lo que sigue es el estado verificado.
 
-### Pasos
+Ya está hecho:
 
-1. **Tabla de descomposición del puntaje.** Para la zona recomendada y sus rivales: una fila por criterio con el valor bruto, el valor normalizado, el peso y el aporte. Suma = puntaje. El cliente ve *por qué* gana.
-2. **Gráfico de cascada o de barras apiladas** con los aportes, comparando la zona ganadora contra la segunda. Responde «¿por qué esta y no aquella?», que es la pregunta real del cliente.
-3. **Frase de justificación generada** del tipo «Sliema gana sobre todo por demanda (0,30 de 1,00 posible) y accesibilidad (0,17); pierde en competencia (0,04), donde Marsaskala es mejor». Construida de los `aporte_*`, no escrita a mano.
-4. **Análisis de sensibilidad.** ¿Cuánto hay que mover los pesos para que cambie la ganadora? Un pequeño barrido que diga «la recomendación se mantiene mientras el peso de demanda esté entre 0,18 y 0,52». Esto es lo que convierte una recomendación en una recomendación *defendible*.
-5. **Hacer explícito el `fillna(0.5)`.** Cuando a una zona le falta un criterio, hoy se le da 0,5 en silencio. El cliente debe ver qué datos faltan, porque cambia la confianza de la recomendación.
-6. **Trazabilidad de la celda.** Hoy el salto de «zona recomendada» a «celdas dentro de la zona» no está justificado: las celdas se ordenan por conteos de POIs, no por un puntaje (`panorama_section.py:422-425` lo admite). Hay que explicarlo en pantalla o darle a la celda un puntaje propio.
+| Qué | Dónde |
+|---|---|
+| **Tabla de resultados con desglose:** valor crudo (población, locales, minutos) + normalizado 0-1 ya orientado + «Datos completos (de N)»; una zona sin dato queda en blanco (`na_rep="sin dato"`) | `recommendation_dashboard.py:240-283` |
+| **Tabla de aportes** en el desplegable «🔍 De dónde sale cada puntaje»: peso × normalizado por criterio, y la fila suma el puntaje | `:205-227` |
+| **Frase de justificación generada** de los `aporte_*`: «Lo que más pesa en ese puntaje: **demanda** 0,300 (41 %) · …», ordenada por aporte y con la parte del total | `build_summary:290-331`, `render_summary:356-360` |
+| **El `fillna(0.5)` hecho explícito:** aviso por zona nombrando los factores sin dato y diciendo que «suma al puntaje sin ser mérito», más un aviso global | `:361-366`, `:638-639` |
+| **Las columnas `<clave>_norm`** se exponen junto a los aportes, así que el normalizado es visible, no solo el aporte | `location_scoring.py:281` |
+| **Trazabilidad de la celda, explicada:** la pantalla dice que el puntaje es de la zona y que las celdas salen de las lentes (conteos de OSM), no de una predicción | `:384-388` |
+
+### Lo que falta de verdad
+
+0. **Está escondido.** La tabla de aportes vive en `st.expander("🔍 De dónde sale cada puntaje")` **sin `expanded=True`** (`:218`), así que la pantalla lo muestra **plegado**: hay que saber que está ahí y hacer clic. Es la hipótesis más probable de por qué el asesor pidió «dar el desglose más amplio» sobre algo que ya existe. Abrirlo por defecto es un parámetro, y es el cambio de mayor retorno de todo el bloque.
+1. **Comparación contra la segunda zona.** El resumen describe a la ganadora en aislamiento. Nada dice «gana sobre Birkirkara por demanda y accesibilidad, y pierde en competencia». La pregunta del cliente no es «¿por qué esta?» sino **«¿por qué esta y no aquella?»**, y hoy tiene que deducirla comparando filas de una tabla.
+2. **Ningún gráfico.** Todo el desglose es tabular. No hay `go.Waterfall` ni barras apiladas en el proyecto (los `go.Bar` existentes son de una sola serie). Unas barras apiladas de los aportes, ganadora contra segunda, se leen de un vistazo.
+3. **Análisis de sensibilidad de los pesos.** No existe nada. ¿Cuánto hay que mover un peso para que cambie la ganadora? Un barrido que diga «la recomendación se mantiene mientras el peso de demanda esté entre 0,18 y 0,52». **Es lo que convierte una recomendación en una recomendación defendible**, y es ahora el grueso del bloque. Decisión de diseño: al mover un peso, los demás se **reescalan proporcionalmente** para que sigan sumando 1,00; dejarlos fijos rompería la suma y los puntajes dejarían de ser comparables.
+4. **La tabla de aportes no marca los neutrales.** La de resultados deja la celda en blanco cuando falta el dato; la de aportes enseña `0,5 × peso`, un número que parece mérito. El aviso está en el resumen, pero no en la celda donde se mira el número.
+5. **El peso usado no viaja en el resultado** (`score_zones` no guarda una columna por peso), así que la tabla no puede enseñar «peso» y «aporte» lado a lado, que es lo que haría evidente la aritmética.
 
 ### Lo que arrastra
 
 - Solo UI y presentación: **no cambia ninguna decisión ya medida**, así que no toca el protocolo de preregistro.
-- El punto 4 (sensibilidad) es un cálculo nuevo; conviene precalcularlo (ver bloque 4) si resulta lento.
-- El punto 6 es el único con fondo metodológico: si le damos puntaje a la celda, hay que decir con qué criterio y defenderlo.
+- El punto 3 (sensibilidad) es un cálculo nuevo; conviene precalcularlo (ver bloque 4) si resulta lento.
+- Queda fuera, como bloque aparte: **darle a la celda un puntaje propio**. Hoy las celdas se ordenan por conteos de POIs, no por un puntaje (`panorama_section.py:422-425`), y la pantalla lo admite. Pasar de explicarlo a arreglarlo tiene fondo metodológico (¿con qué criterio se puntúa una celda, y cómo se defiende?) y no cabe en un PR de presentación.
 
-**Estimación:** 1-2 sesiones. Los puntos 1-3 son medio día; el 4 y el 6 son los que piensan.
+**Estimación:** media sesión para los puntos 1, 2, 4 y 5; una sesión para el 3. Era de 1-2 sesiones antes de descubrir que la mitad ya estaba hecha.
 
 ---
 
@@ -299,7 +308,7 @@ No es el orden de la lista del asesor: es el orden que maximiza lo que se puede 
 | # | Bloque | Por qué aquí |
 |---|---|---|
 | 1 | **Aclarar el malentendido de la red neuronal** (§0.1) | Condiciona los bloques 2 y 5. Una conversación, no código |
-| 2 | **Bloque 1: desglose y justificación** | Máximo valor, mínimo coste, el dato ya se calcula |
+| 2 | **Bloque 1: lo que falta del desglose** | La mitad ya está hecha (`8bb10f0`); quedan la comparación contra la segunda zona, el gráfico y la sensibilidad |
 | 3 | **Bloque 6 paso 1: sección de replicabilidad** | Media sesión y responde dos puntos del asesor con honestidad |
 | 4 | **Bloque 3: migración a `*map` + filtro de costa + coroplético** | La migración hay que hacerla una vez y antes del resto de mapas |
 | 5 | **Bloque 5 puntos 1-3: PCA y clusters explicados** | Barato y visible |
