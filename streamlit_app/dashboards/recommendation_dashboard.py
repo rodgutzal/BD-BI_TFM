@@ -204,10 +204,21 @@ def render_weight_controls(criterios) -> dict:
     return normalize_weights(crudos, criterios)
 
 
+def cabecera_aporte(out, criterio) -> str:
+    """Cabecera de la columna de aporte: la etiqueta y el peso con que se puntuó, p. ej. «Población (peso 0.30)». Así la
+    tabla enseña «0.30 × normalizado = este número» sin una columna extra. El peso se lee de `peso_<clave>`, la columna
+    que `score_zones` deja precisamente para esto (peso efectivo, ya renormalizado): recalcularlo aquí podría discrepar
+    del que de verdad puntuó. Punto decimal, como el resto de la interfaz."""
+    columna = f"peso_{criterio.clave}"
+    if columna not in out or out.empty:
+        return criterio.etiqueta
+    return f"{criterio.etiqueta} (peso {float(out[columna].iloc[0]):.2f})"
+
+
 def build_contributions_table(out, criterios):
     """Qué aportó cada criterio al puntaje de cada zona. Con seis pesos, el número final solo es creíble si se puede
     abrir: cada columna es peso × valor normalizado, y la suma de la fila es el puntaje."""
-    columnas = {f"aporte_{c.clave}": c.etiqueta for c in criterios if f"aporte_{c.clave}" in out}
+    columnas = {f"aporte_{c.clave}": cabecera_aporte(out, c) for c in criterios if f"aporte_{c.clave}" in out}
     tabla = out[["score"] + list(columnas)].rename(columns={"score": "Puntaje", **columnas})
     tabla.index.name = "Zona"
     return tabla.reset_index()
@@ -225,17 +236,24 @@ def sin_dato_de(out, criterio) -> pd.Series:
     return out[criterio.columna].isna()
 
 
-def build_neutral_mask(out, criterios) -> pd.DataFrame:
-    """Máscara con la forma de `build_contributions_table`: True en las celdas de aporte que son neutrales (0,5 × peso)
-    porque la zona no tiene dato de ese criterio. Va aparte para no cambiar la forma de la tabla, que otros usan.
+def build_neutral_mask(out, criterios, tabla: Optional[pd.DataFrame] = None) -> pd.DataFrame:
+    """Máscara con la forma de la tabla de aportes: True en las celdas de aporte que son neutrales (0,5 × peso) porque la
+    zona no tiene dato de ese criterio. Va aparte para no cambiar la forma de la tabla, que otros usan.
 
-    Mismas filas (en el mismo orden) y mismas columnas que la tabla, con índice 0..n-1 como el suyo; «Zona» y «Puntaje»
-    son siempre False: el puntaje es la suma, no un aporte."""
-    tabla = build_contributions_table(out, criterios)
+    Pasa `tabla` (la que ya construyó `build_contributions_table`) y la máscara se alinea con ella POR NOMBRE DE ZONA:
+    cada fila de la máscara es la de la zona que esa fila de la tabla nombra, sea cual sea el orden. Antes se
+    reconstruía la tabla aquí dentro y la correspondencia fila a fila dependía de que las dos reconstrucciones
+    coincidieran. Sin `tabla` se construye una, para quien solo tenga `out`.
+
+    Mismas filas, mismas columnas e índice que la tabla; «Zona» y «Puntaje» son siempre False: el puntaje es la suma,
+    no un aporte."""
+    if tabla is None:
+        tabla = build_contributions_table(out, criterios)
     mascara = pd.DataFrame(False, index=tabla.index, columns=tabla.columns)
+    zonas = tabla["Zona"].to_numpy()
     for criterio in criterios:
         if f"aporte_{criterio.clave}" in out:
-            mascara[criterio.etiqueta] = sin_dato_de(out, criterio).to_numpy()
+            mascara[cabecera_aporte(out, criterio)] = sin_dato_de(out, criterio).loc[zonas].to_numpy()
     return mascara
 
 
@@ -256,7 +274,7 @@ def style_contributions(tabla: pd.DataFrame, mascara: pd.DataFrame):
 
 def render_contributions(out, criterios):
     tabla = build_contributions_table(out, criterios)
-    mascara = build_neutral_mask(out, criterios)
+    mascara = build_neutral_mask(out, criterios, tabla)
     # Abierto por defecto: es la respuesta a «¿de dónde sale este número?», y plegado había que saber que existía.
     with st.expander("🔍 De dónde sale cada puntaje", expanded=True):
         st.dataframe(style_contributions(tabla, mascara), width="stretch", hide_index=True)
@@ -512,15 +530,24 @@ def render_comparison(out, criterios, zona: Optional[str]):
         return
     st.markdown(frase_comparacion(comparacion))
     st.plotly_chart(build_comparison_chart(comparacion, criterios), width="stretch")
-    neutrales = [f["etiqueta"] for f in comparacion["criterios"] if f["neutral_zona"] or f["neutral_rival"]]
+    # Dos casos distintos, y el segundo es más fuerte: con dato en una sola zona la diferencia sale de comparar un valor
+    # medido con un 0,5 inventado; sin dato en ninguna, los dos aportes son 0,5 × peso, la diferencia es cero y ese
+    # factor no distingue nada entre las dos zonas.
+    solo_una = [f["etiqueta"] for f in comparacion["criterios"] if f["neutral_zona"] != f["neutral_rival"]]
+    ninguna = [f["etiqueta"] for f in comparacion["criterios"] if f["neutral_zona"] and f["neutral_rival"]]
     texto = (
         "Cada barra mide el puntaje de la zona; cada tramo, lo que aportó un factor (peso × valor normalizado). "
         f"El rival es la mejor zona de las que comparas que no es **{comparacion['zona']}**."
     )
-    if neutrales:
+    if solo_una:
         texto += (
-            f" ⚠️ Rayado = aporte neutral: en {', '.join(neutrales)} una de las dos zonas no tiene dato y entra como "
+            f" ⚠️ Rayado = aporte neutral: en {', '.join(solo_una)} una de las dos zonas no tiene dato y entra como "
             "0,5 × su peso, así que esa parte de la diferencia no es mérito medido."
+        )
+    if ninguna:
+        texto += (
+            f" ⚠️ Rayado = aporte neutral: en {', '.join(ninguna)} ninguna de las dos zonas tiene dato, así que las dos "
+            "entran como 0,5 × su peso y esa parte de la diferencia es cero: no distingue nada entre ellas."
         )
     st.caption(texto)
 

@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**60 archivos · 1336 funciones de test · 1592 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**60 archivos · 1340 funciones de test · 1596 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -58,7 +58,7 @@
 | [`tests/test_predictive_modeling_dashboard.py`](#teststest_predictive_modeling_dashboardpy) | 13 | 13 |
 | [`tests/test_predictive_modeling_ondemand.py`](#teststest_predictive_modeling_ondemandpy) | 6 | 6 |
 | [`tests/test_query_measurements_polyline.py`](#teststest_query_measurements_polylinepy) | 8 | 8 |
-| [`tests/test_recommendation_dashboard.py`](#teststest_recommendation_dashboardpy) | 31 | 31 |
+| [`tests/test_recommendation_dashboard.py`](#teststest_recommendation_dashboardpy) | 35 | 35 |
 | [`tests/test_recommendation_interpretacion_ui.py`](#teststest_recommendation_interpretacion_uipy) | 8 | 8 |
 | [`tests/test_recommendation_panorama_ui.py`](#teststest_recommendation_panorama_uipy) | 82 | 82+ |
 | [`tests/test_sectores.py`](#teststest_sectorespy) | 17 | 21+ |
@@ -1536,6 +1536,9 @@
 - `test_con_puntaje_cero_no_se_afirma_una_parte_del_total` — QA de Codex: una zona que queda la última en TODOS los criterios saca exactamente 0, y entonces dividir entre el puntaje para sacar el «% del total» no tiene sentido. `parte` queda en None y la pantalla lo dice con palabras.
 - `test_la_mascara_de_neutrales_marca_solo_los_aportes_sin_dato` — Marsaskala no tiene demografía: su aporte de población es 0,5 × peso y parece mérito. La máscara lo marca, y solo ese: tiene la misma forma que la tabla de aportes y deja en False Zona, Puntaje y lo que sí se midió.
 - `test_la_tabla_de_aportes_enseña_el_neutral_con_texto_y_color` — Solo el color no basta (no lo ve todo el mundo): la celda neutral lleva además «(neutral)», y las medidas no.
+- `test_la_cabecera_del_aporte_lleva_el_peso_que_trae_la_columna_y_no_uno_recalculado` — Hallazgo 2 del code-review: `peso_<clave>` no lo leía nadie. La cabecera «Etiqueta (peso 0.30)» deja ver «peso × normalizado = aporte» sin columna extra, y el peso sale de `peso_<clave>`: si esa columna dice otra cosa, la cabecera la sigue (un recálculo desde los pesos por defecto no lo haría).
+- `test_la_mascara_se_alinea_con_la_tabla_por_zona_aunque_cambie_el_orden` — Hallazgo 3 del code-review: la máscara reconstruía la tabla y la alineación fila a fila era una coincidencia. Ahora recibe la tabla y alinea por nombre de zona: con la tabla reordenada, cada celda marcada sigue siendo la de la zona que su fila nombra. Con la alineación posicional antigua este test falla.
+- `test_la_pantalla_del_desglose_pinta_la_cabecera_con_peso_y_marca_la_celda_neutral` — De punta a punta: la tabla que llega a la pantalla trae el peso en la cabecera y la celda neutral sigue marcada (la máscara indexa por la misma cabecera, no por la etiqueta pelada).
 - `test_el_desglose_se_pinta_abierto_y_explica_la_marca` — Regresión de la petición del asesor: el desglose salía plegado y había que saber que existía. Ahora sale abierto, y el pie dice qué significa el gris.
 - `test_la_comparacion_de_la_ganadora_elige_a_la_segunda_como_rival` — Si la zona elegida gana, su rival es la segunda del ranking; la diferencia total es positiva y es la resta de los puntajes, y por criterio las diferencias suman esa misma diferencia.
 - `test_la_comparacion_de_una_zona_que_no_gano_toma_a_la_ganadora_como_rival` — Caso que la pantalla permite (render_summary contempla posicion != 1): si la elegida NO es la primera, el rival es la ganadora, no la segunda, y la diferencia sale negativa. Con rival = «la siguiente» se compararía contra quien va detrás y se diría que gana a quien en realidad pierde.
@@ -1546,6 +1549,7 @@
 - `test_la_frase_no_corona_a_una_zona_que_va_por_detras` — La cautela de render_summary (:346) llevada a la comparación: si la elegida va por detrás del rival, la frase lo dice en ese sentido («va por detrás de»), con la diferencia en positivo, y no afirma que gane.
 - `test_la_frase_distingue_ventajas_de_perdidas_con_su_signo` — Con diferencias a favor y en contra, la frase nombra cada una con su signo (+/−) y en su sitio.
 - `test_la_frase_avisa_cuando_la_diferencia_sale_de_un_aporte_neutral` — Marsaskala no tiene población: si una diferencia nombrada sale de ese aporte neutral, la frase no la vende como mérito medido.
+- `test_el_pie_distingue_que_falte_el_dato_en_una_zona_o_en_las_dos` — Hallazgo 1 del code-review: el pie decía «una de las dos zonas no tiene dato» también cuando faltaba en las DOS (dos zonas con tiempo de viaje NaN). Ese caso es más fuerte: la diferencia de ese factor es cero y no distingue nada. Con el texto antiguo la afirmación «una de las dos» salía igual en ambos casos.
 - `test_el_grafico_son_dos_barras_apiladas_con_un_tramo_por_criterio` — Una barra por zona (elegida y rival), un trazo por criterio, apiladas: cada barra suma el puntaje de su zona, que es lo que permite ver los dos totales y de dónde sale la diferencia a la vez.
 - `test_el_grafico_raya_el_aporte_neutral` — Un aporte sin dato aporta al total sin ser mérito: va rayado en la barra de su zona y liso en las demás.
 

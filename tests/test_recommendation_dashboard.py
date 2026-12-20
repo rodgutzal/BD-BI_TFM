@@ -30,6 +30,7 @@ from streamlit_app.dashboards.recommendation_dashboard import (
     build_neutral_mask,
     build_results_table,
     build_summary,
+    cabecera_aporte,
     frase_comparacion,
     normalize_weights,
     style_contributions,
@@ -167,8 +168,9 @@ def test_la_tabla_solo_trae_los_factores_que_se_puntuaron(out, criterios):
 def test_el_desglose_dice_cuanto_puso_cada_factor_y_suma_el_puntaje(out, criterios):
     """Con varios pesos el número final solo es creíble si se puede abrir: cada columna es peso × normalizado."""
     tabla = build_contributions_table(out, criterios).set_index("Zona")
-    assert list(tabla.columns) == ["Puntaje"] + [c.etiqueta for c in criterios]
-    aportes = tabla[[c.etiqueta for c in criterios]]
+    cabeceras = [f"{c.etiqueta} (peso {out[f'peso_{c.clave}'].iloc[0]:.2f})" for c in criterios]
+    assert list(tabla.columns) == ["Puntaje"] + cabeceras  # cambiado: la cabecera lleva ahora el peso
+    aportes = tabla[cabeceras]
     assert aportes.sum(axis=1).round(9).equals(tabla["Puntaje"].round(9))
     assert (aportes >= 0).all().all()
 
@@ -308,12 +310,14 @@ def test_la_mascara_de_neutrales_marca_solo_los_aportes_sin_dato(out, criterios)
     mascara = build_neutral_mask(out, criterios)
     assert mascara.shape == tabla.shape and list(mascara.columns) == list(tabla.columns)
     fila = int(tabla.index[tabla["Zona"] == "Marsaskala"][0])
-    assert mascara.loc[fila, "Población (censo)"]
+    assert mascara.loc[fila, cabecera_aporte(out, POR_CLAVE["demanda"])]  # cambiado: la cabecera lleva el peso
     # exactamente los huecos de los datos crudos: las zonas sin rutas guardadas también quedan neutrales en accesibilidad
     huecos = sum(int(out[c.columna].isna().sum()) for c in criterios)
     assert mascara.to_numpy().sum() == huecos > 1
     assert not mascara[["Zona", "Puntaje"]].to_numpy().any()
-    assert not mascara["Evitar competencia"].any()  # competencia sin POIs es un 0 medido, no un hueco
+    assert not mascara[
+        cabecera_aporte(out, POR_CLAVE["competencia"])
+    ].any()  # competencia sin POIs es un 0 medido, no un hueco
 
 
 def test_la_tabla_de_aportes_enseña_el_neutral_con_texto_y_color(out, criterios):
@@ -322,6 +326,63 @@ def test_la_tabla_de_aportes_enseña_el_neutral_con_texto_y_color(out, criterios
     html = style_contributions(tabla, build_neutral_mask(out, criterios)).to_html()
     assert html.count("(neutral)") == int(build_neutral_mask(out, criterios).to_numpy().sum()) > 1
     assert "background-color: #f0f0f0" in html
+
+
+def test_la_cabecera_del_aporte_lleva_el_peso_que_trae_la_columna_y_no_uno_recalculado(out, criterios):
+    """Hallazgo 2 del code-review: `peso_<clave>` no lo leía nadie. La cabecera «Etiqueta (peso 0.30)» deja ver
+    «peso × normalizado = aporte» sin columna extra, y el peso sale de `peso_<clave>`: si esa columna dice otra cosa, la
+    cabecera la sigue (un recálculo desde los pesos por defecto no lo haría)."""
+    manipulado = out.copy()
+    manipulado["peso_demanda"] = 0.77  # un valor que ningún recálculo produciría
+    tabla = build_contributions_table(manipulado, criterios)
+    assert f"{POR_CLAVE['demanda'].etiqueta} (peso 0.77)" in tabla.columns
+    for c in criterios:
+        assert cabecera_aporte(out, c) == f"{c.etiqueta} (peso {out[f'peso_{c.clave}'].iloc[0]:.2f})"
+    assert "," not in "".join(cabecera_aporte(out, c).split("(peso")[1] for c in criterios)  # punto decimal
+
+
+def test_la_mascara_se_alinea_con_la_tabla_por_zona_aunque_cambie_el_orden(out, criterios):
+    """Hallazgo 3 del code-review: la máscara reconstruía la tabla y la alineación fila a fila era una coincidencia.
+    Ahora recibe la tabla y alinea por nombre de zona: con la tabla reordenada, cada celda marcada sigue siendo la de la
+    zona que su fila nombra. Con la alineación posicional antigua este test falla."""
+    tabla = build_contributions_table(out, criterios)
+    invertida = tabla.iloc[::-1].reset_index(drop=True)
+    mascara = build_neutral_mask(out, criterios, invertida)
+    assert list(mascara.columns) == list(invertida.columns) and len(mascara) == len(invertida)
+    for c in criterios:
+        cab = cabecera_aporte(out, c)
+        esperado = [bool(out.loc[z, c.columna] != out.loc[z, c.columna]) for z in invertida["Zona"]]  # NaN != NaN
+        assert list(mascara[cab]) == esperado
+    assert build_neutral_mask(out, criterios).equals(build_neutral_mask(out, criterios, tabla))
+    # y el estilo, con las cabeceras nuevas, sigue marcando las celdas neutrales (si la máscara indexara por la etiqueta
+    # pelada, las columnas no casarían y no saldría ninguna marca)
+    html = style_contributions(tabla, build_neutral_mask(out, criterios, tabla)).to_html()
+    assert html.count("(neutral)") == int(build_neutral_mask(out, criterios, tabla).to_numpy().sum()) > 1
+
+
+def test_la_pantalla_del_desglose_pinta_la_cabecera_con_peso_y_marca_la_celda_neutral():
+    """De punta a punta: la tabla que llega a la pantalla trae el peso en la cabecera y la celda neutral sigue marcada
+    (la máscara indexa por la misma cabecera, no por la etiqueta pelada)."""
+    from streamlit.testing.v1 import AppTest
+
+    codigo = """
+import sys
+sys.path.insert(0, {raiz!r})
+import pandas as pd
+from src import location_scoring as ls
+from streamlit_app.dashboards import recommendation_dashboard as rd
+
+out = ls.score_zones(
+    pd.DataFrame({{"demanda": [10.0, None, 5.0]}}, index=pd.Index(["A", "B", "C"], name="zone_name")),
+    {{"demanda": 1.0}},
+)
+rd.render_contributions(out, [ls.POR_CLAVE["demanda"]])
+"""
+    at = AppTest.from_string(codigo.format(raiz=str(Path(__file__).resolve().parents[1])), default_timeout=60)
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    df = at.dataframe[0].value
+    assert any("(peso 1.00)" in c for c in df.columns)
 
 
 def test_el_desglose_se_pinta_abierto_y_explica_la_marca():
@@ -463,6 +524,46 @@ def test_la_frase_avisa_cuando_la_diferencia_sale_de_un_aporte_neutral(out, crit
         f["diferencia"] = 0.0 if f["clave"] != "demanda" else -0.05
     c["diferencia"] = -0.05
     assert "con aporte neutral" in frase_comparacion(c)
+
+
+def _pie_de_comparacion(valores_tiempo):
+    from streamlit.testing.v1 import AppTest
+
+    codigo = """
+import sys
+sys.path.insert(0, {raiz!r})
+import pandas as pd
+from src import location_scoring as ls
+from streamlit_app.dashboards import recommendation_dashboard as rd
+
+nan = float("nan")
+out = ls.score_zones(
+    pd.DataFrame(
+        {{"demanda": [10.0, 5.0, 0.0], "tiempo_viaje_prom": {tiempos!r}}},
+        index=pd.Index(["Alfa", "Beta", "Gamma"], name="zone_name"),
+    ),
+    {{"demanda": 0.5, "accesibilidad": 0.5}},
+)
+rd.render_comparison(out, [ls.POR_CLAVE["demanda"], ls.POR_CLAVE["accesibilidad"]], "Alfa")
+"""
+    raiz = str(Path(__file__).resolve().parents[1])
+    at = AppTest.from_string(codigo.format(raiz=raiz, tiempos=valores_tiempo), default_timeout=60)
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    return " ".join(c.value for c in at.caption)
+
+
+def test_el_pie_distingue_que_falte_el_dato_en_una_zona_o_en_las_dos():
+    """Hallazgo 1 del code-review: el pie decía «una de las dos zonas no tiene dato» también cuando faltaba en las DOS
+    (dos zonas con tiempo de viaje NaN). Ese caso es más fuerte: la diferencia de ese factor es cero y no distingue
+    nada. Con el texto antiguo la afirmación «una de las dos» salía igual en ambos casos."""
+    una = _pie_de_comparacion([10.0, float("nan"), 20.0])
+    assert "una de las dos zonas no tiene dato" in una and "ninguna de las dos" not in una
+
+    ninguna = _pie_de_comparacion([float("nan"), float("nan"), 10.0])
+    assert "ninguna de las dos zonas tiene dato" in ninguna
+    assert "no distingue nada" in ninguna
+    assert "una de las dos zonas no tiene dato" not in ninguna
 
 
 def test_el_grafico_son_dos_barras_apiladas_con_un_tramo_por_criterio(out, criterios):
