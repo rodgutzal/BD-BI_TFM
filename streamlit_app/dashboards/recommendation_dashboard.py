@@ -213,17 +213,57 @@ def build_contributions_table(out, criterios):
     return tabla.reset_index()
 
 
+def sin_dato_de(out, criterio) -> pd.Series:
+    """Qué zonas no tienen dato REAL de este criterio (True = sin dato). Es la misma condición que usa `build_summary`
+    (`crudo is None or pd.isna(crudo)` sobre la columna cruda), para que la tabla y el resumen nunca discrepen.
+
+    Se mira la columna cruda y no `<clave>_norm`: con un solo valor distinto en toda la tabla la normalización deja 0,5
+    para todas, y eso no es «sin dato». La competencia nunca sale de aquí como sin dato: sin POIs cerca es un 0 medido,
+    no un hueco (ver `zone_competition`)."""
+    if criterio.columna not in out:
+        return pd.Series(True, index=out.index)
+    return out[criterio.columna].isna()
+
+
+def build_neutral_mask(out, criterios) -> pd.DataFrame:
+    """Máscara con la forma de `build_contributions_table`: True en las celdas de aporte que son neutrales (0,5 × peso)
+    porque la zona no tiene dato de ese criterio. Va aparte para no cambiar la forma de la tabla, que otros usan.
+
+    Mismas filas (en el mismo orden) y mismas columnas que la tabla, con índice 0..n-1 como el suyo; «Zona» y «Puntaje»
+    son siempre False: el puntaje es la suma, no un aporte."""
+    tabla = build_contributions_table(out, criterios)
+    mascara = pd.DataFrame(False, index=tabla.index, columns=tabla.columns)
+    for criterio in criterios:
+        if f"aporte_{criterio.clave}" in out:
+            mascara[criterio.etiqueta] = sin_dato_de(out, criterio).to_numpy()
+    return mascara
+
+
+def style_contributions(tabla: pd.DataFrame, mascara: pd.DataFrame):
+    """La tabla de aportes con las celdas neutrales a la vista. Un neutral es `0,5 × peso`: un número que parece mérito
+    y no lo es, y la tabla de resultados ya deja esos huecos en blanco. Aquí no se puede dejar en blanco (el aporte suma
+    en el puntaje), así que se marca con gris Y con texto: solo el color no lo distinguiría para quien no lo ve."""
+    estilo = tabla.style.format({c: "{:.3f}" for c in tabla.columns if c != "Zona"})
+    for columna in tabla.columns:
+        filas = list(mascara.index[mascara[columna]])
+        if filas:
+            estilo = estilo.format("{:.3f} (neutral)", subset=pd.IndexSlice[filas, [columna]])
+    return estilo.apply(
+        lambda _: mascara.map(lambda x: "color: #8a8a8a; background-color: #f0f0f0" if x else ""),
+        axis=None,
+    )
+
+
 def render_contributions(out, criterios):
     tabla = build_contributions_table(out, criterios)
-    with st.expander("🔍 De dónde sale cada puntaje"):
-        st.dataframe(
-            tabla.style.format({c: "{:.3f}" for c in tabla.columns if c != "Zona"}),
-            width="stretch",
-            hide_index=True,
-        )
+    mascara = build_neutral_mask(out, criterios)
+    # Abierto por defecto: es la respuesta a «¿de dónde sale este número?», y plegado había que saber que existía.
+    with st.expander("🔍 De dónde sale cada puntaje", expanded=True):
+        st.dataframe(style_contributions(tabla, mascara), width="stretch", hide_index=True)
         st.caption(
             "Cada columna es **peso × valor normalizado (0-1)** de ese factor; la fila suma el puntaje. Un factor sin "
-            "dato en una zona entra como neutral (0,5 × su peso), no como el peor caso."
+            "dato en una zona entra como neutral (0,5 × su peso), no como el peor caso: esas celdas van en **gris y "
+            "con «(neutral)»**, porque suman al puntaje sin ser mérito de la zona."
         )
 
 
@@ -331,6 +371,160 @@ def build_summary(out, criterios, panorama=None, zona: Optional[str] = None, max
     }
 
 
+DIFERENCIA_MINIMA = (
+    0.0005  # por debajo de esto el número se muestra como 0.000 (3 decimales): no se nombra como ventaja
+)
+CRITERIOS_NOMBRADOS = 2  # cuántos criterios a favor y cuántos en contra nombra la frase; el resto está en la tabla
+
+
+def build_comparison(out, criterios, zona: Optional[str]) -> Optional[dict]:
+    """La zona elegida contra su rival: la mejor clasificada que NO sea ella. Responde «¿por qué esta y no aquella?»,
+    que es lo que el cliente pregunta; `build_summary` solo describe a la zona en aislamiento.
+
+    El rival sale de `out`, que ya viene ordenado por puntaje: la primera fila distinta de `zona`. Si `zona` gana, el
+    rival es la segunda; si no gana, es la ganadora. En ambos casos `diferencia` es `zona − rival`, así que es negativa
+    cuando la elegida va por detrás.
+
+    None y vacío no son lo mismo (como en `build_summary`): None es «no hay con quién comparar» (una sola zona, o una
+    zona que no está en la tabla) y la pantalla no pinta nada. Un resultado con `criterios` vacío no ocurre: sin
+    ningún criterio puntuado `score_zones` ya habría fallado.
+
+    `criterios` va ordenado por lo que le saca la elegida al rival, de mayor a menor ventaja. Cada uno lleva si alguna
+    de las dos zonas tenía el dato en blanco: ese aporte es neutral (0,5 × peso) y una diferencia que sale de ahí no
+    es mérito de nadie."""
+    if zona is None or zona not in out.index:
+        return None
+    rivales = [z for z in out.index if z != zona]
+    if not rivales:
+        return None
+    rival = rivales[0]
+    filas = []
+    for criterio in criterios:
+        columna = f"aporte_{criterio.clave}"
+        if columna not in out:
+            continue  # no se puntuó: ni por falta de datos ni por peso cero
+        sin_dato = sin_dato_de(out, criterio)
+        a_zona, a_rival = float(out.loc[zona, columna]), float(out.loc[rival, columna])
+        filas.append(
+            {
+                "clave": criterio.clave,
+                "etiqueta": criterio.corta,
+                "aporte_zona": a_zona,
+                "aporte_rival": a_rival,
+                "diferencia": a_zona - a_rival,
+                "neutral_zona": bool(sin_dato[zona]),
+                "neutral_rival": bool(sin_dato[rival]),
+            }
+        )
+    filas.sort(key=lambda f: -f["diferencia"])
+    return {
+        "zona": zona,
+        "rival": rival,
+        "puntaje_zona": float(out.loc[zona, "score"]),
+        "puntaje_rival": float(out.loc[rival, "score"]),
+        "diferencia": float(out.loc[zona, "score"]) - float(out.loc[rival, "score"]),
+        "criterios": filas,
+    }
+
+
+def frase_comparacion(comparacion: dict) -> str:
+    """La comparación en una frase. El sentido lo manda el signo de la diferencia TOTAL: si la zona elegida va por
+    detrás se dice «va por detrás de», no «gana a» (misma cautela que `render_summary` con la posición: no se corona a
+    quien no ganó). Nombra hasta dos criterios a favor y dos en contra; el resto queda en la tabla."""
+    zona, rival, total = comparacion["zona"], comparacion["rival"], comparacion["diferencia"]
+    a_favor = [f for f in comparacion["criterios"] if f["diferencia"] > DIFERENCIA_MINIMA]
+    en_contra = sorted(
+        (f for f in comparacion["criterios"] if f["diferencia"] < -DIFERENCIA_MINIMA), key=lambda f: f["diferencia"]
+    )
+
+    def nombrar(factores):
+        # Si alguna de las dos zonas no tenía el dato, esa diferencia sale de un aporte neutral: se dice en la frase.
+        return " y ".join(
+            f"**{f['etiqueta']}** ({'+' if f['diferencia'] > 0 else '−'}{abs(f['diferencia']):.3f}"
+            f"{', con aporte neutral' if f['neutral_zona'] or f['neutral_rival'] else ''})"
+            for f in factores
+        )
+
+    if abs(total) <= DIFERENCIA_MINIMA:
+        frase = f"**{zona}** empata con **{rival}** en puntaje"
+        if a_favor or en_contra:
+            frase += ", aunque por caminos distintos"
+    elif total > 0:
+        frase = f"**{zona}** gana a **{rival}** por {total:.3f}"
+    else:
+        frase = f"**{zona}** va por detrás de **{rival}** por {-total:.3f}"
+
+    # Primero lo que explica el sentido del resultado: lo que le da ventaja si gana, lo que le cuesta si pierde.
+    if total >= 0:
+        principal, verbo_p, contrario, verbo_c = a_favor, "le saca ventaja sobre todo en", en_contra, "pierde en"
+    else:
+        principal, verbo_p, contrario, verbo_c = en_contra, "pierde sobre todo en", a_favor, "compensa en"
+    partes = []
+    if principal:
+        partes.append(f"{verbo_p} {nombrar(principal[:CRITERIOS_NOMBRADOS])}")
+    if contrario:
+        partes.append(f"{verbo_c} {nombrar(contrario[:CRITERIOS_NOMBRADOS])}")
+    return frase + (": " + ", y ".join(partes) if partes else "") + "."
+
+
+def build_comparison_chart(comparacion: dict, criterios) -> go.Figure:
+    """Dos barras apiladas, una por zona, con un segmento por criterio. Cada barra mide su puntaje (la suma de sus
+    aportes), así que se ven a la vez los dos totales y de dónde sale la diferencia. No es una cascada: una cascada
+    ocultaría el puntaje de cada zona y aquí lo que se compara son los dos.
+
+    El orden de los segmentos es el de `criterios` (el de la tabla), no el de la diferencia: si cambiara con cada
+    comparación, el mismo criterio saldría en otro sitio cada vez. Un aporte neutral (sin dato) va rayado: aporta al
+    total sin ser mérito."""
+    zonas = [comparacion["zona"], comparacion["rival"]]
+    por_clave = {f["clave"]: f for f in comparacion["criterios"]}
+    fig = go.Figure()
+    for criterio in criterios:
+        fila = por_clave.get(criterio.clave)
+        if fila is None:
+            continue
+        neutrales = [fila["neutral_zona"], fila["neutral_rival"]]
+        fig.add_trace(
+            go.Bar(
+                name=criterio.corta,
+                x=zonas,
+                y=[fila["aporte_zona"], fila["aporte_rival"]],
+                marker=dict(pattern=dict(shape=["/" if n else "" for n in neutrales])),
+                customdata=["neutral: sin dato" if n else "dato medido" for n in neutrales],
+                hovertemplate="%{x}<br>" + criterio.corta + ": %{y:.3f} (%{customdata})<extra></extra>",
+            )
+        )
+    for zona, puntaje in zip(zonas, (comparacion["puntaje_zona"], comparacion["puntaje_rival"])):
+        fig.add_annotation(x=zona, y=puntaje, text=f"<b>{puntaje:.3f}</b>", showarrow=False, yshift=12)
+    fig.update_layout(
+        barmode="stack",
+        yaxis_title="Puntaje (suma de aportes)",
+        legend_title_text="Factor",
+        height=380,
+        margin=dict(t=30, b=10),
+    )
+    return fig
+
+
+def render_comparison(out, criterios, zona: Optional[str]):
+    """«¿Por qué esta y no aquella?»: la frase, las dos barras y el aviso de neutrales. No pinta nada sin rival."""
+    comparacion = build_comparison(out, criterios, zona)
+    if comparacion is None:
+        return
+    st.markdown(frase_comparacion(comparacion))
+    st.plotly_chart(build_comparison_chart(comparacion, criterios), width="stretch")
+    neutrales = [f["etiqueta"] for f in comparacion["criterios"] if f["neutral_zona"] or f["neutral_rival"]]
+    texto = (
+        "Cada barra mide el puntaje de la zona; cada tramo, lo que aportó un factor (peso × valor normalizado). "
+        f"El rival es la mejor zona de las que comparas que no es **{comparacion['zona']}**."
+    )
+    if neutrales:
+        texto += (
+            f" ⚠️ Rayado = aporte neutral: en {', '.join(neutrales)} una de las dos zonas no tiene dato y entra como "
+            "0,5 × su peso, así que esa parte de la diferencia no es mérito medido."
+        )
+    st.caption(texto)
+
+
 def render_summary(out, criterios, panorama=None, zona: Optional[str] = None):
     """El cierre de la pantalla: de la ciudad al sitio concreto, en un bloque que se pueda leer de un vistazo."""
     resumen = build_summary(out, criterios, panorama, zona)
@@ -346,6 +540,7 @@ def render_summary(out, criterios, panorama=None, zona: Optional[str] = None):
     else:  # la pantalla siempre pasa la ganadora, pero el texto no debe coronar a quien no ganó
         cuantas = f"la zona número {posicion} de las {zonas} que comparas"
     st.markdown(f"**{resumen['zona']}** es {cuantas}, con un puntaje de **{resumen['puntaje']:.3f}**.")
+    render_comparison(out, criterios, zona)
 
     con_dato = [f for f in resumen["factores"] if not f["sin_dato"]]
     if not resumen["puntaje"]:

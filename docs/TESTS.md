@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**60 archivos · 1320 funciones de test · 1576 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**60 archivos · 1336 funciones de test · 1592 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -36,7 +36,7 @@
 | [`tests/test_foursquare_client.py`](#teststest_foursquare_clientpy) | 12 | 28 |
 | [`tests/test_hybrid_scheduler.py`](#teststest_hybrid_schedulerpy) | 3 | 3 |
 | [`tests/test_license.py`](#teststest_licensepy) | 4 | 4 |
-| [`tests/test_location_scoring.py`](#teststest_location_scoringpy) | 34 | 34 |
+| [`tests/test_location_scoring.py`](#teststest_location_scoringpy) | 36 | 36 |
 | [`tests/test_locations.py`](#teststest_locationspy) | 5 | 5 |
 | [`tests/test_medallion.py`](#teststest_medallionpy) | 20 | 20 |
 | [`tests/test_merge_legacy_data.py`](#teststest_merge_legacy_datapy) | 1 | 1 |
@@ -58,7 +58,7 @@
 | [`tests/test_predictive_modeling_dashboard.py`](#teststest_predictive_modeling_dashboardpy) | 13 | 13 |
 | [`tests/test_predictive_modeling_ondemand.py`](#teststest_predictive_modeling_ondemandpy) | 6 | 6 |
 | [`tests/test_query_measurements_polyline.py`](#teststest_query_measurements_polylinepy) | 8 | 8 |
-| [`tests/test_recommendation_dashboard.py`](#teststest_recommendation_dashboardpy) | 17 | 17 |
+| [`tests/test_recommendation_dashboard.py`](#teststest_recommendation_dashboardpy) | 31 | 31 |
 | [`tests/test_recommendation_interpretacion_ui.py`](#teststest_recommendation_interpretacion_uipy) | 8 | 8 |
 | [`tests/test_recommendation_panorama_ui.py`](#teststest_recommendation_panorama_uipy) | 82 | 82+ |
 | [`tests/test_sectores.py`](#teststest_sectorespy) | 17 | 21+ |
@@ -909,6 +909,8 @@
 - `test_si_al_quitar_los_criterios_sin_datos_todo_lo_que_queda_pesa_cero_se_lanza_error` — Caso de borde: el único criterio con peso no tiene datos y el que sí los tiene pesa 0. No hay nada que ordenar.
 - `test_filtrar_zonas_no_cambia_el_puntaje_solo_las_filas` — Se puntúa sobre todas y luego se filtra: si normalizáramos sobre el subconjunto, el mismo sitio cambiaría de nota según con quién se le compare.
 - `test_build_zone_features_une_las_lentes_del_panorama` — Con `medianas`, la tabla de features trae también las columnas de las lentes, listas para puntuar.
+- `test_el_resultado_trae_el_peso_usado_de_cada_criterio_puntuado` — Cada criterio puntuado deja su `peso_<clave>`, igual al pasado (aquí ya suman 1), constante en todas las filas. Importa porque así `aporte = peso × normalizado` se comprueba leyendo solo el resultado, sin reconstruir los pesos.
+- `test_el_peso_del_resultado_es_el_efectivo_tras_renormalizar_y_quitar_lo_que_no_tiene_datos` — Sin rutas, la accesibilidad se omite y los otros dos se reparten su peso (0,5 : 0,25 -> 2/3 : 1/3). El `peso_<clave>` debe ser ese peso EFECTIVO, el que produjo el aporte, no el 0,5 que se pidió; y no hay columna para el criterio omitido.
 
 ## `tests/test_locations.py`
 
@@ -1532,6 +1534,20 @@
 - `test_el_resumen_sin_panorama_no_nombra_celdas` — Sin data/ml no hay celdas que concretar, pero la parte de zona sigue entera.
 - `test_el_resumen_distingue_sin_panorama_de_zona_sin_celdas_con_confianza` — Code-review: `celdas is None` mezclaba dos cosas distintas. None = no hay datos por celda que mirar; vacío = esta zona no tiene ninguna celda con confianza media o alta. Afirmar lo segundo cuando pasa lo primero sería inventarse algo sobre los datos.
 - `test_con_puntaje_cero_no_se_afirma_una_parte_del_total` — QA de Codex: una zona que queda la última en TODOS los criterios saca exactamente 0, y entonces dividir entre el puntaje para sacar el «% del total» no tiene sentido. `parte` queda en None y la pantalla lo dice con palabras.
+- `test_la_mascara_de_neutrales_marca_solo_los_aportes_sin_dato` — Marsaskala no tiene demografía: su aporte de población es 0,5 × peso y parece mérito. La máscara lo marca, y solo ese: tiene la misma forma que la tabla de aportes y deja en False Zona, Puntaje y lo que sí se midió.
+- `test_la_tabla_de_aportes_enseña_el_neutral_con_texto_y_color` — Solo el color no basta (no lo ve todo el mundo): la celda neutral lleva además «(neutral)», y las medidas no.
+- `test_el_desglose_se_pinta_abierto_y_explica_la_marca` — Regresión de la petición del asesor: el desglose salía plegado y había que saber que existía. Ahora sale abierto, y el pie dice qué significa el gris.
+- `test_la_comparacion_de_la_ganadora_elige_a_la_segunda_como_rival` — Si la zona elegida gana, su rival es la segunda del ranking; la diferencia total es positiva y es la resta de los puntajes, y por criterio las diferencias suman esa misma diferencia.
+- `test_la_comparacion_de_una_zona_que_no_gano_toma_a_la_ganadora_como_rival` — Caso que la pantalla permite (render_summary contempla posicion != 1): si la elegida NO es la primera, el rival es la ganadora, no la segunda, y la diferencia sale negativa. Con rival = «la siguiente» se compararía contra quien va detrás y se diría que gana a quien en realidad pierde.
+- `test_la_comparacion_de_la_segunda_toma_a_la_ganadora` — El rival es «la mejor que no sea la elegida»: para la segunda, la primera (no ella misma, ni la tercera).
+- `test_la_comparacion_sin_rival_devuelve_none_y_no_falla` — Con una sola zona (filtro) no hay con quién comparar: None, y la pantalla no pinta nada. Una zona desconocida o ninguna tampoco revientan.
+- `test_la_pantalla_con_una_sola_zona_no_pinta_comparacion` — Con una sola zona `render_summary` sigue funcionando y no enseña ninguna frase ni gráfico de comparación.
+- `test_la_frase_de_la_ganadora_dice_que_gana_y_en_que` — La ganadora «gana a» su rival por la diferencia, nombra donde le saca ventaja y, si pierde en algo, lo dice.
+- `test_la_frase_no_corona_a_una_zona_que_va_por_detras` — La cautela de render_summary (:346) llevada a la comparación: si la elegida va por detrás del rival, la frase lo dice en ese sentido («va por detrás de»), con la diferencia en positivo, y no afirma que gane.
+- `test_la_frase_distingue_ventajas_de_perdidas_con_su_signo` — Con diferencias a favor y en contra, la frase nombra cada una con su signo (+/−) y en su sitio.
+- `test_la_frase_avisa_cuando_la_diferencia_sale_de_un_aporte_neutral` — Marsaskala no tiene población: si una diferencia nombrada sale de ese aporte neutral, la frase no la vende como mérito medido.
+- `test_el_grafico_son_dos_barras_apiladas_con_un_tramo_por_criterio` — Una barra por zona (elegida y rival), un trazo por criterio, apiladas: cada barra suma el puntaje de su zona, que es lo que permite ver los dos totales y de dónde sale la diferencia a la vez.
+- `test_el_grafico_raya_el_aporte_neutral` — Un aporte sin dato aporta al total sin ser mérito: va rayado en la barra de su zona y liso en las demás.
 
 ## `tests/test_recommendation_interpretacion_ui.py`
 
