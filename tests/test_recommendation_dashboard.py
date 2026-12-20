@@ -24,6 +24,7 @@ from src.location_scoring import (
 )
 from src.locations import LOCATIONS
 from streamlit_app.dashboards.recommendation_dashboard import (
+    ESTILO_NEUTRAL,
     build_comparison,
     build_comparison_chart,
     build_contributions_table,
@@ -325,7 +326,25 @@ def test_la_tabla_de_aportes_enseña_el_neutral_con_texto_y_color(out, criterios
     tabla = build_contributions_table(out, criterios)
     html = style_contributions(tabla, build_neutral_mask(out, criterios)).to_html()
     assert html.count("(neutral)") == int(build_neutral_mask(out, criterios).to_numpy().sum()) > 1
-    assert "background-color: #f0f0f0" in html
+    assert "background-color: rgba(128, 128, 128, 0.18)" in html and "opacity: 0.6" in html
+
+
+def test_el_estilo_neutral_no_lleva_ningun_color_fijo_que_presuponga_un_tema(out, criterios):
+    """Regresión de la revisión en el navegador: el neutral llevaba `#f0f0f0` de fondo, que sobre el tema oscuro
+    (`rgb(14, 17, 23)`) sale como un recuadro blanco brillante. No hay config.toml, así que el tema lo decide el sistema
+    de quien abre la app: el estilo no puede llevar ningún color absoluto (hex, rgb sin transparencia ni nombre), solo un
+    velo semitransparente y `opacity`. Los tests de AppTest no ven el color, por eso se vigila aquí."""
+    import re
+
+    tabla = build_contributions_table(out, criterios)
+    css = style_contributions(tabla, build_neutral_mask(out, criterios)).to_html()
+    estilo = ESTILO_NEUTRAL
+    assert not re.search(r"#[0-9a-fA-F]{3,8}\b", estilo)  # ningún hex
+    assert not re.search(r"\brgb\(", estilo)  # ni rgb opaco
+    assert not re.search(r"(?<![-\w])color\s*:", estilo)  # ni color de texto fijo
+    for rgba in re.findall(r"rgba\([^)]*\)", estilo):
+        assert float(rgba.strip("rgba()").split(",")[-1]) < 1  # todo color debe ser translúcido
+    assert not re.search(r"#[0-9a-fA-F]{6}\b", css)  # y el HTML de la tabla tampoco los trae
 
 
 def test_la_cabecera_del_aporte_lleva_el_peso_que_trae_la_columna_y_no_uno_recalculado(out, criterios):
