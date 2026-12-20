@@ -539,16 +539,20 @@ def render_comparison(out, criterios, zona: Optional[str]):
         "Cada barra mide el puntaje de la zona; cada tramo, lo que aportó un factor (peso × valor normalizado). "
         f"El rival es la mejor zona de las que comparas que no es **{comparacion['zona']}**."
     )
+    # Un solo aviso con el prefijo una vez; si se dan los dos casos, van como dos cláusulas del mismo aviso.
+    clausulas = []
     if solo_una:
-        texto += (
-            f" ⚠️ Rayado = aporte neutral: en {', '.join(solo_una)} una de las dos zonas no tiene dato y entra como "
-            "0,5 × su peso, así que esa parte de la diferencia no es mérito medido."
+        clausulas.append(
+            f"en {', '.join(solo_una)} una de las dos zonas no tiene dato y entra como 0,5 × su peso, así que esa parte "
+            "de la diferencia no es mérito medido"
         )
     if ninguna:
-        texto += (
-            f" ⚠️ Rayado = aporte neutral: en {', '.join(ninguna)} ninguna de las dos zonas tiene dato, así que las dos "
-            "entran como 0,5 × su peso y esa parte de la diferencia es cero: no distingue nada entre ellas."
+        clausulas.append(
+            f"en {', '.join(ninguna)} ninguna de las dos zonas tiene dato, así que las dos entran como 0,5 × su peso y "
+            "esa parte de la diferencia es cero: no distingue nada entre ellas"
         )
+    if clausulas:
+        texto += " ⚠️ Rayado = aporte neutral: " + "; ".join(clausulas) + "."
     st.caption(texto)
 
 

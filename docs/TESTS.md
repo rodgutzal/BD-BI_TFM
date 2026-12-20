@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**60 archivos · 1340 funciones de test · 1596 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**60 archivos · 1341 funciones de test · 1597 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -58,7 +58,7 @@
 | [`tests/test_predictive_modeling_dashboard.py`](#teststest_predictive_modeling_dashboardpy) | 13 | 13 |
 | [`tests/test_predictive_modeling_ondemand.py`](#teststest_predictive_modeling_ondemandpy) | 6 | 6 |
 | [`tests/test_query_measurements_polyline.py`](#teststest_query_measurements_polylinepy) | 8 | 8 |
-| [`tests/test_recommendation_dashboard.py`](#teststest_recommendation_dashboardpy) | 35 | 35 |
+| [`tests/test_recommendation_dashboard.py`](#teststest_recommendation_dashboardpy) | 36 | 36 |
 | [`tests/test_recommendation_interpretacion_ui.py`](#teststest_recommendation_interpretacion_uipy) | 8 | 8 |
 | [`tests/test_recommendation_panorama_ui.py`](#teststest_recommendation_panorama_uipy) | 82 | 82+ |
 | [`tests/test_sectores.py`](#teststest_sectorespy) | 17 | 21+ |
@@ -1550,6 +1550,7 @@
 - `test_la_frase_distingue_ventajas_de_perdidas_con_su_signo` — Con diferencias a favor y en contra, la frase nombra cada una con su signo (+/−) y en su sitio.
 - `test_la_frase_avisa_cuando_la_diferencia_sale_de_un_aporte_neutral` — Marsaskala no tiene población: si una diferencia nombrada sale de ese aporte neutral, la frase no la vende como mérito medido.
 - `test_el_pie_distingue_que_falte_el_dato_en_una_zona_o_en_las_dos` — Hallazgo 1 del code-review: el pie decía «una de las dos zonas no tiene dato» también cuando faltaba en las DOS (dos zonas con tiempo de viaje NaN). Ese caso es más fuerte: la diferencia de ese factor es cero y no distingue nada. Con el texto antiguo la afirmación «una de las dos» salía igual en ambos casos.
+- `test_el_pie_con_los_dos_casos_a_la_vez_lleva_el_prefijo_una_sola_vez` — Regresión de la revisión: con un factor sin dato en UNA zona (demanda de Beta, el rival) y otro sin dato en LAS DOS (accesibilidad de Alfa y Beta), el pie repetía «⚠️ Rayado = aporte neutral:». Ahora es un solo aviso con el prefijo una vez y las dos cláusulas, sin perder que en el segundo caso la diferencia es cero y no distingue nada.
 - `test_el_grafico_son_dos_barras_apiladas_con_un_tramo_por_criterio` — Una barra por zona (elegida y rival), un trazo por criterio, apiladas: cada barra suma el puntaje de su zona, que es lo que permite ver los dos totales y de dónde sale la diferencia a la vez.
 - `test_el_grafico_raya_el_aporte_neutral` — Un aporte sin dato aporta al total sin ser mérito: va rayado en la barra de su zona y liso en las demás.
 

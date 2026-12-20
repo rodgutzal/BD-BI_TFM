@@ -526,7 +526,7 @@ def test_la_frase_avisa_cuando_la_diferencia_sale_de_un_aporte_neutral(out, crit
     assert "con aporte neutral" in frase_comparacion(c)
 
 
-def _pie_de_comparacion(valores_tiempo):
+def _pie_de_comparacion(valores_tiempo, valores_demanda=(10.0, 5.0, 0.0)):
     from streamlit.testing.v1 import AppTest
 
     codigo = """
@@ -539,7 +539,7 @@ from streamlit_app.dashboards import recommendation_dashboard as rd
 nan = float("nan")
 out = ls.score_zones(
     pd.DataFrame(
-        {{"demanda": [10.0, 5.0, 0.0], "tiempo_viaje_prom": {tiempos!r}}},
+        {{"demanda": {demanda!r}, "tiempo_viaje_prom": {tiempos!r}}},
         index=pd.Index(["Alfa", "Beta", "Gamma"], name="zone_name"),
     ),
     {{"demanda": 0.5, "accesibilidad": 0.5}},
@@ -547,7 +547,9 @@ out = ls.score_zones(
 rd.render_comparison(out, [ls.POR_CLAVE["demanda"], ls.POR_CLAVE["accesibilidad"]], "Alfa")
 """
     raiz = str(Path(__file__).resolve().parents[1])
-    at = AppTest.from_string(codigo.format(raiz=raiz, tiempos=valores_tiempo), default_timeout=60)
+    at = AppTest.from_string(
+        codigo.format(raiz=raiz, tiempos=valores_tiempo, demanda=list(valores_demanda)), default_timeout=60
+    )
     at.run()
     assert not at.exception, [e.value for e in at.exception]
     return " ".join(c.value for c in at.caption)
@@ -564,6 +566,18 @@ def test_el_pie_distingue_que_falte_el_dato_en_una_zona_o_en_las_dos():
     assert "ninguna de las dos zonas tiene dato" in ninguna
     assert "no distingue nada" in ninguna
     assert "una de las dos zonas no tiene dato" not in ninguna
+
+
+def test_el_pie_con_los_dos_casos_a_la_vez_lleva_el_prefijo_una_sola_vez():
+    """Regresión de la revisión: con un factor sin dato en UNA zona (demanda de Beta, el rival) y otro sin dato en LAS DOS
+    (accesibilidad de Alfa y Beta), el pie repetía «⚠️ Rayado = aporte neutral:». Ahora es un solo aviso con el prefijo
+    una vez y las dos cláusulas, sin perder que en el segundo caso la diferencia es cero y no distingue nada."""
+    nan = float("nan")
+    pie = _pie_de_comparacion([nan, nan, 10.0], [10.0, nan, 0.0])
+    assert pie.count("Rayado = aporte neutral") == 1 and pie.count("⚠️") == 1
+    assert "una de las dos zonas no tiene dato" in pie
+    assert "ninguna de las dos zonas tiene dato" in pie
+    assert "no distingue nada entre ellas" in pie
 
 
 def test_el_grafico_son_dos_barras_apiladas_con_un_tramo_por_criterio(out, criterios):
