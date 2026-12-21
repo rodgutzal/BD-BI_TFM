@@ -148,7 +148,7 @@ def build_map(vista, capa: str, seleccionada: Optional[str], acercar: bool = Fal
     fig = go.Figure()
     if len(sin):
         fig.add_trace(
-            go.Scattermapbox(
+            go.Scattermap(
                 lat=sin["lat"],
                 lon=sin["lon"],
                 mode="markers",
@@ -160,7 +160,7 @@ def build_map(vista, capa: str, seleccionada: Optional[str], acercar: bool = Fal
         )
     esc = "RdBu_r" if capa == pv.CAPA_BRECHA else "YlOrRd"
     fig.add_trace(
-        go.Scattermapbox(
+        go.Scattermap(
             lat=con["lat"],
             lon=con["lon"],
             mode="markers",
@@ -185,7 +185,7 @@ def build_map(vista, capa: str, seleccionada: Optional[str], acercar: bool = Fal
         f = vista.loc[elegida]
         lat_sq, lon_sq = cuadrado_celda(elegida)
         fig.add_trace(
-            go.Scattermapbox(
+            go.Scattermap(
                 lat=lat_sq,
                 lon=lon_sq,
                 mode="lines",
@@ -197,7 +197,7 @@ def build_map(vista, capa: str, seleccionada: Optional[str], acercar: bool = Fal
             )
         )
         fig.add_trace(
-            go.Scattermapbox(
+            go.Scattermap(
                 lat=[f["lat"]],
                 lon=[f["lon"]],
                 mode="markers+text",
@@ -212,7 +212,7 @@ def build_map(vista, capa: str, seleccionada: Optional[str], acercar: bool = Fal
         if acercar:
             centro, zoom = dict(lat=float(f["lat"]), lon=float(f["lon"])), ZOOM_CELDA
     fig.update_layout(
-        mapbox=dict(style="open-street-map", center=centro, zoom=zoom),
+        map=dict(style="open-street-map", center=centro, zoom=zoom),
         height=520,
         margin=dict(l=0, r=0, t=0, b=0),
         showlegend=False,

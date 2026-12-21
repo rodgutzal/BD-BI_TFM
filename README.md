@@ -115,7 +115,7 @@ BD_BI_TFM/
 │   │   ├── operations_dashboard.py
 │   │   ├── analyst_dashboard.py            ← incluye, en su pestaña Model Performance, predictive_modeling_dashboard (ver abajo)
 │   │   ├── predictive_modeling_dashboard.py ← NO es un dashboard aparte: se renderiza dentro de la pestaña Model Performance de Analyst
-│   │   ├── maps_dashboard.py               ← mapa de rutas (Plotly Scattermapbox) + overlay de POIs
+│   │   ├── maps_dashboard.py               ← mapa de rutas (Plotly Scattermap) + overlay de POIs
 │   │   └── recommendation_dashboard.py     ← ¿dónde abrir un negocio? — interfaz de src/location_scoring.py para el usuario final
 │   └── legacy_reference/          ← dashboards de los repos originales, NO activos (ver más abajo)
 ├── tests/                        ← pytest, un archivo por módulo o tema; todos documentados: ver la sección "Tests" y docs/TESTS.md (catálogo generado)
@@ -396,7 +396,7 @@ El proyecto separa dependencias en `requirements.txt` (lo mínimo para correr el
 **Cambios que hice al auditar `requirements-dev.txt` original** (de urban-mobility-analytics1):
 - **Faltaban `xgboost` y `prophet`**: `ensemble_predictor.py` ya los importaba con `try/except`, pero no estaban declarados en ningún requirements — el ensemble se degradaba en silencio a solo 2 de 4 modelos. Agregados.
 - **`dowhy` no lo usa ningún archivo del proyecto** (ni siquiera `causal_analysis.py`, que implementa su propio análisis de asociación ajustada con `sklearn`/`scipy`). Lo dejé comentado como posible extensión futura, no como dependencia real.
-- **`pydeck` estaba en `requirements.txt` pero nada lo importa** (los mapas usan `plotly.graph_objects.Scattermapbox` con estilo `open-street-map` — gratis, sin token — en `maps_dashboard.py`, no pydeck). Eliminado.
+- **`pydeck` estaba en `requirements.txt` pero nada lo importa** (los mapas usan `plotly.graph_objects.Scattermap` con estilo `open-street-map` — gratis, sin token — en `maps_dashboard.py`, no pydeck). Eliminado.
 - Agregado `urllib3` explícito en `requirements.txt`: `ors_client.py`, `tomtom_client.py` y `weather_client.py` lo importan directamente (`from urllib3.util.retry import Retry`), no solo como dependencia transitiva de `requests`.
 
 ---
@@ -496,7 +496,7 @@ selector lateral entre 5 vistas —
 - **Executive**: KPIs del sistema (con su variación frente al periodo anterior) y mejores/peores rutas, que leen de `gold_route_kpis`; la tendencia y el histograma de 30 días se agregan en SQL directamente desde `route_measurements` (`RouteDatabase.get_daily_average` / `query_columns`), cubriendo la ventana completa y no solo las últimas N filas
 - **Operations**: monitoreo en tiempo real y alertas
 - **Analyst**: exploración de datos, correlaciones y análisis de series de tiempo (incluye un tab **SQL Query** de solo lectura sobre `data/mobility.db`). La pestaña **Model Performance** muestra el estado de los modelos entrenados por ruta y, debajo, renderiza **`predictive_modeling_dashboard`** — clasificación (Random Forest / regresión logística) y regresión de tiempo de viaje, con curva ROC y comparación de modelos, más forecast temporal (ARIMA) y clustering; no es una vista aparte del selector, vive dentro de esa pestaña de Analyst. **Los cuatro modelos se entrenan bajo demanda**, al pulsar su botón (o el de "los cuatro"), no al abrir la pantalla (ver Troubleshooting)
-- **Maps**: rutas monitorizadas sobre un mapa (`plotly.graph_objects.Scattermapbox`, estilo `open-street-map` — sin token), coloreadas por retraso reciente, con overlay opcional de POIs. Selector de fuente (Ninguna / Overpass / Foursquare — una a la vez, no combinadas) y, debajo, un multiselect con las categorías de esa fuente (en Foursquare todas marcadas por defecto; en Overpass arrancan marcadas solo las 4 clásicas — `food_drink`, `leisure` y `sport` suman miles de puntos y se activan a pedido)
+- **Maps**: rutas monitorizadas sobre un mapa (`plotly.graph_objects.Scattermap`, estilo `open-street-map` — sin token), coloreadas por retraso reciente, con overlay opcional de POIs. Selector de fuente (Ninguna / Overpass / Foursquare — una a la vez, no combinadas) y, debajo, un multiselect con las categorías de esa fuente (en Foursquare todas marcadas por defecto; en Overpass arrancan marcadas solo las 4 clásicas — `food_drink`, `leisure` y `sport` suman miles de puntos y se activan a pedido)
 - **Recomendación**: para el usuario final — describe el negocio en texto libre ("quiero abrir una pizzería"), el sistema lo interpreta y puntúa las 7 zonas (`src/location_scoring.py`), con un mapa de las zonas (marcadores coloreados por puntaje), tabla con el desglose completo (nunca solo el número final: cada factor aparece con su valor crudo —población, conteo de competencia, tiempo de viaje— y con su valor normalizado 0-1, donde más alto siempre es mejor; una zona sin dato en un factor se muestra como "sin dato" y se puntúa como neutral) y pesos ajustables por el usuario
 
 ## Consultar la base de datos con SQL

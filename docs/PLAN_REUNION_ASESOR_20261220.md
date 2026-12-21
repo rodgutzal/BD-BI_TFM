@@ -16,8 +16,9 @@ Las estimaciones son eso, estimaciones; no están probadas. El estado del códig
 | 2 | **Bloque 1 completo.** Desglose abierto por defecto, comparación contra la zona rival con barras apiladas, marca de aportes neutrales y sensibilidad de pesos | #90, #91, #92 |
 | 3 | **Bloque 6 paso 1.** Sección de replicabilidad: [`REPLICABILIDAD.md`](REPLICABILIDAD.md) | #93 |
 | — | Cifras que no cuadraban, encontradas al verificar lo anterior: el README decía «tres factores» (son seis) y el recuento de mayoristas aparecía como 1, como 3 y como 4 (son **4**: el selector captura `shop=wholesale` **y** `shop=trade`) | #94 |
+| 4 | **Bloque 3, paso 1.** Migración `*mapbox` → `*map` (MapLibre): 12 trazas, 3 layouts, 11 usos en tests. Los avisos de la suite bajan de 2091 a 449 | #96 |
 
-**Lo siguiente: Bloque 3** (migración `*mapbox` → `*map`, filtro de costa, coroplético). El inventario de la migración está medido abajo y al día.
+**Lo siguiente: Bloque 3, pasos 2 a 7** — decidir la fuente de los polígonos de costa, convertir `places` en filtro, medir el impacto antes de aplicarlo, coroplético de celdas, mapa por capas y mapa por percentil de ajuste.
 
 **Lo que hay que hacer antes de tocar código**, y no es código: ver la app con la lista del asesor delante, pantalla por pantalla, para separar «no existe» de «existe pero no se encuentra». El bloque 1 enseñó que esa distinción es la que más trabajo ahorra: su punto de mayor retorno resultó ser un `expanded=True`, no una funcionalidad nueva.
 
@@ -73,7 +74,9 @@ plotly 6.7.0
 DeprecationWarning: *scattermapbox* is deprecated! Use *scattermap* instead.
 ```
 
-Los seis mapas del proyecto usan `go.Scattermapbox`. `go.Scattermap` y `go.Choroplethmap` ya existen (MapLibre). Esto atraviesa todos los puntos de mapas del asesor: conviene migrar **una vez**, al principio del bloque 3, y no arrastrar la deuda en cada cambio.
+Los mapas del proyecto usaban `go.Scattermapbox`. `go.Scattermap` y `go.Choroplethmap` ya existen (MapLibre). Esto atraviesa todos los puntos de mapas del asesor: convenía migrar **una vez**, al principio del bloque 3, y no arrastrar la deuda en cada cambio.
+
+✅ **HECHO (PR #96).** 12 trazas, 3 layouts y 11 usos en tests, renombrados y nada más. La prueba de que quedó completa: **los avisos de la suite bajan de 2091 a 449**, y no queda ninguna línea con «scattermap» en la salida de pytest. El estilo `open-street-map` sigue siendo válido en MapLibre, así que no hubo que tocar ningún estilo, centro ni zoom: las propiedades anidadas son idénticas.
 
 ---
 
@@ -186,13 +189,15 @@ El único sitio donde la comparación tiene sentido es el **modelo de oferta esp
 
 ### Pasos
 
-1. **Migrar de `*mapbox` a `*map`** (hallazgo 0.3), antes de tocar nada más. Cambio mecánico, con los tests de UI existentes como red. **Inventario remedido el 21-dic sobre `b9c0930`** (los números de línea del dashboard de recomendación se movieron con el PR #92, así que los anteriores ya no valían):
+1. ✅ **HECHO (PR #96): migrada de `*mapbox` a `*map`** (hallazgo 0.3), antes de tocar nada más. Lo que se cambió, medido antes de empezar:
 
-   | Qué | Cuántos | Dónde |
-   |---|---|---|
-   | `go.Scattermapbox(` | **12 trazas** | `maps_dashboard.py:134, 151, 208`; `panorama_section.py:151, 163, 188, 200`; `recommendation_dashboard.py:791, 798, 818, 832, 855` |
-   | `mapbox=dict(...)` en el layout | **3** | `maps_dashboard.py:168`; `panorama_section.py:215`; `recommendation_dashboard.py:870` |
-   | Tests que lo afirman | **11 usos en 2 archivos** | `test_recommendation_panorama_ui.py:189-193, 201, 711-714` (9 aserciones sobre `layout.mapbox`) y `test_dashboards_executive_maps.py:597, 634` (2 llamadas a `add_scattermapbox`) |
+   | Qué | Cuántos |
+   |---|---|
+   | `go.Scattermapbox(` → `go.Scattermap(` | **12 trazas**, en los 3 dashboards de mapa |
+   | `mapbox=dict(...)` → `map=dict(...)` en el layout | **3** |
+   | Usos en tests | **11 en 2 archivos**: 9 aserciones `layout.mapbox` → `layout.map` y 2 `add_scattermapbox` → `add_scattermap` |
+
+   El diff fueron 26 líneas, todas renombres, sin tocar argumentos, orden ni estilo. `open-street-map` sigue siendo un estilo válido en MapLibre y las propiedades anidadas son idénticas, así que no hubo que decidir nada.
 
    `plotly==6.7.0` está fijado en `requirements.txt:8`, así que la migración no depende de actualizar nada. Los tests son la red: nueve de esas aserciones leen `layout.mapbox` y habrá que pasarlas a `layout.map`.
 2. **Decidir la fuente de los polígonos de costa**, y es una decisión con consecuencias:
@@ -210,7 +215,7 @@ El único sitio donde la comparación tiene sentido es el **modelo de oferta esp
 
 - **El punto 4 es delicado.** Si el filtro de costa cambia qué celdas están activas, cambian los conteos, y con ellos `data/ml/cell_counts.csv`, `panorama.csv` y sus manifiestos con sha256. Peor: **puede cambiar números ya publicados en la memoria**. Hay que medirlo primero y decidir conscientemente si se republica (y se declara el cambio, como se hizo con la brecha de oferta) o se deja como limitación documentada.
 - Un GeoJSON nuevo versionado es un dato de terceros: va a `docs/DATOS_Y_LICENCIAS.md` con su licencia y atribución. El repositorio es público.
-- La migración a `*map` toca los tests de UI que afirman sobre `layout.mapbox` (ver el inventario del paso 1).
+- ~~La migración a `*map` toca los tests de UI que afirman sobre `layout.mapbox`~~ — hecho en el PR #96; esas 9 aserciones ya leen `layout.map`.
 - **Este bloque es todo pantalla, así que hay que mirarlo en el navegador, no solo en `AppTest`.** El bloque 1 dejó dos defectos que ninguna otra capa cazó (un gris fijo sobre tema oscuro y una frase contradictoria por redondeo). Un mapa que cambia de motor de render es justo donde eso vuelve a pasar: lo que se rompe es el aspecto, no la aserción.
 
 **Estimación:** 3-4 sesiones. La migración y el coroplético son mecánicos; el filtro de costa es el que requiere criterio.
@@ -359,7 +364,7 @@ No es el orden de la lista del asesor: es el orden que maximiza lo que se puede 
 | ~~1~~ | ~~**Aclarar el malentendido de la red neuronal** (§0.1)~~ | ✅ **Hecho.** No hay ninguna red en el recomendador; es un MCDA |
 | ~~2~~ | ~~**Bloque 1: lo que falta del desglose**~~ | ✅ **Hecho** (PR #90, #91, #92) |
 | ~~3~~ | ~~**Bloque 6 paso 1: sección de replicabilidad**~~ | ✅ **Hecho** (PR #93) |
-| **4** | **Bloque 3: migración a `*map` + filtro de costa + coroplético** ← **AQUÍ** | La migración hay que hacerla una vez y antes del resto de mapas. Inventario medido en §3, paso 1 |
+| **4** | **Bloque 3: migración a `*map` ✅ (#96) + filtro de costa + coroplético** ← **AQUÍ** | La migración ya está hecha. Siguen los pasos 2 a 7: costa, coroplético, capas y percentil |
 | 5 | **Bloque 5 puntos 1-3: PCA y clusters explicados** | Barato y visible |
 | 6 | **Bloque 2: árbol contra red, preregistrado** | El de más fondo metodológico; necesita su protocolo |
 | 7 | **Bloque 4: precálculo** | Después de medir, y después de saber qué se va a mostrar |

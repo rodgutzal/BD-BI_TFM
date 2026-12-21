@@ -208,9 +208,12 @@ agregó `.env`/`.env.local` a `.dockerignore`.
 - `requirements.txt` incluía `pydeck`, que no importa ningún archivo.
   Eliminado, y sigue fuera. **Corrección (20-nov-2026):** esta nota decía
   que «el mapa usa `st.map()` nativo de Streamlit», y eso ya no es cierto.
-  Los mapas activos los dibuja Plotly con `go.Scattermapbox` sobre teselas
+  Los mapas activos los dibuja Plotly con `go.Scattermap` sobre teselas
   `open-street-map` (`maps_dashboard.py`, `panorama_section.py`,
-  `recommendation_dashboard.py`). El único `st.map()` que queda vive en
+  `recommendation_dashboard.py`). **Actualización (21-dic-2026):** eran
+  `go.Scattermapbox`, que Plotly 6.7 marca como obsoleto; se migraron a las
+  trazas de MapLibre. El estilo `open-street-map` sigue siendo válido, así que
+  el cambio fue solo de nombres. El único `st.map()` que queda vive en
   `streamlit_app/legacy_reference/components.py`, que no se ejecuta. El
   motivo para quitar `pydeck` no cambia —nadie lo importa—, pero la razón
   que daba esta línea describía un mapa que el proyecto ya no dibuja así.

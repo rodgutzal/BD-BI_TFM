@@ -594,7 +594,7 @@ def test_maps_si_falla_la_capa_de_infraestructura_el_mapa_de_rutas_se_dibuja_sin
     error de sección), y el fallo queda en el registro."""
 
     def capa_rota(fig, *_args, **_kw):
-        fig.add_scattermapbox(lat=[35.9], lon=[14.5], name="capa a medias")  # a medias: no debe quedar en el mapa
+        fig.add_scattermap(lat=[35.9], lon=[14.5], name="capa a medias")  # a medias: no debe quedar en el mapa
         raise RuntimeError("tabla pois inexistente")
 
     monkeypatch.setattr(mp, "render_poi_layer", capa_rota)
@@ -631,7 +631,7 @@ def test_maps_una_capa_que_falla_a_mitad_no_deja_marcadores_sueltos_en_el_mapa(b
     db, _ = base
 
     def capa_rota(fig, *_args, **_kw):
-        fig.add_scattermapbox(lat=[35.9], lon=[14.5], name="capa a medias")
+        fig.add_scattermap(lat=[35.9], lon=[14.5], name="capa a medias")
         raise RuntimeError("se cayó a mitad")
 
     monkeypatch.setattr(mp, "render_poi_layer", capa_rota)

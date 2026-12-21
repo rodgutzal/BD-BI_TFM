@@ -788,14 +788,14 @@ def _traza_zonas(out, destacada: Optional[str], con_celdas: bool):
         name="zonas",
     )
     if not con_celdas:
-        return go.Scattermapbox(
+        return go.Scattermap(
             marker=dict(
                 size=22, color=out["score"], colorscale="RdYlGn", showscale=True, colorbar=dict(title="Puntaje")
             ),
             **comun,
         )
     colores = ["#1a7f37" if z == destacada else "#8a8a8a" for z in out.index]
-    return go.Scattermapbox(marker=dict(size=16, color=colores, opacity=0.9), **comun)
+    return go.Scattermap(marker=dict(size=16, color=colores, opacity=0.9), **comun)
 
 
 def build_score_map(out, panorama=None, zona: Optional[str] = None, capa: Optional[str] = None, isla: bool = False):
@@ -815,7 +815,7 @@ def build_score_map(out, panorama=None, zona: Optional[str] = None, capa: Option
         con, sin = celdas[valores.notna()], celdas[valores.isna()]
         if len(sin):  # sin dato no es lo mismo que valor bajo: se dibujan en gris, no se omiten en silencio
             fig.add_trace(
-                go.Scattermapbox(
+                go.Scattermap(
                     lat=sin["lat"],
                     lon=sin["lon"],
                     mode="markers",
@@ -829,7 +829,7 @@ def build_score_map(out, panorama=None, zona: Optional[str] = None, capa: Option
                 )
             )
         fig.add_trace(
-            go.Scattermapbox(
+            go.Scattermap(
                 lat=con["lat"],
                 lon=con["lon"],
                 mode="markers",
@@ -852,7 +852,7 @@ def build_score_map(out, panorama=None, zona: Optional[str] = None, capa: Option
         for cell_id in [c for c in panorama.marcadas if c in celdas.index]:
             lat_sq, lon_sq = ps.cuadrado_celda(cell_id)
             fig.add_trace(
-                go.Scattermapbox(
+                go.Scattermap(
                     lat=lat_sq,
                     lon=lon_sq,
                     mode="lines",
@@ -867,7 +867,7 @@ def build_score_map(out, panorama=None, zona: Optional[str] = None, capa: Option
             centro, zoom = dict(lat=LOCATIONS[zona].latitude, lon=LOCATIONS[zona].longitude), ZOOM_ZONA
     fig.add_trace(_traza_zonas(out, zona, con_celdas))
     fig.update_layout(
-        mapbox=dict(style="open-street-map", center=centro, zoom=zoom),
+        map=dict(style="open-street-map", center=centro, zoom=zoom),
         height=520,
         margin=dict(l=0, r=0, t=0, b=0),
         showlegend=False,
