@@ -1,0 +1,18 @@
+{
+  "anillos": 36,
+  "atribucion": "© colaboradores de OpenStreetMap, ODbL (https://www.openstreetmap.org/copyright)",
+  "base_osm": "2026-12-21T20:20:33Z",
+  "consulta": "[out:json][timeout:150];\nway[\"natural\"=\"coastline\"](35.76,14.15,36.11,14.62);\nout geom;",
+  "ejecutado": "2026-12-21T20:22:41Z",
+  "espejo": "respuesta guardada en un archivo local",
+  "filas": 2295,
+  "formato": 1,
+  "por_costa": {
+    "cercana": 104,
+    "mar": 706,
+    "tierra": 1485
+  },
+  "sha256": "2a77958cee608fea88c77d637fef6fcc555750af6eca3fa61b15c513fdcca5c3",
+  "tramos": 93,
+  "tramos_sin_cerrar": 0
+}

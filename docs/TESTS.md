@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**60 archivos · 1370 funciones de test · 1627 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**61 archivos · 1384 funciones de test · 1641 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -41,6 +41,7 @@
 | [`tests/test_medallion.py`](#teststest_medallionpy) | 20 | 20 |
 | [`tests/test_merge_legacy_data.py`](#teststest_merge_legacy_datapy) | 1 | 1 |
 | [`tests/test_migrations.py`](#teststest_migrationspy) | 18 | 18 |
+| [`tests/test_ml_coast.py`](#teststest_ml_coastpy) | 14 | 14 |
 | [`tests/test_ml_context.py`](#teststest_ml_contextpy) | 37 | 39+ |
 | [`tests/test_ml_grid.py`](#teststest_ml_gridpy) | 19 | 22 |
 | [`tests/test_ml_inputs_bundle.py`](#teststest_ml_inputs_bundlepy) | 36 | 36 |
@@ -990,6 +991,28 @@
 - `test_backfill_csv_inexistente_o_vacio_no_se_conecta` — Con un CSV inexistente o vacío, el backfill no abre ninguna conexión.
 - `test_backfill_sin_psycopg2_instalado_devuelve_cero` — Si `psycopg2` no está instalado, el backfill devuelve 0 en vez de fallar.
 - `test_backfill_main_devuelve_el_codigo_segun_las_filas` — `main` del backfill devuelve 0 si migró filas y 1 si no migró ninguna.
+
+## `tests/test_ml_coast.py`
+
+> Tests de la clasificación tierra / cercana / mar de cada celda (src/ml/places.py y tools/build_coastline.py): armado de
+> los anillos de costa desde la respuesta de Overpass, la regla centro-y-esquinas y el archivo con manifiesto. Sin red: la
+> respuesta de OSM está guardada en tests/fixtures_costa_osm.json (© colaboradores de OpenStreetMap, ODbL; sin los
+> campos `nodes` y `bounds`, que no se usan).
+
+- `test_los_93_tramos_cierran_en_36_anillos` — Pedida el archipiélago entero, la costa cierra del todo: 93 tramos -> 36 anillos y ninguno sin cerrar. Importa porque con un anillo abierto el punto-en-polígono daría tierra o mar al azar cerca de él.
+- `test_recortada_al_bbox_de_la_rejilla_no_cierra_ningun_anillo` — Por qué la consulta pide el archipiélago y no la rejilla: la rejilla es más pequeña que Malta, y con los tramos recortados a ella ningún anillo cierra. Recorta los tramos del fixture a la rejilla y comprueba que se pierde la costa cerrada; así el test falla si alguien «optimiza» el bbox de la consulta.
+- `test_la_consulta_pide_la_costa_del_archipielago` — La consulta es `natural=coastline` sobre el bbox del archipiélago, que contiene la rejilla entera.
+- `test_tres_valores_y_una_celda_conocida_de_cada_tipo` — La clasificación usa exactamente tres valores, y tres celdas conocidas caen donde deben: r26c26 (La Valeta, tierra), r00c44 (esquina sureste de la isla, el centro en el mar pero con tierra en un borde: cercana) y r44c50 (mar abierto al noreste).
+- `test_ninguna_celda_mar_tiene_costa_dentro_y_toda_cercana_tiene_tierra` — Propiedad, no repetición de la regla: (a) ningún segmento de costa corta una celda `mar` ni deja un vértice dentro de ella; (b) toda `cercana` tiene el centro fuera y algo de tierra dentro (una esquina en tierra o un segmento que la corta). Regresión de un hallazgo de revisión: con centro-y-esquinas solo, 9 celdas activas `mar` eran en realidad de costa, porque un promontorio entra sin cubrir ni el centro ni una esquina; el test que recalculaba la misma regla con los mismos ayudantes no lo habría cazado nunca. Se comprueba con un cálculo por orientaciones, distinto del del código.
+- `test_las_celdas_que_el_primer_borrador_llamaba_mar_son_cercana` — Las 5 celdas activas que centro-y-esquinas llamaba `mar` y que sí tienen costa dentro salen `cercana`. `r23c29` la toca por un vértice dentro de la celda sin cubrir centro ni esquinas. Las 4 que un cálculo de intersección erróneo (Cohen-Sutherland incompleto) daba por tocadas siguen `mar`: la costa pasa a 9-71 m de ellas sin cortarlas.
+- `test_un_espigon_estrecho_hace_cercana_y_una_diagonal_que_pasa_de_largo_no` — Casos mínimos con anillos a mano. (a) Una lengua de tierra estrecha entra en la celda sin cubrir ni el centro ni ninguna esquina: `cercana`. (b) Un triángulo de tierra cuya hipotenusa pasa por fuera de la esquina de la celda sin tocarla (su caja sí solapa con la de la celda): `mar`. Esto último es el falso positivo de Cohen-Sutherland que no debe volver.
+- `test_recuentos_sobre_la_rejilla_completa` — Sobre las 2.295 celdas: 1.485 con el centro en tierra (cifra comprobada del diseño), 104 cercanas y 706 mar.
+- `test_una_isla_cuadrada_en_un_ejemplo_minimo` — Caso mínimo de la regla con un anillo a mano (un cuadrado de tierra que ocupa la mitad oeste de una celda): su centro queda fuera, pero sus esquinas del oeste dentro -> `cercana`; una celda lejos -> `mar`; una celda dentro del todo -> `tierra`.
+- `test_csv_reproducible_desde_el_mismo_crudo` — Dos ejecuciones desde el mismo crudo dan el CSV idéntico byte a byte (orden determinista de filas), y coincide con el publicado en data/ml. Importa porque el archivo va con sha256 en su manifiesto.
+- `test_manifiesto_con_procedencia_y_atribucion` — El manifiesto lleva el sha256 del CSV, la fecha de la base de OSM de la respuesta, la atribución ODbL y los recuentos; `verify_coast` lo da por íntegro y detecta un CSV alterado.
+- `test_el_archivo_publicado_esta_integro_y_sobre_las_activas_da_1030_77_32` — data/ml/cell_coast.csv coincide con su manifiesto y, sobre las celdas activas del panorama, da 1.030 tierra, 77 cercanas y 32 mar: la decisión de diseño (las cercanas cuentan, solo se va el mar) medida sobre la rejilla activa.
+- `test_sin_costa_cerrada_no_escribe_nada` — Una respuesta sin tramos de costa no deja ningún archivo: mejor nada que una clasificación toda de mar.
+- `test_dry_run_no_hace_red` — `--dry-run` imprime la consulta y no llama a la red (no construye el cliente de Overpass).
 
 ## `tests/test_ml_context.py`
 

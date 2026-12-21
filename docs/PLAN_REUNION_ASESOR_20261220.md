@@ -17,8 +17,10 @@ Las estimaciones son eso, estimaciones; no están probadas. El estado del códig
 | 3 | **Bloque 6 paso 1.** Sección de replicabilidad: [`REPLICABILIDAD.md`](REPLICABILIDAD.md) | #93 |
 | — | Cifras que no cuadraban, encontradas al verificar lo anterior: el README decía «tres factores» (son seis) y el recuento de mayoristas aparecía como 1, como 3 y como 4 (son **4**: el selector captura `shop=wholesale` **y** `shop=trade`) | #94 |
 | 4 | **Bloque 3, paso 1.** Migración `*mapbox` → `*map` (MapLibre): 12 trazas, 3 layouts, 11 usos en tests. Los avisos de la suite bajan de 2091 a 449 | #96 |
+| — | Colores de lo que se dibuja **encima** del mapa: la leyenda era blanco sobre blanco y los nombres de las 7 zonas no se leían | #97 |
+| 5 | **Bloque 3, pasos 2-4.** Filtro de costa: clasificación `tierra` / `cercana` / `mar` de las 2.295 celdas contra `natural=coastline`, con su herramienta y su artefacto. Medido antes de aplicar: de las 1.139 activas, **32** están del todo en el agua y **ninguna** aparece en ningún top 10 | #98 |
 
-**Lo siguiente: Bloque 3, pasos 2 a 7** — decidir la fuente de los polígonos de costa, convertir `places` en filtro, medir el impacto antes de aplicarlo, coroplético de celdas, mapa por capas y mapa por percentil de ajuste.
+**Lo siguiente: Bloque 3, pasos 5 a 7** — **aplicar** la clasificación de costa en la interfaz (excluir `mar`, marcar `cercana`), el coroplético de celdas, el mapa por capas y el mapa por percentil de ajuste. El paso 5 arrastra además el contraste que quedó pendiente del PR #97.
 
 **Lo que hay que hacer antes de tocar código**, y no es código: ver la app con la lista del asesor delante, pantalla por pantalla, para separar «no existe» de «existe pero no se encuentra». El bloque 1 enseñó que esa distinción es la que más trabajo ahorra: su punto de mayor retorno resultó ser un `expanded=True`, no una funcionalidad nueva.
 
@@ -199,14 +201,34 @@ El único sitio donde la comparación tiene sentido es el **modelo de oferta esp
 
    El diff fueron 26 líneas, todas renombres, sin tocar argumentos, orden ni estilo. `open-street-map` sigue siendo un estilo válido en MapLibre y las propiedades anidadas son idénticas, así que no hubo que decidir nada.
 
-   `plotly==6.7.0` está fijado en `requirements.txt:8`, así que la migración no depende de actualizar nada. Los tests son la red: nueve de esas aserciones leen `layout.mapbox` y habrá que pasarlas a `layout.map`.
-2. **Decidir la fuente de los polígonos de costa**, y es una decisión con consecuencias:
-   - **Opción A — reutilizar lo que ya tenemos.** Los polígonos `admin_level=8` que ya descarga `tools/build_cell_places.py`. Coste casi nulo, sin dependencias nuevas, ya probado. Limitación: las fronteras administrativas no siempre siguen la costa exactamente.
-   - **Opción B — GeoJSON de costa de verdad** (`natural=coastline` de OSM, o el GeoJSON que el asesor tenga en mente). Más preciso, pero hay que versionar el archivo y **declararlo en `docs/DATOS_Y_LICENCIAS.md`**, porque OSM es ODbL con *share-alike*.
-   - Mi recomendación: **A primero**, porque mide el tamaño real del problema sin coste. Si quedan celdas en el mar que importen, entonces B.
-   - Sobre Shapely: el enlace del asesor la propone y es la herramienta estándar, pero **ya tenemos ray casting propio que hace lo mismo**. Añadir la dependencia solo se justifica si pasamos a operaciones que no sabemos hacer (intersecciones, áreas, *buffers*). Si se añade, va a `requirements.txt` con versión fijada, como el resto.
-3. **Convertir `places` en filtro, no solo en etiqueta.** Decidir explícitamente qué pasa con las celdas *cercanas* (centro en el mar, borde en tierra): ¿entran, salen, o se marcan en el mapa? Hay que escribirlo, porque cambia el conteo de celdas activas.
-4. **Medir el impacto antes de aplicarlo.** Cuántas de las 1.139 celdas activas caen fuera de tierra, y si alguna aparecía recomendada. **Esto puede cambiar resultados ya publicados** (ver «lo que arrastra»).
+   `plotly==6.7.0` está fijado en `requirements.txt:8`, así que la migración no dependió de actualizar nada.
+2. ✅ **HECHO (PR #98): elegida la OPCIÓN B**, la costa de verdad (`natural=coastline` de OSM). Decisión del usuario el 21-dic-2026, después de ver las dos opciones.
+   - **Salió mucho más barata de lo que este plan suponía**, por algo que no estaba anotado: `src/ml/places.py` **ya tenía** `_cerrar_anillos` (cose los tramos de OSM en anillos cerrados) y `_dentro_de_anillo` (point-in-polygon). Es exactamente lo que necesita una costa. **No hizo falta Shapely** ni ninguna dependencia geoespacial, y **no hubo que versionar ningún GeoJSON**: se sigue el patrón de `build_cell_places.py` —descargar, derivar en local, versionar solo el derivado con su manifiesto y atribución ODbL—.
+   - **Trampa que costó un intento:** la rejilla (35,84-35,94 N; 14,44-14,58 E) es **más pequeña que Malta**, así que pedir la costa recortada al bbox de la rejilla devuelve tramos cortados y **ningún anillo cierra**. Hay que pedir el archipiélago entero: `35.78,14.17,36.09,14.58`. Con ese bbox salen **93 tramos → 36 anillos cerrados, 0 sin cerrar**.
+   - El enlace que pasó el asesor era un tutorial de *point-in-polygon* con GeoJSON y Shapely, es decir, **la técnica**, no un conjunto de datos (ver §0 de este plan).
+3. ✅ **HECHO (PR #98): las celdas *cercanas* se marcan pero cuentan.** Decisión del usuario, tomada con los números delante. Regla final, en tres valores:
+
+   | Valor | Condición | Qué se hace |
+   |---|---|---|
+   | `tierra` | el centro de la celda cae dentro de algún anillo de costa | se queda |
+   | `cercana` | el centro cae fuera **pero la celda toca tierra**: alguna esquina dentro **o** algún segmento de costa corta su rectángulo | **se queda, marcada** |
+   | `mar` | ni lo uno ni lo otro | se va |
+
+   **La segunda condición no es un detalle.** La primera versión miraba solo el centro y las cuatro esquinas, y así llamaba `mar` a celdas que sí tienen tierra dentro: promontorios del puerto de Valletta que entran en la celda sin cubrir ni el centro ni una esquina. Son **5 celdas** (`r23c29`, `r29c27`, `r35c21`, `r38c20`, `r39c19`). Lo cazó el code-review; el test que decía comprobar «la regla celda a celda» no podía, porque reimplementaba la misma regla con los mismos ayudantes.
+
+   **La prueba de intersección tiene que ser exacta, y hay un atajo que no vale.** Al medirlo por primera vez se usó el criterio de «no descartable» de Cohen-Sutherland (`(código_a & código_b) == 0`), que es condición **necesaria pero no suficiente**: un segmento con un extremo a la izquierda y otro por debajo puede pasar de largo por fuera de la esquina. Eso dio **4 falsos positivos** (`r13c48`, `r21c25`, `r24c27`, `r30c27`) y una cifra equivocada de celdas afectadas. La implementación definitiva prueba la intersección por orientaciones (producto cruzado) contra los cuatro lados, sin tolerancias, y se arbitró con tres cálculos independientes.
+
+4. ✅ **HECHO (PR #98): impacto medido ANTES de aplicarlo**, que era la condición que este plan ponía. Sobre las **1.139 celdas activas** publicadas:
+
+   | | Celdas activas | Rejilla completa |
+   |---|---|---|
+   | `tierra` | **1.030** | 1.485 |
+   | `cercana` | **77** | 104 |
+   | `mar` | **32** | 706 |
+
+   Es decir, el **9,6 %** de las activas tiene el centro en el mar, concentradas en la bahía de Marsaskala: el asesor tenía razón y ahora está cuantificado. De ese 9,6 %, la mayor parte toca tierra por el borde y se conserva marcada; solo **32 celdas** están del todo en el agua.
+
+   **Y no mueve ningún resultado publicado.** Se comprobó celda a celda: **ninguna** de las que se van aparece entre las 10 mejores de ninguna métrica en ninguno de los 10 perfiles (60 combinaciones revisadas). Las *cercanas* sí aparecen en 2 de esas 60, y por eso la decisión de conservarlas importa. La única cifra que se moverá al aplicar el filtro es el recuento: **1.139 → 1.107 celdas activas**.
 5. **Coroplético de celdas.** Generar un GeoJSON de las 1.139 celdas desde `cell_bounds` y pasar a `go.Choroplethmap`. Es barato: la geometría ya existe y son pocas celdas.
    - **Aquí hay que resolver un contraste que quedó pendiente del PR #97.** Medido en pantalla: con las celdas pintadas como marcadores circulares, un rótulo de zona que caiga sobre el extremo oscuro de la escala `YlOrRd` baja a **~1,8:1** de contraste (celda `rgb(137,20,50)`), y afecta justo a la zona recomendada. No se arregla con otro color —ninguno sirve a la vez sobre tesela clara y sobre rojo oscuro— y **`textfont` de `Scattermap` no admite halo** (solo family/size/color/weight/style). El coroplético rehace cómo se dibujan las celdas, así que es el momento de decidirlo: opacidad de las capas, o rótulos con fondo propio, o no rotular sobre celdas.
 6. **Mapa por capas, con conmutador:** pines (POIs por categoría, ya existe), mapa de calor (`go.Densitymap`, nuevo), coroplético de celdas (paso 5), rutas coloreadas por retraso (ya existe). Que el usuario encienda y apague capas.
@@ -214,7 +236,7 @@ El único sitio donde la comparación tiene sentido es el **modelo de oferta esp
 
 ### Lo que arrastra
 
-- **El punto 4 es delicado.** Si el filtro de costa cambia qué celdas están activas, cambian los conteos, y con ellos `data/ml/cell_counts.csv`, `panorama.csv` y sus manifiestos con sha256. Peor: **puede cambiar números ya publicados en la memoria**. Hay que medirlo primero y decidir conscientemente si se republica (y se declara el cambio, como se hizo con la brecha de oferta) o se deja como limitación documentada.
+- ~~**El punto 4 es delicado.**~~ **Medido y resuelto (PR #98).** El riesgo era que el filtro cambiara números ya publicados. No lo hace: ninguna de las 32 celdas que se van aparece en ningún top 10, así que **no se republica `panorama.csv` ni `cell_counts.csv`**, y sus manifiestos con sha256 quedan intactos. La clasificación vive en un artefacto nuevo y aparte (`data/ml/cell_coast.csv`). Lo único que cambiará al aplicarla en la interfaz es el recuento de celdas activas, 1.139 → 1.107, y eso hay que declararlo donde la cifra esté escrita (`README.md`, `docs/DISENO_ML_RECOMENDACION.md:81`).
 - Un GeoJSON nuevo versionado es un dato de terceros: va a `docs/DATOS_Y_LICENCIAS.md` con su licencia y atribución. El repositorio es público.
 - ~~La migración a `*map` toca los tests de UI que afirman sobre `layout.mapbox`~~ — hecho en el PR #96; esas 9 aserciones ya leen `layout.map`.
 - **Este bloque es todo pantalla, así que hay que mirarlo en el navegador, no solo en `AppTest`.** El bloque 1 dejó dos defectos que ninguna otra capa cazó (un gris fijo sobre tema oscuro y una frase contradictoria por redondeo). Un mapa que cambia de motor de render es justo donde eso vuelve a pasar: lo que se rompe es el aspecto, no la aserción.
