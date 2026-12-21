@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**60 archivos · 1367 funciones de test · 1623 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**60 archivos · 1370 funciones de test · 1627 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -24,7 +24,7 @@
 | [`tests/test_closure_validation.py`](#teststest_closure_validationpy) | 32 | 37+ |
 | [`tests/test_collector.py`](#teststest_collectorpy) | 38 | 38+ |
 | [`tests/test_config.py`](#teststest_configpy) | 4 | 4 |
-| [`tests/test_dashboards_executive_maps.py`](#teststest_dashboards_executive_mapspy) | 38 | 49+ |
+| [`tests/test_dashboards_executive_maps.py`](#teststest_dashboards_executive_mapspy) | 40 | 51+ |
 | [`tests/test_data_profile.py`](#teststest_data_profilepy) | 15 | 15 |
 | [`tests/test_database.py`](#teststest_databasepy) | 5 | 5 |
 | [`tests/test_database_windows.py`](#teststest_database_windowspy) | 12 | 12 |
@@ -60,7 +60,7 @@
 | [`tests/test_query_measurements_polyline.py`](#teststest_query_measurements_polylinepy) | 8 | 8 |
 | [`tests/test_recommendation_dashboard.py`](#teststest_recommendation_dashboardpy) | 51 | 51 |
 | [`tests/test_recommendation_interpretacion_ui.py`](#teststest_recommendation_interpretacion_uipy) | 8 | 8 |
-| [`tests/test_recommendation_panorama_ui.py`](#teststest_recommendation_panorama_uipy) | 82 | 82+ |
+| [`tests/test_recommendation_panorama_ui.py`](#teststest_recommendation_panorama_uipy) | 83 | 84+ |
 | [`tests/test_sectores.py`](#teststest_sectorespy) | 17 | 21+ |
 | [`tests/test_strip_panorama_gap.py`](#teststest_strip_panorama_gappy) | 16 | 16 |
 | [`tests/test_tests_documentation.py`](#teststest_tests_documentationpy) | 9 | 9 |
@@ -539,6 +539,8 @@
 - `test_hay_datos_solo_si_el_resumen_tiene_mediciones` ×3 — `_hay_datos` es verdadero solo si el resumen tiene mediciones (parametrizado).
 - `test_color_segun_el_retraso` — El color de la ruta en el mapa depende del retraso (parametrizado).
 - `test_el_mapa_dibuja_una_traza_por_ruta_mas_las_ubicaciones_y_colorea_por_retraso` — El mapa dibuja una línea por ruta más la capa de ubicaciones, y colorea cada ruta según su retraso (gris si no tiene dato).
+- `test_la_leyenda_del_mapa_fija_fondo_y_texto_para_leerse_sobre_las_teselas_claras` — Regresión: la leyenda fijaba el fondo blanco pero no el texto, que heredaba el casi blanco de la plantilla oscura (blanco sobre blanco, ilegible). Importa porque la leyenda flota sobre teselas claras con cualquier tema: el par fondo+texto debe ser propio y absoluto. Falla si alguien quita el color del texto.
+- `test_los_rotulos_de_ubicaciones_del_mapa_llevan_color_oscuro_y_peso_alto` — Regresión del mismo fallo en la traza de ubicaciones (markers+text sin textfont): su texto heredaba el casi blanco del tema oscuro y se perdía sobre las teselas claras. Falla si se quita el color o el peso.
 - `test_el_mapa_ignora_rutas_con_ubicaciones_desconocidas` — El mapa ignora las rutas con ubicaciones que no existen.
 - `test_maps_abre_con_datos_y_la_tabla_de_estado_cubre_todas_las_rutas` — Maps se abre con datos y su tabla de estado cubre todas las rutas con el estado correcto: flujo libre, moderado o denso.
 - `test_los_limites_de_los_estados_de_la_tabla_son_1_y_4_minutos_de_retraso` — <=1 libre, <=4 moderado, >4 denso (los mismos umbrales que el color del mapa).
@@ -1650,6 +1652,7 @@
 - `test_el_rotulo_de_la_celda_elegida_tambien_escapa_el_html` — Code-review: el hover escapaba el nombre de OSM pero el rótulo del punto azul no.
 - `test_la_ficha_escapa_el_marcado_del_nombre_de_osm` — QA de Codex (menor): un nombre de OSM con sintaxis Markdown alteraba el encabezado de la ficha.
 - `test_la_ficha_de_una_celda_real_no_lleva_escapes_de_mas` — El escape no debe ensuciar los nombres corrientes, que son la inmensa mayoría.
+- `test_las_etiquetas_de_las_zonas_llevan_color_oscuro_y_peso_alto` ×2 — Regresión: la traza de zonas (markers+text) no tenía textfont y el texto heredaba el casi blanco de la plantilla oscura, invisible sobre las teselas claras de open-street-map: los nombres de las 7 zonas no se leían. El color es absoluto a propósito (el mapa no sigue el tema). Se comprueba en las dos variantes de la traza.
 - `test_el_mapa_de_recomendacion_dibuja_las_celdas_de_la_zona` — Lo que faltaba: el mapa de arriba solo tenía 7 puntos de ciudad. Ahora trae las celdas de la zona recomendada.
 - `test_el_mapa_de_recomendacion_se_centra_en_la_zona_no_en_la_isla`
 - `test_el_hover_de_una_celda_dice_su_calle_y_escapa_el_html`

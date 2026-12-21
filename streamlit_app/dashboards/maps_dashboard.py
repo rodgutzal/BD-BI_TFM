@@ -19,6 +19,10 @@ logger = logging.getLogger(__name__)
 
 _CACHE_TTL = 60
 
+# Gris casi negro para lo que se dibuja SOBRE las teselas del mapa (leyenda, rótulos). Se prefiere al negro puro
+# porque sobre un mapa de calles se lee con menos dureza; el contraste con las teselas claras sigue siendo alto.
+TEXTO_SOBRE_MAPA = "#1a1a1a"
+
 
 @st.cache_resource
 def get_database():
@@ -155,6 +159,10 @@ def render_route_map(db, selected_routes):
             marker=dict(size=13, color="#2c3e50"),
             text=location_names,
             textposition="top right",
+            # Color ABSOLUTO a propósito: el texto se dibuja sobre las teselas de open-street-map, que son claras
+            # con el tema oscuro y con el claro. Heredar el de la plantilla (casi blanco) lo hace desaparecer; no
+            # "arreglarlo" quitándolo. Peso alto para que se recorte contra las calles.
+            textfont=dict(size=13, color=TEXTO_SOBRE_MAPA, weight=700),
             name="Ubicaciones",
             showlegend=False,
             hoverinfo="text",
@@ -172,7 +180,16 @@ def render_route_map(db, selected_routes):
         ),
         height=600,
         margin=dict(l=0, r=0, t=0, b=0),
-        legend=dict(bgcolor="rgba(255,255,255,0.8)"),
+        # Par completo y absoluto. Con solo el fondo fijado, el texto heredaba el casi blanco del tema oscuro: era
+        # blanco sobre blanco. Lo que hace válido fijar los dos a mano es que el recuadro APORTA SU PROPIO FONDO
+        # claro, así que no depende del tema que haya detrás (medido: 13:1 en tema oscuro). El borde solo se aprecia
+        # en tema claro; en el oscuro se funde con el fondo de la página, y se deja porque ahí no estorba.
+        legend=dict(
+            bgcolor="rgba(255,255,255,0.85)",
+            bordercolor=TEXTO_SOBRE_MAPA,
+            borderwidth=1,
+            font=dict(color=TEXTO_SOBRE_MAPA),
+        ),
     )
 
     return fig
