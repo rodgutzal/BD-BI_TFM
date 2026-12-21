@@ -121,15 +121,22 @@ Una tabla de conocimiento (`src/ml/business_profiles.py`) que, para cada tipo de
 | Farmacia (`hospital`) | farmacias | droguerías, supermercados | centros de salud, residentes, oficinas | distribuidores sanitarios (casi sin datos) |
 | Gimnasio (`sport`) | gimnasios y centros deportivos | — | oficinas, residentes, colegios | proveedores de equipamiento (casi sin datos) |
 | Comercio (`business`, por subcategoría) | misma subcategoría | subcategorías afines | residentes, oficinas, ocio, turismo | mayoristas del sector |
-| Peluquería / estética (`belleza`, fase 3) | otros `belleza` (156 POIs) | masajes, tatuajes (28) | residentes, oficinas, turismo | cosmética y perfumería (29), mayoristas (3) |
-| Taller mecánico (`taller`, fase 3) | otros `taller` (63 POIs) | concesionarios, tiendas de motos (56) | residentes, oficinas | recambios (8), mayoristas (3) |
-| Alojamiento (`alojamiento`, fase 2) | otros `alojamiento` (198 POIs) | — (nada cartografiado que lo sustituya) | turistas (61 atractivos), oficinas | lavandería (13), mayoristas (3) |
+| Peluquería / estética (`belleza`, fase 3) | otros `belleza` (156 POIs) | masajes, tatuajes (28) | residentes, oficinas, turismo | cosmética y perfumería (29), mayoristas (4) |
+| Taller mecánico (`taller`, fase 3) | otros `taller` (63 POIs) | concesionarios, tiendas de motos (56) | residentes, oficinas | recambios (8), mayoristas (4) |
+| Alojamiento (`alojamiento`, fase 2) | otros `alojamiento` (198 POIs) | — (nada cartografiado que lo sustituya) | turistas (61 atractivos), oficinas | lavandería (13), mayoristas (4) |
 
 Lo que ya hay **no basta** para todos los tipos: donde los proveedores casi no están cartografiados (mayoristas, distribuidores sanitarios) el lente se marca como "sin datos suficientes" y no se inventa.
 
 **Los dos perfiles de la fase 3, y lo que hay que leer con cuidado en ellos.** Las peluquerías y los talleres ya se recolectaban dentro de `business`, el cajón de `shop`/`office`, así que hasta ahora su competencia era «cualquier comercio»: 1.944 POIs en vez de 156 y 63. Tener categoría propia es lo que hace que la lente de competencia signifique algo para ellos. Tres avisos:
 
-- **La lente de proveedores de los dos descansa en muy pocos POIs:** 32 para belleza (cosmética 29 + mayoristas 3) y **11 para taller** (recambios 8 + mayoristas 3), en toda la rejilla. La columna `datos_proveedores` dice que la lente *se puede calcular*, no que sea informativa, y para estos dos perfiles conviene leerla como orientativa. Se creó `recambios` precisamente para no reusar `mayoristas`, que con 3 POIs no decía nada.
+- **La lente de proveedores de los dos descansa en muy pocos POIs:** 33 para belleza (cosmética 29 + mayoristas 4) y **12 para taller** (recambios 8 + mayoristas 4), en toda la rejilla. La columna `datos_proveedores` dice que la lente *se puede calcular*, no que sea informativa, y para estos dos perfiles conviene leerla como orientativa. Se creó `recambios` precisamente para no reusar `mayoristas`, que con 4 POIs no decía nada.
+
+> **Sobre la cifra de mayoristas, que este documento daba de tres formas distintas.** El selector
+> `mayoristas` captura **dos** subtipos de OSM, `shop=wholesale` y `shop=trade`, y hoy hay **4 POIs en
+> total, los 4 dentro de la rejilla**: 1 `wholesale` (Frozone Limited) y 3 `trade`. Las cifras menores que
+> aparecen más arriba no son erratas, son recuentos **parciales**: la fase 0 (§1) y la fase 1b (§3.H)
+> contaron solo `wholesale`, y de ahí «un único mayorista»; la fase 3 contó solo `trade`, y de ahí el 3.
+> Medido sobre la tabla `pois` con el mismo selector que usa la lente.
 - **El reparto respeta «un POI, una lente»:** la tienda de recambios y la de cosmética son **proveedor**, no competencia; el concesionario y la tienda de motos sí compiten, porque casi siempre hacen mantenimiento. Por eso «autopartes» y «pinturas» se quedaron como palabras de `business` y no de `taller`.
 - **`business` cambia, y a propósito:** esos 219 POIs dejan de ser su competencia **directa** (1.944 → 1.725) y pasan a **indirecta** (23 → 242). Siguen siendo comercio que compite por el mismo escaparate y el mismo alquiler, pero no por el mismo oficio. Es el único perfil anterior cuyas lentes se mueven; los otros seis salen idénticos y `tools/resplit_panorama_categories.py` aborta si no lo hacen.
 

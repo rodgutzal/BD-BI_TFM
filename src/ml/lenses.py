@@ -118,7 +118,8 @@ def lens_coverage(counts: CellCounts, profile: BusinessProfile) -> pd.DataFrame:
     """Cuántos POIs hay en TODA la rejilla para cada segmento de mercado y cada tipo de proveedor del perfil.
 
     Una fila por elemento: lente, nombre, pois. `pois == 0` significa que ese elemento no se puede medir con los
-    datos actuales (por ejemplo, un solo mayorista o ninguna etiqueta de distribuidores sanitarios)."""
+    datos actuales (por ejemplo, ninguna etiqueta de distribuidores sanitarios); un valor muy bajo significa que se
+    puede calcular pero no informa de nada (los 4 mayoristas de toda Malta)."""
     filas = []
     competidores = tuple(profile.competencia_directa) + tuple(profile.competencia_indirecta)
     for segmento, sels in segment_selectors(profile).items():
