@@ -241,23 +241,25 @@ El único sitio donde la comparación tiene sentido es el **modelo de oferta esp
 
 | Dónde | Qué está atado |
 |---|---|
-| `src/locations.py:23-52` | 7 localidades y 12 rutas con lat/lon fijas |
+| `src/locations.py:22-55` | 7 localidades (`:23-29`) y 12 rutas (`:35-40`, `:46-51`) con lat/lon fijas |
 | `src/ml/grid.py:21-22` | Extensión de la rejilla escrita a mano (35,840-35,940 N; 14,440-14,580 E) → 45×51 = 2.295 celdas |
 | `src/ml/places.py:37` | `NIVEL_LOCALIDAD = 8`, que es el nivel de los consejos locales malteses |
-| `src/location_scoring.py:44` | `FOOD_DRINK_OSM_COVERAGE = 0.611`, **medido solo en Malta** |
+| `src/location_scoring.py:44` | `FOOD_DRINK_OSM_COVERAGE = 0.611`, **medido en una sola zona de Malta** (cerca de Marsaskala, la menos densa) y hoy **no reproducible**: el log que hace falta está en `.gitignore` y mide 0 bytes |
 | `src/demographics_extraction.py:340` | `country/MLT` por defecto |
-| `src/foursquare_client.py:119-160` | Categorías «ajustadas para Malta» |
+| `src/foursquare_client.py:119-216` | Categorías «ajustadas para Malta» (el comentario en `:119-121`, las reglas hasta `:216`) |
 | `src/business_type_classifier.py`, `src/sectores.py` | Palabras clave y catálogo en español |
 | Dashboards | Zoom fijo y textos con «Malta» |
 
-**No hay ningún archivo de configuración de ciudad.** `src/config.py` solo tiene claves de API y la conexión a la base.
+**No hay ningún archivo de configuración de ciudad.** Comprobado buscando `city`, `ciudad`, `CITY_`, YAML, TOML, INI, `.env` y variables de entorno: ninguna variable de `.env.example` es de ciudad. `src/config.py` tiene claves de API, la conexión a la base y la elección de proveedor de tráfico (`get_data_source()`, `:53-63`).
+
+> **La versión verificada de este inventario está en [`REPLICABILIDAD.md`](REPLICABILIDAD.md)** (paso 1, ya escrito). Allí cada fila lleva archivo y línea comprobados, se añaden once ataduras que esta tabla omitía —entre ellas el clasificador de texto en español, el `CANARIO_BBOX` y los supuestos de Malta dentro de `business_profiles.py`— y se dice también **qué sí es portable**.
 
 ### El coste real, dicho sin adornos
 
 **El código es la parte barata.** Cambiar esas constantes es del orden de un día. Lo que pesa es otra cosa:
 
 1. **El histórico de tráfico no se puede retroactivar.** Son meses de recolección cada 15/27 minutos. Para otra ciudad hay que empezar de cero y esperar. Esto no se acelera con dinero ni con código.
-2. **Hay que regenerar todo `data/ml/`** y Overpass obliga a pausas de 12 s entre trozos.
+2. **Hay que regenerar todo `data/ml/`**, con una pausa de 12 s entre peticiones a Overpass. Corregido: **esa pausa no la obliga Overpass**, se la autoimpone el proyecto por cortesía con un servicio público gratuito (`PAUSA_S` en `tools/download_osm_context.py:31`, `tools/download_osm_history.py:61` y `tools/build_cell_places.py:36`), y es configurable con `--pausa`.
 3. **No hay ninguna evidencia de transferencia.** El sistema no se ha validado nunca fuera de Malta. `FOOD_DRINK_OSM_COVERAGE = 0.611` es el ejemplo perfecto: es una corrección medida en Malta, y en otra ciudad sería otro número desconocido.
 
 ### Pasos
@@ -269,7 +271,7 @@ El único sitio donde la comparación tiene sentido es el **modelo de oferta esp
 
 ### Lo que arrastra
 
-- El paso 2 toca 14 módulos y unas 15 pruebas. Es mecánico pero amplio: merece su propio PR, sin mezclar.
+- El paso 2 toca **27 archivos de producción y 20 de prueba** (medido con el AST sobre quien importa `src.locations` o `src.ml.grid`, o usa `NIVEL_LOCALIDAD` o `FOOD_DRINK_OSM_COVERAGE`; es una cota inferior). La estimación anterior, «14 módulos y unas 15 pruebas», se quedaba a la mitad. Es mecánico pero amplio: merece su propio PR, sin mezclar.
 - El paso 4 es el único que consume datos externos y tiempo real.
 
 **Estimación:** paso 1, media sesión (y es el de mayor retorno). Paso 2, 2 sesiones. Paso 4, incierto; depende de la ciudad.
