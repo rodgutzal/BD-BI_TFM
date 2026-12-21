@@ -51,6 +51,20 @@ class CellCounts:
         self.arrays = arrays
         self.n_fuera = n_fuera  # POIs con coordenadas fuera de la rejilla (auditoría)
         self.n_total = n_total
+        self.excluidas: Optional[np.ndarray] = (
+            None  # celdas que `active_mask` no debe dar por activas (ver `excluding`)
+        )
+
+    def excluding(self, mask: np.ndarray) -> "CellCounts":
+        """Copia en la que las celdas de `mask` dejan de ser activas, SIN tocar sus conteos.
+
+        Es así y no poniendo esas celdas a cero porque los conteos de una celda también alimentan a sus 8 vecinas
+        (`pois_vecindad`, la confianza, las lentes ponderadas por vecindad): vaciar una celda de mar de la costa cambiaría
+        las cifras de las celdas de tierra de al lado. Aquí solo se decide qué filas tiene el panorama."""
+        copia = CellCounts(self.arrays, self.n_fuera, self.n_total)
+        previa = self.excluidas if self.excluidas is not None else np.zeros(grid.SHAPE, dtype=bool)
+        copia.excluidas = previa | np.asarray(mask, dtype=bool)
+        return copia
 
     @classmethod
     def from_pois(cls, pois: pd.DataFrame) -> "CellCounts":
@@ -108,9 +122,10 @@ class CellCounts:
     def active_mask(self, anillo: int = 1) -> np.ndarray:
         """Celdas activas: con algún POI de Overpass en la celda o su vecindad. NO cuentan las categorías de contexto
         (edificio, alojamiento, transporte, industria): así el conjunto de celdas es el mismo con o sin ese contexto y
-        los resultados de antes y después son comparables."""
+        los resultados de antes y después son comparables. Menos las celdas que se hayan excluido con `excluding`."""
         pois = CellCounts({k: v for k, v in self.arrays.items() if k[0] not in CONTEXTO})
-        return grid.active_mask(pois.total_grid(), anillo)
+        activas = grid.active_mask(pois.total_grid(), anillo)
+        return activas if self.excluidas is None else activas & ~self.excluidas
 
     def count_in_area(self, selectors: Iterable[Selector], exclude: Sequence[Selector] = ()) -> int:
         """Cuántos POIs hay en toda la rejilla que cumplan los selectores (y ninguno de `exclude`), para saber si

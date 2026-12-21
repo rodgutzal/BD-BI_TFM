@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**61 archivos · 1384 funciones de test · 1641 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**62 archivos · 1396 funciones de test · 1654 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -22,6 +22,7 @@
 | [`tests/test_closure_features.py`](#teststest_closure_featurespy) | 22 | 23+ |
 | [`tests/test_closure_labels.py`](#teststest_closure_labelspy) | 93 | 175+ |
 | [`tests/test_closure_validation.py`](#teststest_closure_validationpy) | 32 | 37+ |
+| [`tests/test_coast_filter.py`](#teststest_coast_filterpy) | 12 | 13 |
 | [`tests/test_collector.py`](#teststest_collectorpy) | 38 | 38+ |
 | [`tests/test_config.py`](#teststest_configpy) | 4 | 4 |
 | [`tests/test_dashboards_executive_maps.py`](#teststest_dashboards_executive_mapspy) | 40 | 51+ |
@@ -462,6 +463,24 @@
 - `test_evaluar_es_utilizable_si_basta_con_un_candidato` — La regla fijada es «al menos un candidato»: con solo uno cumpliendo, el resultado es utilizable.
 - `test_evaluar_remuestrea_los_bloques_de_la_cuadricula_sin_desplazar`
 - `test_la_diferencia_con_la_mejor_linea_base_se_calcula_replica_a_replica` — Pareada: si el candidato es siempre la base + 0,1 en cada réplica, la diferencia es 0,1 en TODAS (intervalo degenerado). Emparejar mal las réplicas (o remuestrear aparte) daría un intervalo ancho.
+
+## `tests/test_coast_filter.py`
+
+> Tests de la aplicación del filtro de costa (PR #99): las celdas `mar` salen del panorama, las `cercana` se conservan y se
+> dicen, y sin el archivo de costa la pantalla se comporta como antes. La clasificación en sí está en test_ml_coast.py.
+
+- `test_con_el_archivo_de_costa_quedan_1107_celdas_y_ninguna_es_mar` — Las 32 celdas `mar` se van de las dos tablas que alimentan al panorama (la guardada y los conteos), y no queda ninguna en el conjunto activo: es el efecto que prometió el PR #98 al medirlo.
+- `test_excluir_celdas_no_toca_los_conteos_de_sus_vecinas` — Las celdas excluidas solo dejan de ser filas del panorama; sus conteos siguen sumando a la vecindad de las de tierra. Si se pusieran a cero, la confianza y las lentes de la costa cambiarían sin que la costa lo justificara.
+- `test_sin_el_archivo_de_costa_no_se_filtra_nada` — La degradación elegante: data/ml/ puede no estar entero en una copia de trabajo. Sin cell_coast.csv ni manifiesto, load_coast da None y quedan las 1.139 celdas de antes, sin avisos de filtro en el manifiesto.
+- `test_con_un_manifiesto_de_costa_que_no_cuadra_no_se_filtra_nada` — Un cell_coast.csv que no coincide con su hash no se usa: filtrar con datos alterados sería peor que no filtrar. Quedan las 1.139 celdas y load_coast da None.
+- `test_el_hover_de_una_cercana_lleva_el_aviso_y_el_de_una_tierra_no` — El mapa dice, al pasar el cursor, que una celda `cercana` es de borde (cuenta, pero no es toda tierra); la de tierra entera no lleva aviso. Se mira el hovertext real que dibuja build_map, no solo el ayudante.
+- `test_el_hover_no_avisa_si_la_vista_no_conoce_la_costa` — Sin archivo de costa la vista no trae `costa`: ninguna celda lleva el aviso (no se inventa un borde que no se midió).
+- `test_las_dos_pantallas_ven_el_mismo_conjunto_de_celdas` — La sección del panorama y el puntaje por zona de Recomendación calculan sus vistas desde `load_data`: las dos reciben 1.107 celdas activas. Si alguna leyera los conteos por su cuenta y se saltara el filtro, vería 1.139.
+- `test_el_pie_del_mapa_dice_el_filtro_con_sus_cifras` — Bajo el mapa hay una frase que explica el filtro con las cifras: 1.139 antes, 32 quitadas, 1.107 quedan, 77 de borde conservadas. Sin ella, la baja de 1.139 a 1.107 celdas sería un cambio silencioso.
+- `test_sin_costa_el_pie_dice_que_no_se_filtro` — Sin archivo de costa el pie lo dice, para que «1.139 celdas» no se lea como «1.139 celdas de tierra».
+- `test_el_pie_no_suma_las_de_borde_a_las_que_quedan` — Las 77 de borde están DENTRO de las 1.107, no son adicionales; la frase decía «quedan 1.107. Se conservan 77», que se leía como 1.184. Ahora dice «De ellas, 77».
+- `test_las_cifras_de_celdas_llevan_punto_de_millar_en_toda_la_pantalla` — El pie del filtro escribía «1.107» y la nota de ★ y el pie de datos «1107»: la misma cifra, dos formatos.
+- `test_el_mapa_de_zona_avisa_del_borde_igual_que_el_del_panorama` ×2 — El mapa de las celdas de la zona recomendada no llevaba el aviso, y en Valletta (25 de 64 celdas) y Sliema (9 de 25) es más de un tercio del mapa. Se prueba con zonas que SÍ tienen celdas de borde: con Birkirkara (ninguna) daría un falso verde. Y el texto es el mismo que el del otro mapa.
 
 ## `tests/test_collector.py`
 

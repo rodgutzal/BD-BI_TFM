@@ -439,6 +439,17 @@ def verify_coast(out_dir) -> List[str]:
     return []
 
 
+def read_coast(out_dir) -> Optional[pd.Series]:
+    """Serie cell_id → `tierra` / `cercana` / `mar`, o None si el archivo falta o no coincide con su manifiesto.
+
+    El None es la degradación elegante: `data/ml/` puede no estar en una copia de trabajo, y entonces la pantalla no
+    filtra nada y se comporta como antes del filtro de costa (reutiliza `verify_coast`, no lo repite)."""
+    if verify_coast(out_dir):
+        return None
+    tabla = pd.read_csv(Path(out_dir) / ARCHIVOS_COSTA["coast"], dtype=str, keep_default_na=False, na_values=[])
+    return tabla.set_index("cell_id")["costa"]
+
+
 # ---------------------------------------------------------------------------
 # Archivos de localidades
 # ---------------------------------------------------------------------------
