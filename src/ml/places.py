@@ -301,7 +301,146 @@ def assign_places(lat, lon, localidades: Sequence[Localidad], tolerancia_m: floa
 
 
 # ---------------------------------------------------------------------------
+# Costa: ¿la celda es tierra, toca la costa o es mar?
+# ---------------------------------------------------------------------------
+COSTA_TIERRA, COSTA_CERCANA, COSTA_MAR = "tierra", "cercana", "mar"
+COSTA_VALORES = (COSTA_TIERRA, COSTA_CERCANA, COSTA_MAR)
+FORMATO_COSTA = 1
+ARCHIVOS_COSTA = {"coast": "cell_coast.csv", "manifest": "cell_coast_manifest.json"}
+COLUMNAS_COSTA = ("cell_id", "fila", "col", "costa")
+
+
+def parse_coastline(elementos: Sequence[dict]) -> Tuple[List[List[Punto]], int]:
+    """Anillos de costa (tierra) de una respuesta de Overpass con `way["natural"="coastline"]` y `out geom`.
+
+    Devuelve (anillos cerrados, tramos sin cerrar). La costa de OSM llega partida en tramos que solo cierran si se pide
+    el archipiélago entero: recortada al bbox de la rejilla, que es más pequeña que Malta, los tramos salen cortados y
+    ningún anillo cierra. Por eso quien consulta debe pedir un bbox mayor que la rejilla."""
+    tramos = [
+        [(float(p["lat"]), float(p["lon"])) for p in el["geometry"]]
+        for el in elementos
+        if el.get("type") == "way" and el.get("geometry")
+    ]
+    return _cerrar_anillos(tramos)
+
+
+def _en_tierra(lat: np.ndarray, lon: np.ndarray, anillos: Sequence[Sequence[Punto]]) -> np.ndarray:
+    """¿Cada punto cae dentro de algún anillo de costa? Unión de anillos: una isla es tierra aunque no toque la principal."""
+    lat, lon = np.asarray(lat, dtype=float), np.asarray(lon, dtype=float)
+    dentro = np.zeros(len(lat), dtype=bool)
+    for anillo in anillos:
+        dentro |= _dentro_de_anillo(lat, lon, anillo)
+    return dentro
+
+
+def _segmentos_de_costa(anillos: Sequence[Sequence[Punto]]) -> np.ndarray:
+    """Todos los segmentos de los anillos como una matriz (M, 4) de [lat1, lon1, lat2, lon2]."""
+    trozos = [
+        np.concatenate([np.asarray(a, dtype=float)[:-1], np.asarray(a, dtype=float)[1:]], axis=1) for a in anillos
+    ]
+    return np.concatenate(trozos) if trozos else np.zeros((0, 4))
+
+
+def _costa_corta_celda(sur: float, oeste: float, norte: float, este: float, segmentos: np.ndarray) -> bool:
+    """¿Algún segmento de costa corta o toca el rectángulo de la celda? Prueba EXACTA de un segmento contra un
+    rectángulo alineado con los ejes: primero un descarte grueso por caja del segmento y, para los que quedan, que las
+    cuatro esquinas no estén todas del mismo lado de la recta del segmento (eje separador).
+
+    No vale el atajo de Cohen-Sutherland de quedarse con `(código_a & código_b) == 0`: esa es la condición para NO
+    descartar el segmento, no para aceptarlo. Es necesaria pero no suficiente: un segmento con un extremo a la izquierda
+    y otro por debajo puede pasar de largo por fuera de la esquina sin tocar la celda. Daba falsos positivos (4 de 9
+    celdas `mar` salían `cercana` sin que ninguna costa las tocara, a 9-71 m del vértice más cercano), y reintroducirlo
+    como «optimización» cambiaría las cifras publicadas."""
+    y1, x1, y2, x2 = segmentos.T
+    cerca = (
+        (np.maximum(y1, y2) >= sur)
+        & (np.minimum(y1, y2) <= norte)
+        & (np.maximum(x1, x2) >= oeste)
+        & (np.minimum(x1, x2) <= este)
+    )
+    if not cerca.any():
+        return False
+    y1, x1, y2, x2 = y1[cerca], x1[cerca], y2[cerca], x2[cerca]
+    lado = np.stack(
+        [
+            (y2 - y1) * (x - x1) - (x2 - x1) * (y - y1)
+            for y, x in ((sur, oeste), (sur, este), (norte, oeste), (norte, este))
+        ]
+    )
+    return bool((~((lado > 0).all(axis=0) | (lado < 0).all(axis=0))).any())
+
+
+def classify_coast(fila, col, anillos: Sequence[Sequence[Punto]]) -> pd.Series:
+    """Clasifica cada celda como `tierra`, `cercana` o `mar` según los anillos de costa.
+
+    `tierra`: el CENTRO cae dentro de algún anillo. `cercana`: el centro cae fuera pero la celda TOCA tierra, es decir,
+    alguna esquina cae dentro o algún segmento de costa corta el rectángulo de la celda. `mar`: ni lo uno ni lo otro, o
+    sea, ninguna parte de la celda es tierra.
+
+    Con solo centro y esquinas no bastaba: un promontorio o un espigón del puerto de Valletta entra en la celda sin cubrir
+    ni el centro ni ninguna esquina, y la celda salía `mar` teniendo tierra dentro (9 de las 37 activas `mar` de esa
+    versión). Por eso se mira también el cruce de la costa con el rectángulo. Las `cercana` se marcan pero cuentan; solo
+    se va la que está del todo en el mar."""
+    fila, col = np.asarray(fila), np.asarray(col)
+    lat, lon = grid.cell_center(fila, col)
+    centro = _en_tierra(lat, lon, anillos)
+    sur, oeste, norte, este = grid.cell_bounds(fila, col)
+    toca = np.zeros(len(fila), dtype=bool)
+    for y, x in ((sur, oeste), (sur, este), (norte, oeste), (norte, este)):
+        toca |= _en_tierra(y, x, anillos)
+    segmentos = _segmentos_de_costa(anillos)
+    for i in np.nonzero(~centro & ~toca)[0]:
+        toca[i] = _costa_corta_celda(sur[i], oeste[i], norte[i], este[i], segmentos)
+    valor = np.where(centro, COSTA_TIERRA, np.where(toca, COSTA_CERCANA, COSTA_MAR))
+    return pd.Series(valor, dtype=object)
+
+
+# ---------------------------------------------------------------------------
 # Archivos
+# ---------------------------------------------------------------------------
+def write_coast(out_dir, tabla: pd.DataFrame, procedencia: Dict) -> Dict:
+    """Escribe cell_coast.csv (cell_id, fila, col, costa; ordenado por fila y col, así que es reproducible byte a byte
+    desde la misma respuesta) y su manifiesto; devuelve el manifiesto."""
+    directorio = Path(out_dir)
+    directorio.mkdir(parents=True, exist_ok=True)
+    ruta = directorio / ARCHIVOS_COSTA["coast"]
+    tabla = tabla[list(COLUMNAS_COSTA)].sort_values(["fila", "col"])
+    tabla.to_csv(ruta, index=False, lineterminator="\n", encoding="utf-8")
+    completo = dict(procedencia)
+    completo.update(
+        {
+            "formato": FORMATO_COSTA,
+            "atribucion": ATRIBUCION,
+            "filas": int(len(tabla)),
+            "por_costa": {v: int((tabla["costa"] == v).sum()) for v in COSTA_VALORES},
+            "sha256": file_hash(ruta),
+        }
+    )
+    (directorio / ARCHIVOS_COSTA["manifest"]).write_text(
+        json.dumps(completo, indent=2, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8", newline="\n"
+    )
+    return completo
+
+
+def verify_coast(out_dir) -> List[str]:
+    """Problemas de cell_coast.csv respecto a su manifiesto (lista vacía = íntegro)."""
+    directorio = Path(out_dir)
+    try:
+        manifiesto = json.loads((directorio / ARCHIVOS_COSTA["manifest"]).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        return [f"no se pudo leer el manifiesto de costa: {e}"]
+    ruta = directorio / ARCHIVOS_COSTA["coast"]
+    if manifiesto.get("formato") != FORMATO_COSTA:
+        return [f"formato {manifiesto.get('formato')!r}, se esperaba {FORMATO_COSTA}"]
+    if not ruta.exists():
+        return [f"falta {ARCHIVOS_COSTA['coast']}"]
+    if file_hash(ruta) != manifiesto.get("sha256"):
+        return [f"{ARCHIVOS_COSTA['coast']}: el contenido no coincide con el hash del manifiesto"]
+    return []
+
+
+# ---------------------------------------------------------------------------
+# Archivos de localidades
 # ---------------------------------------------------------------------------
 def write_places(out_dir, tabla: pd.DataFrame, procedencia: Dict) -> Dict:
     """Escribe cell_places.csv (cell_id, localidad, osm_relacion, criterio, calle, calle_m) y su manifiesto; devuelve el
