@@ -943,7 +943,7 @@ docker compose ps                                           # ¿está arriba el 
 
 ## Sistema de recomendación de ubicación (`src/location_scoring.py`)
 
-Responde "¿dónde me conviene abrir este negocio?" combinando lo que ya existe en el proyecto: demografía, POIs y tráfico. **El puntaje no es un modelo de machine learning** — no hay datos históricos de resultados de negocio (ventas, cierres, supervivencia) con qué entrenar uno; solo la interpretación del texto que escribes usa un clasificador entrenado (ver abajo). El puntaje es un **análisis de decisión multicriterio (MCDA)**: un puntaje por zona, suma ponderada de tres factores normalizados, con el desglose siempre visible — la idea es apoyar la decisión con criterios explícitos, no dar un número de caja negra.
+Responde "¿dónde me conviene abrir este negocio?" combinando lo que ya existe en el proyecto: demografía, POIs y tráfico. **El puntaje no es un modelo de machine learning** — no hay datos históricos de resultados de negocio (ventas, cierres, supervivencia) con qué entrenar uno; solo la interpretación del texto que escribes usa un clasificador entrenado (ver abajo). El puntaje es un **análisis de decisión multicriterio (MCDA)**: un puntaje por zona, suma ponderada de **seis** factores normalizados (demanda, competencia, accesibilidad, mercado por segmento, proveedores y diversidad; `src/location_scoring.py:69-125`), con el desglose siempre visible — la idea es apoyar la decisión con criterios explícitos, no dar un número de caja negra.
 
 ### El usuario describe el negocio con sus propias palabras
 

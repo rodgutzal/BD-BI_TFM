@@ -61,8 +61,11 @@ SEGMENTOS_POI: Dict[str, Tuple[Selector, ...]] = {
     "vida_nocturna": (selector("leisure", "nightclub", "casino"), selector("food_drink", "bar", "pub", "biergarten")),
 }
 
-# Tipos de proveedor → qué POIs los representan. Son comercios MINORISTAS salvo 'mayoristas': hoy hay un solo
-# mayorista cartografiado, así que esa lente casi no tiene datos (la lente lo declara).
+# Tipos de proveedor → qué POIs los representan. Son comercios MINORISTAS salvo 'mayoristas', que en toda Malta tiene
+# 4 POIs cartografiados, los 4 dentro de la rejilla (1 con `shop=wholesale` y 3 con `shop=trade`, contados sobre la
+# tabla `pois`), así que esa lente casi no tiene datos y lo declara. Cuidado al citar la cifra: este selector captura
+# los DOS subtipos, no solo `wholesale`. De ahí vienen las cifras dispares de las fases anteriores: la fase 0 y la 1b
+# contaron solo `wholesale` (1) y la fase 3 solo `trade` (3).
 PROVEEDORES_POI: Dict[str, Tuple[Selector, ...]] = {
     "mayoristas": (selector("business", "wholesale", "trade"),),
     "carnicerias": (selector("business", "butcher"),),
@@ -78,12 +81,12 @@ PROVEEDORES_POI: Dict[str, Tuple[Selector, ...]] = {
     "droguerias": (selector("business", "chemist"),),
     "distribuidores_sanitarios": (),  # no hay etiqueta en OSM para esto: sin datos
     # Fase 3: proveedores de los dos perfiles nuevos. Se crean en vez de reusar
-    # «mayoristas» porque con 3 mayoristas cartografiados en toda Malta esa lente
-    # no informaba de nada. Siguen siendo pocos POIs y las dos lentes lo declaran.
+    # «mayoristas» porque con 4 mayoristas cartografiados en toda Malta esa lente
+    # no informaba de nada. Siguen siendo pocos POIs (8 y 29) y las dos lentes lo declaran.
     "recambios": (selector("business", "car_parts"),),
     "cosmetica": (selector("business", "cosmetics", "perfumery", "hairdresser_supply"),),
     # Fase 2: el proveedor típico de un alojamiento que SÍ está cartografiado. Son 13 POIs, pocos, y la lente lo
-    # declara; el resto de lo que compra un hotel (alimentación, amenities) iría por `mayoristas`, que tiene 3.
+    # declara; el resto de lo que compra un hotel (alimentación, amenities) iría por `mayoristas`, que tiene 4.
     "lavanderia": (selector("business", "laundry", "dry_cleaning"),),
 }
 
