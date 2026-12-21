@@ -434,3 +434,179 @@ def test_el_peso_del_resultado_es_el_efectivo_tras_renormalizar_y_quitar_lo_que_
     assert out["peso_demanda"].tolist() == pytest.approx([2 / 3] * 3)
     assert out["peso_competencia"].tolist() == pytest.approx([1 / 3] * 3)
     assert "peso_accesibilidad" not in out.columns
+
+
+# ---------------------------------------------------------------------------
+# sensibilidad_de_pesos
+# ---------------------------------------------------------------------------
+
+
+def _dos_zonas():
+    """P tiene toda la demanda y la peor competencia; Q al revés. Con dos criterios el puntaje de cada zona es una recta
+    que se calcula a mano: moviendo el peso de la demanda, P = t y Q = 1 − t, que se cruzan en t = 0,5."""
+    return pd.DataFrame(
+        {"demanda": [100.0, 0.0], "competencia": [9.0, 1.0]}, index=pd.Index(["P", "Q"], name="zone_name")
+    )
+
+
+def _pesos_reescalados(pesos, clave, t):
+    """La regla que la función dice aplicar, escrita aparte para puntuar de verdad con `score_zones`."""
+    resto = 1 - pesos[clave]
+    return {k: (t if k == clave else w * (1 - t) / resto) for k, w in pesos.items()}
+
+
+def test_sensibilidad_caso_hecho_a_mano_da_la_frontera_exacta():
+    """Con P = t y Q = 1 − t (demanda) y P = 1 − u, Q = u (competencia), P gana para t ≥ 0,5 y para u ≤ 0,5. Un despeje
+    mal hecho (otra fórmula de B, o reescalar mal) falla aquí por un número concreto, no solo si revienta."""
+    f = _dos_zonas()
+    out = score_zones(f, {"demanda": 0.6, "competencia": 0.4})
+    r = ls.sensibilidad_de_pesos(out, ls.criterios_disponibles(f), "P")
+    d, c = r["criterios"]
+    assert d["clave"] == "demanda" and d["desde"] == pytest.approx(0.5) and d["hasta"] == pytest.approx(1.0)
+    assert d["gana_antes"] == "Q" and d["gana_despues"] is None
+    assert d["margen"] == pytest.approx(0.1) and d["sentido"] == "bajar" and d["decide"] is True
+    assert c["desde"] == pytest.approx(0.0) and c["hasta"] == pytest.approx(0.5)
+    assert c["gana_antes"] is None and c["gana_despues"] == "Q"
+    assert c["margen"] == pytest.approx(0.1) and c["sentido"] == "subir"
+    assert r["estado"] == "ok" and r["mas_fragil"] in {"demanda", "competencia"}
+
+
+def test_sensibilidad_cada_frontera_es_de_verdad_una_frontera():
+    """EL test: se re-puntúa con `score_zones` y los pesos reescalados en t − ε y t + ε de cada frontera, y la ganadora
+    tiene que ser la zona dentro del rango y la que la función dice fuera de él. Es lo que separa un despeje defendible de
+    uno que solo parece razonable. Cuatro zonas, tres criterios, un dato ausente (neutral) y pesos no triviales."""
+    f = pd.DataFrame(
+        {
+            "demanda": [120.0, 300.0, 80.0, float("nan")],
+            "competencia": [4.0, 9.0, 1.0, 5.0],
+            "tiempo_viaje_prom": [12.0, 7.0, 20.0, 9.0],
+        },
+        index=pd.Index(["A", "B", "C", "D"], name="zone_name"),
+    )
+    pesos = {"demanda": 0.2, "competencia": 0.5, "accesibilidad": 0.3}
+    out = score_zones(f, pesos)
+    ganadora = out.index[0]
+    r = ls.sensibilidad_de_pesos(out, ls.criterios_disponibles(f), ganadora)
+    eps = 1e-6
+    fronteras = 0
+    for item in r["criterios"]:
+        assert score_zones(f, _pesos_reescalados(pesos, item["clave"], item["peso"])).index[0] == ganadora
+        for t, fuera, dentro in (
+            (item["desde"], item["gana_antes"], item["desde"] + eps),
+            (item["hasta"], item["gana_despues"], item["hasta"] - eps),
+        ):
+            if fuera is None:
+                continue
+            fronteras += 1
+            assert score_zones(f, _pesos_reescalados(pesos, item["clave"], dentro)).index[0] == ganadora
+            lado = t - eps if dentro > t else t + eps
+            assert score_zones(f, _pesos_reescalados(pesos, item["clave"], lado)).index[0] == fuera
+    assert fronteras >= 1, "el caso debe tener al menos una frontera, o el test no demuestra nada"
+
+
+def _out_a_mano(zonas):
+    """Un `out` mínimo con la demanda y la competencia al 0,5 cada una, de `{zona: (a, b)}` con la recta de la zona en t
+    (peso de la demanda) `b + t·(a − b)`. El puntaje es el de t = 0,5 y `sensibilidad_de_pesos` solo lee eso."""
+    filas = {z: {"score": 0.5 * a + 0.5 * b, "demanda_norm": a, "competencia_norm": a} for z, (a, b) in zonas.items()}
+    out = pd.DataFrame.from_dict(filas, orient="index").sort_values("score", ascending=False)
+    out["peso_demanda"] = out["peso_competencia"] = 0.5
+    return out
+
+
+def _limites_de_demanda(zonas):
+    out = _out_a_mano(zonas)
+    assert out.index[0] == "Z", "la zona medida debe ser la ganadora del `out` a mano"
+    r = ls.sensibilidad_de_pesos(out, [ls.POR_CLAVE["demanda"], ls.POR_CLAVE["competencia"]], "Z")
+    return r["criterios"][0]
+
+
+def test_sensibilidad_desempate_hacia_abajo_gana_el_de_menor_pendiente():
+    """Dos rivales cortan a Z en el mismo t = 0,2 por debajo del peso. Justo por debajo gana el de MENOR pendiente (R2,
+    -0,3, vale 0,63 en t = 0,1 frente a 0,59 de R1). R1 va antes en el `out` para que quedarse con el primero listado,
+    que es el error probable, falle aquí. La lógica estaba escrita sin ejercer."""
+    d = _limites_de_demanda({"Z": (1.0, 0.5), "R1": (0.68, 0.58), "R2": (0.36, 0.66)})
+    assert d["desde"] == pytest.approx(0.2) and d["gana_antes"] == "R2"
+    assert d["gana_despues"] is None and d["hasta"] == pytest.approx(1.0)
+
+
+def test_sensibilidad_desempate_hacia_arriba_gana_el_de_mayor_pendiente():
+    """Dos rivales cortan a Z en el mismo t = 0,8 por encima del peso. Justo por encima gana el de MAYOR pendiente (R4,
+    0,7, frente a 0,5 de R3). R3 va antes en el `out`, para que quedarse con el primero listado falle."""
+    d = _limites_de_demanda({"Z": (0.7, 0.3), "R3": (0.72, 0.22), "R4": (0.76, 0.06)})
+    assert d["hasta"] == pytest.approx(0.8) and d["gana_despues"] == "R4"
+    assert d["gana_antes"] is None and d["desde"] == pytest.approx(0.0)
+
+
+def test_sensibilidad_desempate_tolera_cortes_casi_iguales_en_t():
+    """Regresión de code-review: la comparación de cortes usaba la tolerancia de PENDIENTE (1e-12), una magnitud distinta
+    a la de `t`. Aquí R1 corta a Z en 0,2 + 5e-11 y R2 en 0,2: con 1e-12 R1 era el único «empatado» y se nombraba a R1;
+    con la tolerancia sobre t (1e-9) son el mismo punto y gana por debajo el de menor pendiente, R2."""
+    t1 = 0.2 + 5e-11
+    b1 = (0.5 + 0.5 * t1) - 0.1 * t1  # recta de pendiente 0,1 que corta a Z (0,5 + 0,5·t) en t1
+    d = _limites_de_demanda({"Z": (1.0, 0.5), "R1": (b1 + 0.1, b1), "R2": (0.36, 0.66)})
+    assert d["desde"] == pytest.approx(0.2) and d["gana_antes"] == "R2"
+
+
+def test_sensibilidad_sin_ningun_cambio_se_dice_aparte_del_rango():
+    """Una zona que es la mejor en todos los criterios gana con cualquier peso: `decide` es False, sin margen ni
+    zona rival. Es el caso más valioso y no debe poder confundirse con un rango «de 0 a 1» de un criterio que sí decide.
+    """
+    f = pd.DataFrame(
+        {"demanda": [300.0, 200.0, 100.0], "competencia": [1.0, 5.0, 9.0]},
+        index=pd.Index(list("ABC"), name="zone_name"),
+    )
+    out = score_zones(f, {"demanda": 0.5, "competencia": 0.5})
+    r = ls.sensibilidad_de_pesos(out, ls.criterios_disponibles(f), "A")
+    assert all(not i["decide"] and i["margen"] is None and i["gana_antes"] is None for i in r["criterios"])
+    assert all(i["desde"] == 0.0 and i["hasta"] == 1.0 for i in r["criterios"])
+    assert r["mas_fragil"] is None
+
+
+def test_sensibilidad_una_sola_zona_o_zona_ausente_devuelve_none():
+    """Sin con quién compararse no hay sensibilidad: None (no un dict vacío), como `build_comparison`. Una zona que no
+    está en la tabla tampoco revienta."""
+    f = _dos_zonas()
+    out = score_zones(f, {"demanda": 0.6, "competencia": 0.4})
+    cs = ls.criterios_disponibles(f)
+    assert ls.sensibilidad_de_pesos(out.iloc[:1], cs, "P") is None
+    assert ls.sensibilidad_de_pesos(out, cs, "Atlantis") is None
+
+
+def test_sensibilidad_solo_mide_a_la_ganadora():
+    """Pedir el rango de quien NO gana lanza ValueError: un «rango en que gana» de una zona que hoy pierde respondería otra
+    pregunta, y devolverlo en silencio sería inventar un resultado."""
+    f = _dos_zonas()
+    out = score_zones(f, {"demanda": 0.6, "competencia": 0.4})
+    with pytest.raises(ValueError):
+        ls.sensibilidad_de_pesos(out, ls.criterios_disponibles(f), "Q")
+
+
+def test_sensibilidad_con_un_solo_criterio_no_calcula_nada():
+    """Con un criterio puntuado su peso es 1: moverlo no deja suma que reescalar. Se dice (`un_criterio`) y no se inventa
+    un rango."""
+    f = _dos_zonas()
+    out = score_zones(f, {"demanda": 1.0})
+    r = ls.sensibilidad_de_pesos(out, ls.criterios_disponibles(f), out.index[0])
+    assert r["estado"] == "un_criterio" and r["criterios"] == [] and r["mas_fragil"] is None
+
+
+def test_sensibilidad_con_peso_uno_no_divide_por_cero():
+    """Con demanda = 1 y competencia = 0 (ambas en `out`), reescalar el resto de demanda divide por 1 − 1 = 0. Esa fila
+    queda `peso_total` sin rango; la de competencia (peso 0) sí se calcula y no revienta."""
+    f = _dos_zonas()
+    out = score_zones(f, {"demanda": 1.0, "competencia": 0.0})
+    r = ls.sensibilidad_de_pesos(out, ls.criterios_disponibles(f), out.index[0])
+    d, c = r["criterios"]
+    assert d["estado"] == "peso_total" and "desde" not in d
+    assert c["estado"] == "calculada" and math.isfinite(c["desde"]) and math.isfinite(c["hasta"])
+
+
+def test_sensibilidad_zonas_identicas_no_se_cortan_ni_revientan():
+    """Dos zonas con exactamente los mismos datos dan rectas idénticas: no hay cruce, la ganadora (la primera del orden)
+    no cambia nunca y el cálculo no divide por una pendiente cero."""
+    f = pd.DataFrame(
+        {"demanda": [10.0, 10.0, 0.0], "competencia": [1.0, 1.0, 9.0]}, index=pd.Index(list("ABC"), name="zone_name")
+    )
+    out = score_zones(f, {"demanda": 0.5, "competencia": 0.5})
+    r = ls.sensibilidad_de_pesos(out, ls.criterios_disponibles(f), out.index[0])
+    assert all(not i["decide"] for i in r["criterios"])

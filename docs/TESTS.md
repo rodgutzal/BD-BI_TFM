@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**60 archivos · 1342 funciones de test · 1598 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**60 archivos · 1367 funciones de test · 1623 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -36,7 +36,7 @@
 | [`tests/test_foursquare_client.py`](#teststest_foursquare_clientpy) | 12 | 28 |
 | [`tests/test_hybrid_scheduler.py`](#teststest_hybrid_schedulerpy) | 3 | 3 |
 | [`tests/test_license.py`](#teststest_licensepy) | 4 | 4 |
-| [`tests/test_location_scoring.py`](#teststest_location_scoringpy) | 36 | 36 |
+| [`tests/test_location_scoring.py`](#teststest_location_scoringpy) | 47 | 47 |
 | [`tests/test_locations.py`](#teststest_locationspy) | 5 | 5 |
 | [`tests/test_medallion.py`](#teststest_medallionpy) | 20 | 20 |
 | [`tests/test_merge_legacy_data.py`](#teststest_merge_legacy_datapy) | 1 | 1 |
@@ -58,7 +58,7 @@
 | [`tests/test_predictive_modeling_dashboard.py`](#teststest_predictive_modeling_dashboardpy) | 13 | 13 |
 | [`tests/test_predictive_modeling_ondemand.py`](#teststest_predictive_modeling_ondemandpy) | 6 | 6 |
 | [`tests/test_query_measurements_polyline.py`](#teststest_query_measurements_polylinepy) | 8 | 8 |
-| [`tests/test_recommendation_dashboard.py`](#teststest_recommendation_dashboardpy) | 37 | 37 |
+| [`tests/test_recommendation_dashboard.py`](#teststest_recommendation_dashboardpy) | 51 | 51 |
 | [`tests/test_recommendation_interpretacion_ui.py`](#teststest_recommendation_interpretacion_uipy) | 8 | 8 |
 | [`tests/test_recommendation_panorama_ui.py`](#teststest_recommendation_panorama_uipy) | 82 | 82+ |
 | [`tests/test_sectores.py`](#teststest_sectorespy) | 17 | 21+ |
@@ -911,6 +911,17 @@
 - `test_build_zone_features_une_las_lentes_del_panorama` — Con `medianas`, la tabla de features trae también las columnas de las lentes, listas para puntuar.
 - `test_el_resultado_trae_el_peso_usado_de_cada_criterio_puntuado` — Cada criterio puntuado deja su `peso_<clave>`, igual al pasado (aquí ya suman 1), constante en todas las filas. Importa porque así `aporte = peso × normalizado` se comprueba leyendo solo el resultado, sin reconstruir los pesos.
 - `test_el_peso_del_resultado_es_el_efectivo_tras_renormalizar_y_quitar_lo_que_no_tiene_datos` — Sin rutas, la accesibilidad se omite y los otros dos se reparten su peso (0,5 : 0,25 -> 2/3 : 1/3). El `peso_<clave>` debe ser ese peso EFECTIVO, el que produjo el aporte, no el 0,5 que se pidió; y no hay columna para el criterio omitido.
+- `test_sensibilidad_caso_hecho_a_mano_da_la_frontera_exacta` — Con P = t y Q = 1 − t (demanda) y P = 1 − u, Q = u (competencia), P gana para t ≥ 0,5 y para u ≤ 0,5. Un despeje mal hecho (otra fórmula de B, o reescalar mal) falla aquí por un número concreto, no solo si revienta.
+- `test_sensibilidad_cada_frontera_es_de_verdad_una_frontera` — EL test: se re-puntúa con `score_zones` y los pesos reescalados en t − ε y t + ε de cada frontera, y la ganadora tiene que ser la zona dentro del rango y la que la función dice fuera de él. Es lo que separa un despeje defendible de uno que solo parece razonable. Cuatro zonas, tres criterios, un dato ausente (neutral) y pesos no triviales.
+- `test_sensibilidad_desempate_hacia_abajo_gana_el_de_menor_pendiente` — Dos rivales cortan a Z en el mismo t = 0,2 por debajo del peso. Justo por debajo gana el de MENOR pendiente (R2, -0,3, vale 0,63 en t = 0,1 frente a 0,59 de R1). R1 va antes en el `out` para que quedarse con el primero listado, que es el error probable, falle aquí. La lógica estaba escrita sin ejercer.
+- `test_sensibilidad_desempate_hacia_arriba_gana_el_de_mayor_pendiente` — Dos rivales cortan a Z en el mismo t = 0,8 por encima del peso. Justo por encima gana el de MAYOR pendiente (R4, 0,7, frente a 0,5 de R3). R3 va antes en el `out`, para que quedarse con el primero listado falle.
+- `test_sensibilidad_desempate_tolera_cortes_casi_iguales_en_t` — Regresión de code-review: la comparación de cortes usaba la tolerancia de PENDIENTE (1e-12), una magnitud distinta a la de `t`. Aquí R1 corta a Z en 0,2 + 5e-11 y R2 en 0,2: con 1e-12 R1 era el único «empatado» y se nombraba a R1; con la tolerancia sobre t (1e-9) son el mismo punto y gana por debajo el de menor pendiente, R2.
+- `test_sensibilidad_sin_ningun_cambio_se_dice_aparte_del_rango` — Una zona que es la mejor en todos los criterios gana con cualquier peso: `decide` es False, sin margen ni zona rival. Es el caso más valioso y no debe poder confundirse con un rango «de 0 a 1» de un criterio que sí decide.
+- `test_sensibilidad_una_sola_zona_o_zona_ausente_devuelve_none` — Sin con quién compararse no hay sensibilidad: None (no un dict vacío), como `build_comparison`. Una zona que no está en la tabla tampoco revienta.
+- `test_sensibilidad_solo_mide_a_la_ganadora` — Pedir el rango de quien NO gana lanza ValueError: un «rango en que gana» de una zona que hoy pierde respondería otra pregunta, y devolverlo en silencio sería inventar un resultado.
+- `test_sensibilidad_con_un_solo_criterio_no_calcula_nada` — Con un criterio puntuado su peso es 1: moverlo no deja suma que reescalar. Se dice (`un_criterio`) y no se inventa un rango.
+- `test_sensibilidad_con_peso_uno_no_divide_por_cero` — Con demanda = 1 y competencia = 0 (ambas en `out`), reescalar el resto de demanda divide por 1 − 1 = 0. Esa fila queda `peso_total` sin rango; la de competencia (peso 0) sí se calcula y no revienta.
+- `test_sensibilidad_zonas_identicas_no_se_cortan_ni_revientan` — Dos zonas con exactamente los mismos datos dan rectas idénticas: no hay cruce, la ganadora (la primera del orden) no cambia nunca y el cálculo no divide por una pendiente cero.
 
 ## `tests/test_locations.py`
 
@@ -1554,6 +1565,20 @@
 - `test_el_pie_con_los_dos_casos_a_la_vez_lleva_el_prefijo_una_sola_vez` — Regresión de la revisión: con un factor sin dato en UNA zona (demanda de Beta, el rival) y otro sin dato en LAS DOS (accesibilidad de Alfa y Beta), el pie repetía «⚠️ Rayado = aporte neutral:». Ahora es un solo aviso con el prefijo una vez y las dos cláusulas, sin perder que en el segundo caso la diferencia es cero y no distingue nada.
 - `test_el_grafico_son_dos_barras_apiladas_con_un_tramo_por_criterio` — Una barra por zona (elegida y rival), un trazo por criterio, apiladas: cada barra suma el puntaje de su zona, que es lo que permite ver los dos totales y de dónde sale la diferencia a la vez.
 - `test_el_grafico_raya_el_aporte_neutral` — Un aporte sin dato aporta al total sin ser mérito: va rayado en la barra de su zona y liso en las demás.
+- `test_la_frase_con_dos_fronteras_da_rango_peso_de_hoy_rivales_y_margen` — Con frontera a los dos lados la frase da el rango, el peso de hoy, quién gana por debajo y por encima y el margen como número, sin adjetivo: sin umbral calibrado, el adjetivo afirmaría más de lo que se sabe.
+- `test_la_frase_con_frontera_solo_por_abajo_no_inventa_un_tope_superior` — Si `gana_despues` es None el rango llega a 1 por ese lado: decir «entre 0.14 y 1.00» sería presentar el borde del rango como si fuera una frontera. Se dice «no baje de» y solo el rival de abajo.
+- `test_la_frase_con_frontera_solo_por_arriba_no_inventa_un_suelo` — Simétrico del anterior: si `gana_antes` es None se dice «no pase de» y el margen es de subir.
+- `test_la_frase_dice_el_factor_mas_decisivo_solo_si_hay_mas_de_dos_criterios_calculados` — Con dos criterios hay un solo grado de libertad: los rangos son espejo y los dos márgenes son el mismo número, así que coronar a uno lo decidiría el ruido de coma flotante (regresión de code-review). Con uno tampoco hay con quién comparar. Sin la coletilla la frase sigue siendo cierta y conserva el margen.
+- `test_extremo_y_peso_de_hoy_que_colapsan_a_dos_decimales_se_distinguen_con_tres` — Regresión del caso de Salud en pantalla: peso 0,355 y frontera 0,345 se imprimían los dos «0.35», y la frase decía «no baje de 0.35 (hoy 0.35)… bajar ese peso 0.01», que se desmiente sola. Ahora salen con 3 decimales, y también en la forma de dos fronteras y en la de solo por arriba.
+- `test_el_caso_normal_sigue_con_dos_decimales` — La precisión extra es solo para cuando dos números colapsan: con extremo y peso distintos a dos decimales, la frase no se va a tres decimales sin necesidad.
+- `test_un_margen_que_se_redondea_a_cero_se_dice_menos_de_una_centesima` — Regresión de code-review: con un margen real de ~0,003 la frase decía «subir ese peso 0.00», que se lee como «no hay nada que mover», justo lo contrario del caso más frágil. Se prueba con datos reales (tres zonas casi empatadas).
+- `test_la_tabla_no_afirma_un_resultado_para_un_factor_no_calculable` — Regresión de code-review: el `fillna` de «la ganadora no cambia» alcanzaba a las filas de peso 1, que decían «no calculable» y, al lado, un resultado que nunca se calculó. Ahí va «—»; solo el factor calculado que no decide dice que la ganadora no cambia.
+- `test_la_frase_dice_aparte_los_factores_que_no_deciden_nada` — Que ningún peso de un factor cambie la ganadora es un hallazgo, no una ausencia: va en una oración propia al final, en singular y en plural, y no sustituye a la frase principal del factor frágil.
+- `test_la_frase_con_una_zona_real_es_la_del_factor_frágil_y_lleva_el_numero` — De punta a punta con `sensibilidad_de_pesos` real (P = t, Q = 1 − t): el margen es 0,10 y sale como número. Es el caso que antes se llamaba «ajustada»; ahora la frase no lo califica.
+- `test_la_frase_de_ninguna_frontera_no_la_presenta_como_un_rango_cualquiera` — Si la ganadora no cambia con ningún peso, la frase lo dice con esas palabras («ningún factor, él solo») sin adjetivo y no «entre 0.00 y 1.00»: es lo más valioso que puede decir la pantalla y no debe confundirse con un rango. Tampoco repite la oración de «ningún peso de…», que diría lo mismo dos veces.
+- `test_la_frase_con_un_solo_criterio_dice_que_no_hay_sensibilidad` — Un solo factor puntuado: se dice que no hay nada que medir en vez de inventar un rango.
+- `test_la_tabla_de_sensibilidad_dice_quien_gana_fuera_del_rango` — Una fila por factor con el rango y quién gana por debajo/encima; es el entregable «quién gana fuera de ese rango».
+- `test_la_pantalla_pinta_el_veredicto_fuera_del_expander_y_no_promete_validacion` — De punta a punta con AppTest: la frase de veredicto es un markdown de la pantalla (no vive dentro del expander plegado) y el pie dice que mide el orden, no que la recomendación sea correcta. Con una sola zona no se pinta nada.
 
 ## `tests/test_recommendation_interpretacion_ui.py`
 

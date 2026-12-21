@@ -25,6 +25,7 @@ from src.location_scoring import (
     filter_zones,
     pesos_por_defecto,
     recommend_for_category,
+    sensibilidad_de_pesos,
 )
 from src.locations import LOCATIONS
 from src.ml import panorama_view as pv
@@ -563,6 +564,149 @@ def render_comparison(out, criterios, zona: Optional[str]):
     st.caption(texto)
 
 
+def _peso(valor: float) -> str:
+    return f"{valor:.2f}"  # punto decimal, como el resto de la interfaz
+
+
+def _pesos_legibles(hoy: float, *extremos: float) -> tuple:
+    """Devuelve `(hoy, *extremos)` como cadenas con UNA misma precisión: dos decimales, y 3 o 4 solo si a dos el extremo
+    y el peso de hoy se imprimirían iguales. Sin esto, una frontera a 0,345 con el peso en 0,355 se leía «no baje de
+    0.35 (hoy 0.35)… bajar ese peso 0.01», una frase que se desmiente a sí misma. Una sola función formatea todo para que
+    ningún número pueda salir con otra precisión que su vecino. Con 4 decimales se para: más no distingue nada útil."""
+    for decimales in (2, 3, 4):
+        cadenas = [f"{v:.{decimales}f}" for v in (hoy, *extremos)]
+        if all(c != cadenas[0] for c in cadenas[1:]):
+            break
+    return tuple(cadenas)
+
+
+def _sin_efecto(zona: str, sin_decidir: list) -> str:
+    """La oración de los factores que no cambian la ganadora con ningún peso: es un hallazgo, no una ausencia."""
+    nombres = " ni de ".join(f"**{r['etiqueta'].lower()}**" for r in sin_decidir)
+    uno = len(sin_decidir) == 1
+    return (
+        f"Ningún peso de {nombres} cambia la ganadora: {'muévelo' if uno else 'muévelos'} de 0 a 1 y **{zona}** sigue "
+        "arriba."
+    )
+
+
+def frase_sensibilidad(sensibilidad: dict) -> str:
+    """El veredicto de la sensibilidad en una frase, para leerse sin abrir nada.
+
+    La frase da SIEMPRE el número (el rango del peso, el peso de hoy, quién gana a cada lado y el margen) y no lleva
+    adjetivo («ajustada», «aguanta»): un adjetivo exige un umbral, y no hay datos de resultados de negocio con los que
+    calibrar cuánto margen es «poco». Con los datos de Malta los márgenes caen entre 0,106 y 0,132, así que un corte en
+    0,10 habría decidido el adjetivo por seis milésimas sobre una convención inventada. El lector juzga con el número.
+
+    Se apoya en el criterio MÁS FRÁGIL (`mas_fragil`): basta que uno solo dé la vuelta con un movimiento pequeño. Si solo
+    hay frontera por un lado no se inventa el otro («entre 0.14 y 1.00»): se dice «no baje de» o «no pase de».
+
+    Los criterios con `decide == False` (ningún peso cambia la ganadora) se dicen en una oración aparte: es un hallazgo
+    real, no una ausencia. Si NINGUNO decide, la frase de «ningún factor, él solo» ya lo dice todo y no se repite.
+    Con un solo criterio no hay nada que mover y se dice."""
+    zona = sensibilidad["zona"]
+    if sensibilidad["estado"] == "un_criterio":
+        return "Con un solo factor puntuado no hay sensibilidad que medir: su peso es 1 por construcción."
+    calculadas = [r for r in sensibilidad["criterios"] if r["estado"] == "calculada"]
+    if not calculadas:
+        return "No se puede medir la sensibilidad: ningún factor tiene otros con peso que reescalar."
+    fragil = next((r for r in calculadas if r["clave"] == sensibilidad["mas_fragil"]), None)
+    if fragil is None:
+        return (
+            f"Ningún factor, él solo, cambia la ganadora: **{zona}** sigue arriba con cualquier peso de cualquiera de "
+            f"los {len(calculadas)} factores, de 0 a 1, moviendo uno cada vez."
+        )
+    nombre = fragil["etiqueta"].lower()
+    antes, despues = fragil["gana_antes"], fragil["gana_despues"]
+    if antes is not None and despues is not None:
+        hoy, desde, hasta = _pesos_legibles(fragil["peso"], fragil["desde"], fragil["hasta"])
+        frase = (
+            f"**{zona}** gana mientras el peso de **{nombre}** esté entre {desde} y {hasta} (hoy {hoy}): por debajo "
+            f"gana **{antes}**, por encima gana **{despues}**."
+        )
+    elif antes is not None:
+        hoy, desde = _pesos_legibles(fragil["peso"], fragil["desde"])
+        frase = (
+            f"**{zona}** gana mientras el peso de **{nombre}** no baje de {desde} (hoy {hoy}): por debajo gana "
+            f"**{antes}**."
+        )
+    else:
+        hoy, hasta = _pesos_legibles(fragil["peso"], fragil["hasta"])
+        frase = (
+            f"**{zona}** gana mientras el peso de **{nombre}** no pase de {hasta} (hoy {hoy}): por encima gana "
+            f"**{despues}**."
+        )
+    # Un margen que a dos decimales sería 0.00 se leería «no hay nada que mover», lo contrario de la verdad: es el caso
+    # más frágil, y se dice como cota.
+    magnitud = "menos de 0.01" if fragil["margen"] < 0.005 else _peso(fragil["margen"])
+    cambio = f"{fragil['sentido']} ese peso {magnitud}"  # `sentido` ya es «bajar» o «subir»
+    # Con dos criterios hay un solo grado de libertad: los rangos son espejo y los dos márgenes, el mismo número; cuál
+    # «gana» lo decidiría el ruido de coma flotante. La comparación solo significa algo con más de dos.
+    inicio = "Es el factor más decisivo — el" if len(calculadas) > 2 else "El"
+    frase += f" {inicio} cambio más pequeño que da la vuelta a la recomendación es {cambio}."
+    sin_decidir = [r for r in calculadas if not r["decide"]]
+    if sin_decidir:
+        frase += " " + _sin_efecto(zona, sin_decidir)
+    return frase
+
+
+def build_sensitivity_table(sensibilidad: dict) -> pd.DataFrame:
+    """Una fila por criterio: el rango de su peso en que gana la zona y quién gana fuera de él. Un criterio que no cambia
+    la ganadora dice «ninguno» y no un rango, y uno sin cálculo posible (peso 1) lo dice."""
+    filas = []
+    for r in sensibilidad["criterios"]:
+        if r["estado"] != "calculada":
+            # «—» y no «la ganadora no cambia»: esa fila nunca se calculó y no puede afirmar un resultado.
+            filas.append(
+                {
+                    "Factor": r["etiqueta"],
+                    "Peso hoy": r["peso"],
+                    "Gana en el rango": "no calculable (peso 1)",
+                    "Fuera del rango": "—",
+                }
+            )
+            continue
+        fila = {"Factor": r["etiqueta"], "Peso hoy": r["peso"]}
+        if not r["decide"]:
+            fila["Gana en el rango"] = f"{sensibilidad['zona']}, con cualquier peso (0 a 1)"
+            fila["Fuera del rango"] = "la ganadora no cambia"
+        else:
+            fila["Gana en el rango"] = f"{sensibilidad['zona']}, de {_peso(r['desde'])} a {_peso(r['hasta'])}"
+            fuera = []
+            if r["gana_antes"]:
+                fuera.append(f"por debajo de {_peso(r['desde'])}: {r['gana_antes']}")
+            if r["gana_despues"]:
+                fuera.append(f"por encima de {_peso(r['hasta'])}: {r['gana_despues']}")
+            fila["Fuera del rango"] = "; ".join(fuera)
+        filas.append(fila)
+    return pd.DataFrame(filas)
+
+
+def render_sensitivity(out, criterios, zona: Optional[str]):
+    """«¿Cuánto aguanta esta respuesta?»: el veredicto a la vista y, plegada, la tabla por factor. No pinta nada sin
+    otra zona con que compararse ni si `zona` no es la ganadora (solo se mide a la ganadora)."""
+    if zona is None or zona not in out.index or zona != out.index[0]:
+        return
+    sensibilidad = sensibilidad_de_pesos(out, criterios, zona)
+    if sensibilidad is None:
+        return
+    st.markdown(frase_sensibilidad(sensibilidad))
+    if sensibilidad["criterios"]:
+        with st.expander("Ver el rango de peso de cada factor"):
+            st.dataframe(
+                build_sensitivity_table(sensibilidad).style.format({"Peso hoy": "{:.2f}"}),
+                width="stretch",
+                hide_index=True,
+            )
+    st.caption(
+        "Mide cuánto aguanta el **orden** frente a los pesos que elegiste: se mueve el peso de un factor y los demás se "
+        "reescalan para seguir sumando 1, de uno en uno (no dice qué pasa si mueves dos a la vez). **No dice si la "
+        "recomendación es correcta**: no hay datos de resultados de negocio con los que validarlo. El margen se expresa "
+        "en peso (cuánto hay que mover el peso de un factor para que cambie la ganadora) y **no hay un umbral "
+        "calibrado** que diga cuánto es poco: el número se da para que lo juzgue quien lee."
+    )
+
+
 def render_summary(out, criterios, panorama=None, zona: Optional[str] = None):
     """El cierre de la pantalla: de la ciudad al sitio concreto, en un bloque que se pueda leer de un vistazo."""
     resumen = build_summary(out, criterios, panorama, zona)
@@ -579,6 +723,7 @@ def render_summary(out, criterios, panorama=None, zona: Optional[str] = None):
         cuantas = f"la zona número {posicion} de las {zonas} que comparas"
     st.markdown(f"**{resumen['zona']}** es {cuantas}, con un puntaje de **{resumen['puntaje']:.3f}**.")
     render_comparison(out, criterios, zona)
+    render_sensitivity(out, criterios, zona)
 
     con_dato = [f for f in resumen["factores"] if not f["sin_dato"]]
     if not resumen["puntaje"]:

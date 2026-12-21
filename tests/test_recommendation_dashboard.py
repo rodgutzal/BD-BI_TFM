@@ -619,3 +619,259 @@ def test_el_grafico_raya_el_aporte_neutral(out, criterios):
     assert list(poblacion.marker.pattern.shape) == ["/", ""]
     competencia = next(t for t in fig.data if t.name == "Baja competencia")
     assert list(competencia.marker.pattern.shape) == ["", ""]
+
+
+# ---- sensibilidad de los pesos -----------------------------------------------------------------------------------
+def _sensibilidad(pesos, datos=None):
+    import pandas as pd
+
+    from src import location_scoring as ls
+
+    f = pd.DataFrame(
+        datos or {"demanda": [100.0, 0.0], "competencia": [9.0, 1.0]}, index=pd.Index(["P", "Q"], name="zone_name")
+    )
+    out = ls.score_zones(f, pesos)
+    return out, ls.criterios_disponibles(f)
+
+
+def _criterio(clave, etiqueta, peso, desde=None, hasta=None, antes=None, despues=None, margen=None, sentido=None):
+    """Un criterio ya calculado, a mano, con el mismo esquema que devuelve `sensibilidad_de_pesos`."""
+    decide = antes is not None or despues is not None
+    return {
+        "clave": clave,
+        "etiqueta": etiqueta,
+        "peso": peso,
+        "estado": "calculada",
+        "desde": 0.0 if desde is None else desde,
+        "hasta": 1.0 if hasta is None else hasta,
+        "decide": decide,
+        "gana_antes": antes,
+        "gana_despues": despues,
+        "margen": margen,
+        "sentido": sentido,
+    }
+
+
+def _sens(criterios, mas_fragil):
+    return {"zona": "Birkirkara", "estado": "ok", "criterios": criterios, "mas_fragil": mas_fragil}
+
+
+def test_la_frase_con_dos_fronteras_da_rango_peso_de_hoy_rivales_y_margen():
+    """Con frontera a los dos lados la frase da el rango, el peso de hoy, quién gana por debajo y por encima y el margen
+    como número, sin adjetivo: sin umbral calibrado, el adjetivo afirmaría más de lo que se sabe."""
+    from streamlit_app.dashboards import recommendation_dashboard as rd
+
+    competencia = _criterio("competencia", "Competencia", 0.30, 0.14, 0.77, "Sliema", "Marsaskala", 0.16, "bajar")
+    otro = _criterio("demanda", "Demanda", 0.4, 0.0, 0.9, None, "Gzira", 0.5, "subir")
+    tercero = _criterio("transporte", "Transporte", 0.3, 0.0, 0.95, None, "Gzira", 0.65, "subir")
+    frase = rd.frase_sensibilidad(_sens([competencia, otro, tercero], "competencia"))
+    assert frase == (
+        "**Birkirkara** gana mientras el peso de **competencia** esté entre 0.14 y 0.77 (hoy 0.30): por debajo gana "
+        "**Sliema**, por encima gana **Marsaskala**. Es el factor más decisivo — el cambio más pequeño que da la "
+        "vuelta a la recomendación es bajar ese peso 0.16."
+    )
+    assert "ajustada" not in frase.lower() and "aguanta" not in frase.lower()
+
+
+def test_la_frase_con_frontera_solo_por_abajo_no_inventa_un_tope_superior():
+    """Si `gana_despues` es None el rango llega a 1 por ese lado: decir «entre 0.14 y 1.00» sería presentar el borde del
+    rango como si fuera una frontera. Se dice «no baje de» y solo el rival de abajo."""
+    from streamlit_app.dashboards import recommendation_dashboard as rd
+
+    c = _criterio("competencia", "Competencia", 0.30, desde=0.14, antes="Sliema", margen=0.16, sentido="bajar")
+    d = _criterio("demanda", "Demanda", 0.4)
+    frase = rd.frase_sensibilidad(_sens([c, d], "competencia"))
+    assert "no baje de 0.14 (hoy 0.30): por debajo gana **Sliema**." in frase
+    assert "entre" not in frase and "1.00" not in frase and "por encima" not in frase
+    assert "bajar ese peso 0.16" in frase
+
+
+def test_la_frase_con_frontera_solo_por_arriba_no_inventa_un_suelo():
+    """Simétrico del anterior: si `gana_antes` es None se dice «no pase de» y el margen es de subir."""
+    from streamlit_app.dashboards import recommendation_dashboard as rd
+
+    c = _criterio("k", "K", 0.20, hasta=0.51, despues="Gzira", margen=0.31, sentido="subir")
+    d = _criterio("demanda", "Demanda", 0.4)
+    frase = rd.frase_sensibilidad(_sens([c, d], "k"))
+    assert "no pase de 0.51 (hoy 0.20): por encima gana **Gzira**." in frase
+    assert "entre" not in frase and "0.00" not in frase and "por debajo" not in frase
+    assert "subir ese peso 0.31" in frase
+
+
+def test_la_frase_dice_el_factor_mas_decisivo_solo_si_hay_mas_de_dos_criterios_calculados():
+    """Con dos criterios hay un solo grado de libertad: los rangos son espejo y los dos márgenes son el mismo número, así
+    que coronar a uno lo decidiría el ruido de coma flotante (regresión de code-review). Con uno tampoco hay con quién
+    comparar. Sin la coletilla la frase sigue siendo cierta y conserva el margen."""
+    from streamlit_app.dashboards import recommendation_dashboard as rd
+
+    c = _criterio("k", "K", 0.20, hasta=0.51, despues="Gzira", margen=0.31, sentido="subir")
+    solo = {"clave": "otro", "etiqueta": "Otro", "peso": 0.8, "estado": "peso_total"}
+    frase = rd.frase_sensibilidad(_sens([c, solo], "k"))
+    assert "más decisivo" not in frase
+    assert "El cambio más pequeño que da la vuelta a la recomendación es subir ese peso 0.31." in frase
+    dos = rd.frase_sensibilidad(_sens([c, _criterio("demanda", "Demanda", 0.8, 0.49, antes="Gzira", margen=0.31)], "k"))
+    assert "más decisivo" not in dos
+
+
+def test_extremo_y_peso_de_hoy_que_colapsan_a_dos_decimales_se_distinguen_con_tres():
+    """Regresión del caso de Salud en pantalla: peso 0,355 y frontera 0,345 se imprimían los dos «0.35», y la frase decía
+    «no baje de 0.35 (hoy 0.35)… bajar ese peso 0.01», que se desmiente sola. Ahora salen con 3 decimales, y también en
+    la forma de dos fronteras y en la de solo por arriba."""
+    from streamlit_app.dashboards import recommendation_dashboard as rd
+
+    # Valores escogidos lejos del medio céntimo para que el redondeo a dos decimales sea inequívoco: todos dan «0.35».
+    baja = _criterio("p", "Población", 0.352, desde=0.348, antes="Sliema", margen=0.004, sentido="bajar")
+    otros = [_criterio("a", "A", 0.2), _criterio("b", "B", 0.2)]
+    frase = rd.frase_sensibilidad(_sens([baja, *otros], "p"))
+    assert "no baje de 0.348 (hoy 0.352)" in frase and "bajar ese peso menos de 0.01" in frase
+
+    dos = _criterio("p", "Población", 0.352, 0.348, 0.354, "Sliema", "Gzira", 0.002, "subir")
+    frase = rd.frase_sensibilidad(_sens([dos, *otros], "p"))
+    assert "entre 0.348 y 0.354 (hoy 0.352)" in frase
+
+    sube = _criterio("p", "Población", 0.352, hasta=0.354, despues="Gzira", margen=0.002, sentido="subir")
+    frase = rd.frase_sensibilidad(_sens([sube, *otros], "p"))
+    assert "no pase de 0.354 (hoy 0.352)" in frase
+
+
+def test_el_caso_normal_sigue_con_dos_decimales():
+    """La precisión extra es solo para cuando dos números colapsan: con extremo y peso distintos a dos decimales, la
+    frase no se va a tres decimales sin necesidad."""
+    from streamlit_app.dashboards import recommendation_dashboard as rd
+
+    c = _criterio("p", "Población", 0.30, 0.14, 0.77, "Sliema", "Gzira", 0.16, "bajar")
+    frase = rd.frase_sensibilidad(_sens([c, _criterio("a", "A", 0.2), _criterio("b", "B", 0.2)], "p"))
+    assert "entre 0.14 y 0.77 (hoy 0.30)" in frase
+
+
+def test_un_margen_que_se_redondea_a_cero_se_dice_menos_de_una_centesima():
+    """Regresión de code-review: con un margen real de ~0,003 la frase decía «subir ese peso 0.00», que se lee como «no
+    hay nada que mover», justo lo contrario del caso más frágil. Se prueba con datos reales (tres zonas casi empatadas).
+    """
+    import pandas as pd
+
+    from src import location_scoring as ls
+    from streamlit_app.dashboards import recommendation_dashboard as rd
+
+    f = pd.DataFrame(
+        {"demanda": [100.0, 99.0, 0.0], "competencia": [9.0, 8.8785, 1.0]},
+        index=pd.Index(["A", "B", "C"], name="zone_name"),
+    )
+    out = ls.score_zones(f, {"demanda": 0.6, "competencia": 0.4})
+    sens = ls.sensibilidad_de_pesos(out, ls.criterios_disponibles(f), out.index[0])
+    assert min(r["margen"] for r in sens["criterios"] if r["decide"]) < 0.005
+    frase = rd.frase_sensibilidad(sens)
+    assert "menos de 0.01" in frase and "ese peso 0.00" not in frase
+
+
+def test_la_tabla_no_afirma_un_resultado_para_un_factor_no_calculable():
+    """Regresión de code-review: el `fillna` de «la ganadora no cambia» alcanzaba a las filas de peso 1, que decían «no
+    calculable» y, al lado, un resultado que nunca se calculó. Ahí va «—»; solo el factor calculado que no decide dice
+    que la ganadora no cambia."""
+    from streamlit_app.dashboards import recommendation_dashboard as rd
+
+    sens = _sens(
+        [
+            _criterio("a", "A", 0.5, desde=0.2, antes="X", margen=0.3, sentido="bajar"),
+            _criterio("b", "B", 0.3),
+            {"clave": "c", "etiqueta": "C", "peso": 1.0, "estado": "peso_total"},
+        ],
+        "a",
+    )
+    tabla = rd.build_sensitivity_table(sens).set_index("Factor")["Fuera del rango"]
+    assert tabla["B"] == "la ganadora no cambia" and tabla["C"] == "—" and tabla["A"].startswith("por debajo de 0.20")
+
+
+def test_la_frase_dice_aparte_los_factores_que_no_deciden_nada():
+    """Que ningún peso de un factor cambie la ganadora es un hallazgo, no una ausencia: va en una oración propia al final,
+    en singular y en plural, y no sustituye a la frase principal del factor frágil."""
+    from streamlit_app.dashboards import recommendation_dashboard as rd
+
+    c = _criterio("competencia", "Competencia", 0.30, desde=0.14, antes="Sliema", margen=0.16, sentido="bajar")
+    uno = _criterio("shopping", "Shopping", 0.2)
+    dos = _criterio("diversidad", "Diversidad", 0.1)
+    singular = rd.frase_sensibilidad(_sens([c, uno], "competencia"))
+    assert singular.startswith("**Birkirkara** gana mientras el peso de **competencia**")
+    assert singular.endswith(
+        "Ningún peso de **shopping** cambia la ganadora: muévelo de 0 a 1 y **Birkirkara** sigue arriba."
+    )
+    plural = rd.frase_sensibilidad(_sens([c, uno, dos], "competencia"))
+    assert plural.endswith(
+        "Ningún peso de **shopping** ni de **diversidad** cambia la ganadora: muévelos de 0 a 1 y **Birkirkara** sigue "
+        "arriba."
+    )
+
+
+def test_la_frase_con_una_zona_real_es_la_del_factor_frágil_y_lleva_el_numero():
+    """De punta a punta con `sensibilidad_de_pesos` real (P = t, Q = 1 − t): el margen es 0,10 y sale como número. Es el
+    caso que antes se llamaba «ajustada»; ahora la frase no lo califica."""
+    from streamlit_app.dashboards import recommendation_dashboard as rd
+
+    out, cs = _sensibilidad({"demanda": 0.6, "competencia": 0.4})
+    frase = rd.frase_sensibilidad(rd.sensibilidad_de_pesos(out, cs, "P"))
+    assert "**Q**" in frase and "0.50" in frase and "0.10" in frase
+
+
+def test_la_frase_de_ninguna_frontera_no_la_presenta_como_un_rango_cualquiera():
+    """Si la ganadora no cambia con ningún peso, la frase lo dice con esas palabras («ningún factor, él solo») sin
+    adjetivo y no «entre 0.00 y 1.00»: es lo más valioso que puede decir la pantalla y no debe confundirse con un rango.
+    Tampoco repite la oración de «ningún peso de…», que diría lo mismo dos veces."""
+    from streamlit_app.dashboards import recommendation_dashboard as rd
+
+    out, cs = _sensibilidad(
+        {"demanda": 0.5, "competencia": 0.5}, {"demanda": [300.0, 100.0], "competencia": [1.0, 9.0]}
+    )
+    frase = rd.frase_sensibilidad(rd.sensibilidad_de_pesos(out, cs, out.index[0]))
+    assert frase.startswith("Ningún factor, él solo, cambia la ganadora: **")
+    assert "cualquiera de los 2 factores, de 0 a 1, moviendo uno cada vez." in frase
+    assert "entre" not in frase and "aguanta" not in frase and "Ningún peso" not in frase
+
+
+def test_la_frase_con_un_solo_criterio_dice_que_no_hay_sensibilidad():
+    """Un solo factor puntuado: se dice que no hay nada que medir en vez de inventar un rango."""
+    from streamlit_app.dashboards import recommendation_dashboard as rd
+
+    out, cs = _sensibilidad({"demanda": 1.0})
+    frase = rd.frase_sensibilidad(rd.sensibilidad_de_pesos(out, cs, out.index[0]))
+    assert "no hay sensibilidad" in frase
+
+
+def test_la_tabla_de_sensibilidad_dice_quien_gana_fuera_del_rango():
+    """Una fila por factor con el rango y quién gana por debajo/encima; es el entregable «quién gana fuera de ese rango»."""
+    from streamlit_app.dashboards import recommendation_dashboard as rd
+
+    out, cs = _sensibilidad({"demanda": 0.6, "competencia": 0.4})
+    tabla = rd.build_sensitivity_table(rd.sensibilidad_de_pesos(out, cs, "P"))
+    fila = tabla[tabla["Factor"] == "Población"].iloc[0]
+    assert "0.50" in fila["Gana en el rango"] and "por debajo de 0.50: Q" in fila["Fuera del rango"]
+
+
+def test_la_pantalla_pinta_el_veredicto_fuera_del_expander_y_no_promete_validacion():
+    """De punta a punta con AppTest: la frase de veredicto es un markdown de la pantalla (no vive dentro del expander
+    plegado) y el pie dice que mide el orden, no que la recomendación sea correcta. Con una sola zona no se pinta nada.
+    """
+    from streamlit.testing.v1 import AppTest
+
+    codigo = """
+import sys
+sys.path.insert(0, {raiz!r})
+import pandas as pd
+from src import location_scoring as ls
+from streamlit_app.dashboards import recommendation_dashboard as rd
+
+f = pd.DataFrame({{"demanda": [100.0, 0.0], "competencia": [9.0, 1.0]}}, index=pd.Index(["P", "Q"], name="zone_name"))
+out = ls.score_zones(f, {{"demanda": 0.6, "competencia": 0.4}})
+cs = ls.criterios_disponibles(f)
+rd.render_sensitivity(out, cs, "P")
+rd.render_sensitivity(out.iloc[:1], cs, "P")
+"""
+    at = AppTest.from_string(codigo.format(raiz=str(Path(__file__).resolve().parents[1])), default_timeout=60)
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    fuera = [m.value for m in at.markdown]
+    assert sum("gana mientras el peso de" in m for m in fuera) == 1  # solo la llamada con dos zonas pinta
+    pie = " ".join(c.value for c in at.caption)
+    assert "No dice si la recomendación es correcta" in pie and "no hay datos de resultados" in pie
+    assert "no hay un umbral calibrado" in pie.replace("*", "") and "Ajustada" not in pie
+    assert len(at.expander) == 1 and at.expander[0].proto.expanded is False
+    assert at.expander[0].label == "Ver el rango de peso de cada factor"
