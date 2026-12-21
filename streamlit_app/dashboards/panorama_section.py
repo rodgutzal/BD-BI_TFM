@@ -16,6 +16,7 @@ import sys
 from pathlib import Path
 from typing import List, NamedTuple, Optional
 
+import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
@@ -57,8 +58,27 @@ def load_places(ruta: Path):
     return _cargar_lugares(str(ruta), manifiesto.read_text(encoding="utf-8"))
 
 
+@st.cache_data(show_spinner=False)
+def _cargar_costa(ruta: str, firma: str):
+    return places.read_coast(ruta)
+
+
+def load_coast(ruta: Path):
+    """Serie cell_id → `tierra` / `cercana` / `mar` de data/ml/cell_coast.csv, o None si falta o no coincide con su
+    manifiesto (entonces no se filtra nada y la app se comporta como antes del filtro de costa)."""
+    manifiesto = ruta / places.ARCHIVOS_COSTA["manifest"]
+    if not manifiesto.exists():
+        return None
+    return _cargar_costa(str(ruta), manifiesto.read_text(encoding="utf-8"))
+
+
 def load_data(ruta: Path):
-    """(panorama guardado, conteos, manifiesto) o (None, None, motivo) si la tabla falta o no coincide con su manifiesto."""
+    """(panorama guardado, conteos, manifiesto) o (None, None, motivo) si la tabla falta o no coincide con su manifiesto.
+
+    Aquí, y solo aquí, se aplica el filtro de costa: se quitan las celdas `mar` del panorama y de los conteos que lo
+    recalculan. Las dos pantallas que usan celdas pasan por esta función, así que ven el mismo conjunto sin repetir el
+    filtro en cada una. Sin archivo de costa válido no se quita nada. Si se aplicó, el manifiesto devuelto trae
+    `filtro_costa` con las cifras (activas antes, mar quitadas, cercanas conservadas) para decirlas en pantalla."""
     import json
 
     problemas = panorama.verify_outputs(ruta)
@@ -66,7 +86,22 @@ def load_data(ruta: Path):
         return None, None, "; ".join(problemas)
     firma = (ruta / panorama.ARCHIVOS["manifest"]).read_text(encoding="utf-8")
     manifiesto = json.loads(firma)
-    return _cargar_guardado(str(ruta), firma), _cargar_conteos(str(ruta), firma), manifiesto
+    guardado, counts = _cargar_guardado(str(ruta), firma), _cargar_conteos(str(ruta), firma)
+    costa = load_coast(ruta)
+    if costa is None:
+        return guardado, counts, manifiesto
+    activas = counts.active_mask()
+    filas, cols = np.nonzero(activas)
+    ids = pd.Index([grid.cell_id(f, c) for f, c in zip(filas, cols)])
+    mar = np.zeros(grid.SHAPE, dtype=bool)
+    es_mar = (costa.reindex(ids) == places.COSTA_MAR).to_numpy()
+    mar[filas[es_mar], cols[es_mar]] = True
+    manifiesto["filtro_costa"] = {
+        "activas_antes": int(len(ids)),
+        "mar": int(es_mar.sum()),
+        "cercana": int((costa.reindex(ids) == places.COSTA_CERCANA).sum()),
+    }
+    return guardado[~guardado["cell_id"].isin(ids[es_mar])], counts.excluding(mar), manifiesto
 
 
 def render_profile_controls(categoria: str, base, counts, con_brecha: bool = False):
@@ -143,6 +178,7 @@ def build_map(vista, capa: str, seleccionada: Optional[str], acercar: bool = Fal
     con, sin = vista[valores.notna()], vista[valores.isna()]
     textos = [
         f"{i} · {html.escape(pv.place_label(r))}<br>{titulo}: {v:.2f}<br>Confianza: {r['confianza_nivel']}"
+        f"{pv.coast_hover(r)}"
         for i, (_, r), v in zip(con.index, con.iterrows(), valores[con.index])
     ]
     fig = go.Figure()
@@ -153,7 +189,7 @@ def build_map(vista, capa: str, seleccionada: Optional[str], acercar: bool = Fal
                 lon=sin["lon"],
                 mode="markers",
                 marker=dict(size=7, color="#bbbbbb"),
-                hovertext=[f"{i}<br>sin datos" for i in sin.index],
+                hovertext=[f"{i}<br>sin datos{pv.coast_hover(r)}" for i, (_, r) in zip(sin.index, sin.iterrows())],
                 hoverinfo="text",
                 name="sin datos",
             )
@@ -218,6 +254,28 @@ def build_map(vista, capa: str, seleccionada: Optional[str], acercar: bool = Fal
         showlegend=False,
     )
     return fig
+
+
+def miles(n: int) -> str:
+    """Entero con punto de millar («1.107»), como se escriben las cifras en el resto de la interfaz y la documentación."""
+    return f"{n:,}".replace(",", ".")
+
+
+def texto_filtro_costa(filtro: Optional[dict], n_celdas: int) -> str:
+    """Pie del mapa que dice qué se hizo con la costa. Sin `filtro` (no hay archivo de costa válido) dice que NO se filtró,
+    para que nadie lea «1.139 celdas» como «1.139 celdas de tierra». Las de borde van «de ellas»: están DENTRO de las que
+    quedan, no se suman a ellas."""
+    if not filtro:
+        return (
+            "Filtro de costa no aplicado (falta data/ml/cell_coast.csv o no coincide con su manifiesto): "
+            f"se muestran las {miles(n_celdas)} celdas activas, también las que quedan en el mar."
+        )
+    return (
+        f"Filtro de costa: de las {miles(filtro['activas_antes'])} celdas activas se quitaron {filtro['mar']} que no tocan "
+        f"tierra (están en el mar) y quedan {miles(n_celdas)}. De ellas, {filtro['cercana']} tocan tierra solo por el "
+        "borde: se conservan y, al pasar el cursor por ellas, el mapa lo dice («borde en tierra»). Costa © colaboradores de "
+        "OpenStreetMap (ODbL)."
+    )
 
 
 def _valor(x, formato="{:.2f}"):
@@ -429,6 +487,7 @@ def render_panorama_section(
     perfil, avisos = render_profile_controls(categoria, base, counts, con_brecha)
     render_profile_status(perfil, base, avisos)
     vista = pv.attach_places(pv.compute_view(counts, perfil, guardado, categoria), load_places(ruta))
+    vista = pv.attach_coast(vista, load_coast(ruta))
     marcadas = render_candidate_cells(vista, perfil, categoria, zona, destino_celdas)
     render_zone_lenses(vista, destino_zonas)
 
@@ -463,16 +522,17 @@ def render_panorama_section(
         "La celda elegida se dibuja como el cuadrado de 250 m que es."
         + ("" if acercar else " Acércate con el control de arriba para ver sus calles.")
     )
+    st.caption(texto_filtro_costa(manifiesto.get("filtro_costa"), len(vista)))
 
     st.caption(
         f"★ = mercado en el 25 % superior y competencia directa en el 25 % inferior, con confianza no baja: **{len(candidatas)} de "
-        f"{len(vista)} celdas** ({porcentaje(len(candidatas), len(vista))}). Es un filtro, no un puntaje; si las lentes fueran independientes "
+        f"{miles(len(vista))} celdas** ({porcentaje(len(candidatas), len(vista))}). Es un filtro, no un puntaje; si las lentes fueran independientes "
         "serían ~6 %, pero como se parecen, pocas celdas cumplen ambas cosas."
     )
     render_cell_card(vista.loc[elegida], perfil, bool(vista["brecha_relativa"].notna().any()), perfil.personalizado)
     st.caption(
         f"Datos: tabla precalculada el {manifiesto.get('procedencia', {}).get('ejecutado', 'fecha desconocida')} "
-        f"(commit {manifiesto.get('procedencia', {}).get('commit', '?')}), {len(vista)} celdas activas. Los residentes se "
+        f"(commit {manifiesto.get('procedencia', {}).get('commit', '?')}), {miles(len(vista))} celdas activas. Los residentes se "
         "aproximan con edificios no claramente no residenciales (en Malta, ~78 % de los edificios son `building=yes`): es un "
         "proxy de superficie construida, no población."
         + (

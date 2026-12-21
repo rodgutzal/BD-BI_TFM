@@ -79,6 +79,7 @@ Todo el entrenamiento se hace **fuera del dashboard** (scripts en `tools/`) y, p
 
 ### A. Rejilla y variables (`src/ml/` — nuevo)
 - Rejilla fija de ~250 m (`src/ml/grid.py`): **45 × 51 = 2.295 celdas, de las que 1.139 están activas** (con algún POI en la celda o en su vecindad inmediata) y **560 contienen POIs**. Todo medido en la fase 0.
+  - **Actualización (21-dic-2026):** el filtro de costa (PR #98 lo calcula, PR #99 lo aplica) quita las 32 celdas activas que están del todo en el mar y deja **1.107 activas** (se conservan y se marcan las 77 que tocan tierra solo por el borde). La cifra de la fase 0 (1.139) y todo lo medido sobre ella más abajo se queda como se midió; lo que cambia es el conjunto que muestra la pantalla.
 - Variables por celda: conteos por categoría en la celda y en la vecindad (anillos de 1 y 2 celdas), distancia al centro de zona más cercano, población de zona suavizada con un núcleo (kernel), accesibilidad de la zona más cercana.
 - **Las tres lentes** (ver la tabla de perfiles de negocio, sección E): cada celda recibe indicadores de **competencia** (directa e indirecta), de **mercado consumidor** (residentes, trabajadores, estudiantes, visitantes y turistas, medidos por los generadores de consumidores cercanos) y de **proveedores** (cercanía y diversidad de los proveedores típicos del tipo de negocio).
 - **Control de fuga:** al modelar la categoría X, **X no entra en las variables** (ni en la celda ni en la vecindad). Si no, el modelo solo copiaría la etiqueta.

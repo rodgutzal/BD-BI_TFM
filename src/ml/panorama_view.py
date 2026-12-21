@@ -225,6 +225,22 @@ def attach_places(vista: pd.DataFrame, lugares: Optional[pd.DataFrame]) -> pd.Da
     return out
 
 
+AVISO_CERCANA = "Borde en tierra: la celda solo toca la costa"
+
+
+def attach_coast(vista: pd.DataFrame, costa: Optional[pd.Series]) -> pd.DataFrame:
+    """Añade `costa` (`tierra` o `cercana`) a cada celda; vacía si no se conoce (archivo ausente o alterado)."""
+    out = vista.copy()
+    out["costa"] = costa.reindex(out.index).fillna("") if costa is not None else ""
+    return out
+
+
+def coast_hover(fila: pd.Series) -> str:
+    """Línea de aviso para el hover de una celda `cercana` («<br>…»), o cadena vacía para el resto. Se marca porque cuenta
+    en el panorama pero parte de su superficie es agua: sus conteos no son los de una celda de tierra entera."""
+    return f"<br>{AVISO_CERCANA}" if fila.get("costa", "") == "cercana" else ""
+
+
 def place_label(fila: pd.Series) -> str:
     """Dónde está la celda, en palabras: «Triq il-Kbira, Birkirkara». Sin calle, solo la localidad; sin ninguna de las
     dos (celdas de mar o sin vías con nombre cerca), la zona de referencia."""

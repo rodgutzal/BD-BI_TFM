@@ -833,7 +833,7 @@ def build_score_map(out, panorama=None, zona: Optional[str] = None, capa: Option
                     mode="markers",
                     marker=dict(size=9, color="#bbbbbb"),
                     hovertext=[
-                        f"{i} · {html.escape(pv.place_label(r))}<br>sin datos"
+                        f"{i} · {html.escape(pv.place_label(r))}<br>sin datos{pv.coast_hover(r)}"
                         for i, (_, r) in zip(sin.index, sin.iterrows())
                     ],
                     hoverinfo="text",
@@ -855,6 +855,7 @@ def build_score_map(out, panorama=None, zona: Optional[str] = None, capa: Option
                 ),
                 hovertext=[
                     f"{i} · {html.escape(pv.place_label(r))}<br>{titulo}: {v:.2f}<br>Confianza: {r['confianza_nivel']}"
+                    f"{pv.coast_hover(r)}"
                     for i, (_, r), v in zip(con.index, con.iterrows(), valores[con.index])
                 ],
                 hoverinfo="text",
