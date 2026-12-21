@@ -313,6 +313,27 @@ def test_el_mapa_dibuja_una_traza_por_ruta_mas_las_ubicaciones_y_colorea_por_ret
     assert colores["Valletta → Sliema"] == "#95a5a6"  # sin datos en la última hora
 
 
+def test_la_leyenda_del_mapa_fija_fondo_y_texto_para_leerse_sobre_las_teselas_claras(base):
+    """Regresión: la leyenda fijaba el fondo blanco pero no el texto, que heredaba el casi blanco de la plantilla
+    oscura (blanco sobre blanco, ilegible). Importa porque la leyenda flota sobre teselas claras con cualquier tema:
+    el par fondo+texto debe ser propio y absoluto. Falla si alguien quita el color del texto."""
+    db, _ = base
+    leyenda = mp.render_route_map(db, [("Msida", "Gzira")]).layout.legend
+    assert leyenda.font.color == mp.TEXTO_SOBRE_MAPA == "#1a1a1a"
+    assert leyenda.bgcolor.startswith("rgba(255,255,255")
+    assert leyenda.bordercolor == mp.TEXTO_SOBRE_MAPA and leyenda.borderwidth == 1
+
+
+def test_los_rotulos_de_ubicaciones_del_mapa_llevan_color_oscuro_y_peso_alto(base):
+    """Regresión del mismo fallo en la traza de ubicaciones (markers+text sin textfont): su texto heredaba el casi
+    blanco del tema oscuro y se perdía sobre las teselas claras. Falla si se quita el color o el peso."""
+    db, _ = base
+    ubicaciones = mp.render_route_map(db, [("Msida", "Gzira")]).data[-1]
+    assert ubicaciones.mode == "markers+text"
+    assert ubicaciones.textfont.color == mp.TEXTO_SOBRE_MAPA == "#1a1a1a"
+    assert ubicaciones.textfont.weight >= 700
+
+
 def test_el_mapa_ignora_rutas_con_ubicaciones_desconocidas(base):
     """El mapa ignora las rutas con ubicaciones que no existen."""
     db, _ = base

@@ -770,6 +770,9 @@ def _num(valor, formato: str = "{:.2f}") -> str:
     return "sin dato" if pd.isna(valor) else formato.format(valor)
 
 
+# Gris casi negro para el texto que se dibuja SOBRE las teselas del mapa (ver `_traza_zonas`): mismo valor que en
+# maps_dashboard, que no se importa aquí para no acoplar dos pantallas por un color.
+TEXTO_SOBRE_MAPA = "#1a1a1a"
 ZOOM_ISLA = 11.5  # las 7 zonas de un vistazo
 ZOOM_ZONA = 13.5  # la zona recomendada con sus celdas distinguibles
 
@@ -783,6 +786,15 @@ def _traza_zonas(out, destacada: Optional[str], con_celdas: bool):
         mode="markers+text",
         text=list(out.index),
         textposition="top center",
+        # Color ABSOLUTO a propósito: los nombres se dibujan sobre las teselas de open-street-map, claras con el tema
+        # oscuro y con el claro. Heredar el de la plantilla (casi blanco) los hace desaparecer; no "arreglarlo"
+        # quitándolo. Peso alto para que el texto se recorte contra las calles.
+        # LÍMITE CONOCIDO, medido en pantalla: con celdas a la vista, un rótulo que caiga sobre el extremo oscuro de
+        # la escala YlOrRd baja a ~1,8:1 de contraste (celda rgb(137,20,50)). Sigue leyéndose porque las celdas son
+        # círculos y entre ellos asoma la tesela clara, pero es el punto débil. No se arregla con otro color: ninguno
+        # sirve a la vez sobre tesela clara y sobre rojo oscuro. Lo que haría falta es un halo, y `textfont` de
+        # `Scattermap` solo admite family/size/color/weight/style — no hay contorno de texto en las trazas de mapa.
+        textfont=dict(size=13, color=TEXTO_SOBRE_MAPA, weight=700),
         hovertext=[f"{z}<br>Puntaje: {s:.3f}" for z, s in zip(out.index, out["score"])],
         hoverinfo="text",
         name="zonas",

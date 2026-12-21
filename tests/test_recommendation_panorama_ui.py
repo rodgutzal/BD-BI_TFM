@@ -692,6 +692,20 @@ def _mapa_reco(zona="Birkirkara", capa=None, isla=False, con_panorama=True, marc
     return out, pano, rd.build_score_map(out, pano, zona, capa, isla)
 
 
+@pytest.mark.parametrize("con_panorama", [False, True], ids=["sin_celdas", "con_celdas"])
+def test_las_etiquetas_de_las_zonas_llevan_color_oscuro_y_peso_alto(con_panorama):
+    """Regresión: la traza de zonas (markers+text) no tenía textfont y el texto heredaba el casi blanco de la plantilla
+    oscura, invisible sobre las teselas claras de open-street-map: los nombres de las 7 zonas no se leían. El color es
+    absoluto a propósito (el mapa no sigue el tema). Se comprueba en las dos variantes de la traza."""
+    from streamlit_app.dashboards import recommendation_dashboard as rd
+
+    _, _, fig = _mapa_reco(con_panorama=con_panorama)
+    zonas = next(t for t in fig.data if t.name == "zonas")
+    assert zonas.mode == "markers+text"
+    assert zonas.textfont.color == rd.TEXTO_SOBRE_MAPA == "#1a1a1a"
+    assert zonas.textfont.weight >= 700
+
+
 def test_el_mapa_de_recomendacion_dibuja_las_celdas_de_la_zona():
     """Lo que faltaba: el mapa de arriba solo tenía 7 puntos de ciudad. Ahora trae las celdas de la zona recomendada."""
     from src.ml import panorama_view as pv
