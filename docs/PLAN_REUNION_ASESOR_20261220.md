@@ -2,7 +2,26 @@
 
 Este documento convierte los puntos de la reunión en un plan ejecutable. Para cada bloque dice **qué pidió el asesor**, **qué hay hoy de verdad en el código** (verificado, con rutas y líneas), **los pasos**, **lo que cada cambio arrastra** y una **estimación** de esfuerzo.
 
-Las estimaciones son eso, estimaciones; no están probadas. El estado del código sí está verificado contra el repositorio en `a7a83f2`.
+Las estimaciones son eso, estimaciones; no están probadas. El estado del código sí está verificado contra el repositorio: el diagnóstico original, en `a7a83f2`; las actualizaciones del 21-dic, en `b9c0930`.
+
+---
+
+## Estado al 21-dic-2026 — por dónde seguir
+
+**Hecho y fusionado en `develop`:**
+
+| # | Qué | PR |
+|---|---|---|
+| 1 | Aclarado el malentendido de la red neuronal (§0.1): no hay ninguna en el recomendador | — (conversación) |
+| 2 | **Bloque 1 completo.** Desglose abierto por defecto, comparación contra la zona rival con barras apiladas, marca de aportes neutrales y sensibilidad de pesos | #90, #91, #92 |
+| 3 | **Bloque 6 paso 1.** Sección de replicabilidad: [`REPLICABILIDAD.md`](REPLICABILIDAD.md) | #93 |
+| — | Cifras que no cuadraban, encontradas al verificar lo anterior: el README decía «tres factores» (son seis) y el recuento de mayoristas aparecía como 1, como 3 y como 4 (son **4**: el selector captura `shop=wholesale` **y** `shop=trade`) | #94 |
+
+**Lo siguiente: Bloque 3** (migración `*mapbox` → `*map`, filtro de costa, coroplético). El inventario de la migración está medido abajo y al día.
+
+**Lo que hay que hacer antes de tocar código**, y no es código: ver la app con la lista del asesor delante, pantalla por pantalla, para separar «no existe» de «existe pero no se encuentra». El bloque 1 enseñó que esa distinción es la que más trabajo ahorra: su punto de mayor retorno resultó ser un `expanded=True`, no una funcionalidad nueva.
+
+**Lección de método de esta tanda, que conviene no perder:** el plan original afirmaba cosas que el código desmentía, y salió de fiarse de informes sin abrir los archivos. Las cuatro afirmaciones falsas del Bloque 6 (§6) y la corrección del Bloque 1 (§1) salieron de comprobarlas una a una. **Antes de que una cifra de este plan pase a la memoria, hay que verificarla contra el código.**
 
 ---
 
@@ -77,7 +96,23 @@ Ya está hecho:
 | **Las columnas `<clave>_norm`** se exponen junto a los aportes, así que el normalizado es visible, no solo el aporte | `location_scoring.py:281` |
 | **Trazabilidad de la celda, explicada:** la pantalla dice que el puntaje es de la zona y que las celdas salen de las lentes (conteos de OSM), no de una predicción | `:384-388` |
 
-### Lo que falta de verdad
+### Lo que faltaba — ✅ HECHO, todo (PR #90, #91 y #92)
+
+Los seis puntos están cerrados y fusionados en `develop`. Se dejan escritos porque explican **por qué** se hizo cada cosa:
+
+| Punto | Cómo quedó |
+|---|---|
+| 0. Estaba escondido | `expanded=True` en el desplegable: era el cambio de mayor retorno de todo el bloque, y era un parámetro |
+| 1. Comparación contra la segunda zona | Frase generada («gana a Sliema por 0,081: le saca ventaja en demanda y accesibilidad, pierde en competencia») |
+| 2. Ningún gráfico | Barras apiladas de los aportes, ganadora contra rival |
+| 3. Sensibilidad de los pesos | `sensibilidad_de_pesos`: el puntaje es **lineal** en el peso movido, así que los cruces se despejan exactos, sin barrido ni rejilla. **La frase no lleva adjetivo**: los márgenes reales de Malta caen entre 0,006 y 0,25, y un corte en 0,10 habría decidido «aguanta» o «es ajustada» por milésimas sobre una convención inventada. Da siempre el número |
+| 4. Los neutrales sin marcar | Celda sombreada, con marca que **no presupone el tema** (la primera versión usaba un gris claro fijo sobre tema oscuro: lo cazó mirar la app, no los tests) |
+| 5. El peso no viajaba en el resultado | `peso_<clave>` en `score_zones`, con el peso **efectivo** tras renormalizar |
+
+Dos defectos que solo aparecieron **mirando la app de verdad**, y que conviene recordar antes del bloque 3, que es todo pantalla: el gris fijo del punto 4, y una frase que se contradecía en la categoría de farmacias («no baje de 0.35 (hoy 0.35)… bajar ese peso 0.01», por redondeo a dos decimales). Ni `AppTest` ni `/code-review` pueden cazarlos: el primero devuelve el DataFrame **sin estilo** y el segundo comprueba que el CSS es válido, no de qué color es.
+
+<details>
+<summary>El enunciado original de los seis puntos</summary>
 
 0. **Está escondido.** La tabla de aportes vive en `st.expander("🔍 De dónde sale cada puntaje")` **sin `expanded=True`** (`:218`), así que la pantalla lo muestra **plegado**: hay que saber que está ahí y hacer clic. Es la hipótesis más probable de por qué el asesor pidió «dar el desglose más amplio» sobre algo que ya existe. Abrirlo por defecto es un parámetro, y es el cambio de mayor retorno de todo el bloque.
 1. **Comparación contra la segunda zona.** El resumen describe a la ganadora en aislamiento. Nada dice «gana sobre Birkirkara por demanda y accesibilidad, y pierde en competencia». La pregunta del cliente no es «¿por qué esta?» sino **«¿por qué esta y no aquella?»**, y hoy tiene que deducirla comparando filas de una tabla.
@@ -86,13 +121,15 @@ Ya está hecho:
 4. **La tabla de aportes no marca los neutrales.** La de resultados deja la celda en blanco cuando falta el dato; la de aportes enseña `0,5 × peso`, un número que parece mérito. El aviso está en el resumen, pero no en la celda donde se mira el número.
 5. **El peso usado no viaja en el resultado** (`score_zones` no guarda una columna por peso), así que la tabla no puede enseñar «peso» y «aporte» lado a lado, que es lo que haría evidente la aritmética.
 
+</details>
+
 ### Lo que arrastra
 
 - Solo UI y presentación: **no cambia ninguna decisión ya medida**, así que no toca el protocolo de preregistro.
 - El punto 3 (sensibilidad) es un cálculo nuevo; conviene precalcularlo (ver bloque 4) si resulta lento.
 - Queda fuera, como bloque aparte: **darle a la celda un puntaje propio**. Hoy las celdas se ordenan por conteos de POIs, no por un puntaje (`panorama_section.py:422-425`), y la pantalla lo admite. Pasar de explicarlo a arreglarlo tiene fondo metodológico (¿con qué criterio se puntúa una celda, y cómo se defiende?) y no cabe en un PR de presentación.
 
-**Estimación:** media sesión para los puntos 1, 2, 4 y 5; una sesión para el 3. Era de 1-2 sesiones antes de descubrir que la mitad ya estaba hecha.
+**Estimación:** era de media sesión para los puntos 1, 2, 4 y 5, y una sesión para el 3. **Coste real: tres PR** (#90, #91 y #92), con dos vueltas atrás que no estaban previstas — el arreglo del tema oscuro se quedó fuera del #90 porque se fusionó antes de subirlo, y la sensibilidad necesitó una segunda ronda de correcciones tras mirar la app. Lo que se infraestimó no fue el cálculo, fue la presentación.
 
 ---
 
@@ -149,7 +186,15 @@ El único sitio donde la comparación tiene sentido es el **modelo de oferta esp
 
 ### Pasos
 
-1. **Migrar de `*mapbox` a `*map`** (hallazgo 0.3), en los seis mapas, antes de tocar nada más. Cambio mecánico, con los tests de UI existentes como red.
+1. **Migrar de `*mapbox` a `*map`** (hallazgo 0.3), antes de tocar nada más. Cambio mecánico, con los tests de UI existentes como red. **Inventario remedido el 21-dic sobre `b9c0930`** (los números de línea del dashboard de recomendación se movieron con el PR #92, así que los anteriores ya no valían):
+
+   | Qué | Cuántos | Dónde |
+   |---|---|---|
+   | `go.Scattermapbox(` | **12 trazas** | `maps_dashboard.py:134, 151, 208`; `panorama_section.py:151, 163, 188, 200`; `recommendation_dashboard.py:791, 798, 818, 832, 855` |
+   | `mapbox=dict(...)` en el layout | **3** | `maps_dashboard.py:168`; `panorama_section.py:215`; `recommendation_dashboard.py:870` |
+   | Tests que lo afirman | **11 usos en 2 archivos** | `test_recommendation_panorama_ui.py:189-193, 201, 711-714` (9 aserciones sobre `layout.mapbox`) y `test_dashboards_executive_maps.py:597, 634` (2 llamadas a `add_scattermapbox`) |
+
+   `plotly==6.7.0` está fijado en `requirements.txt:8`, así que la migración no depende de actualizar nada. Los tests son la red: nueve de esas aserciones leen `layout.mapbox` y habrá que pasarlas a `layout.map`.
 2. **Decidir la fuente de los polígonos de costa**, y es una decisión con consecuencias:
    - **Opción A — reutilizar lo que ya tenemos.** Los polígonos `admin_level=8` que ya descarga `tools/build_cell_places.py`. Coste casi nulo, sin dependencias nuevas, ya probado. Limitación: las fronteras administrativas no siempre siguen la costa exactamente.
    - **Opción B — GeoJSON de costa de verdad** (`natural=coastline` de OSM, o el GeoJSON que el asesor tenga en mente). Más preciso, pero hay que versionar el archivo y **declararlo en `docs/DATOS_Y_LICENCIAS.md`**, porque OSM es ODbL con *share-alike*.
@@ -165,7 +210,8 @@ El único sitio donde la comparación tiene sentido es el **modelo de oferta esp
 
 - **El punto 4 es delicado.** Si el filtro de costa cambia qué celdas están activas, cambian los conteos, y con ellos `data/ml/cell_counts.csv`, `panorama.csv` y sus manifiestos con sha256. Peor: **puede cambiar números ya publicados en la memoria**. Hay que medirlo primero y decidir conscientemente si se republica (y se declara el cambio, como se hizo con la brecha de oferta) o se deja como limitación documentada.
 - Un GeoJSON nuevo versionado es un dato de terceros: va a `docs/DATOS_Y_LICENCIAS.md` con su licencia y atribución. El repositorio es público.
-- La migración a `*map` toca los tests de UI que afirman sobre `layout.mapbox` (`tests/test_recommendation_panorama_ui.py:189-201, 711-714`).
+- La migración a `*map` toca los tests de UI que afirman sobre `layout.mapbox` (ver el inventario del paso 1).
+- **Este bloque es todo pantalla, así que hay que mirarlo en el navegador, no solo en `AppTest`.** El bloque 1 dejó dos defectos que ninguna otra capa cazó (un gris fijo sobre tema oscuro y una frase contradictoria por redondeo). Un mapa que cambia de motor de render es justo donde eso vuelve a pasar: lo que se rompe es el aspecto, no la aserción.
 
 **Estimación:** 3-4 sesiones. La migración y el coroplético son mecánicos; el filtro de costa es el que requiere criterio.
 
@@ -264,7 +310,8 @@ El único sitio donde la comparación tiene sentido es el **modelo de oferta esp
 
 ### Pasos
 
-1. **Escribir la sección «Replicabilidad» de la memoria**, con la tabla de arriba y la distinción entre coste de código y coste de datos. **Este es el entregable que el asesor realmente necesita**, y es el que más valor tiene: un análisis honesto de escalabilidad vale más en un TFM que una implementación a medias.
+1. ✅ **HECHO (PR #93): [`REPLICABILIDAD.md`](REPLICABILIDAD.md).** La sección de la memoria, con la tabla de arriba corregida, la distinción entre coste de código y coste de datos, **lo que sí es portable** y un apartado de lo que no se pudo verificar. Era el entregable que el asesor realmente necesitaba: un análisis honesto de escalabilidad vale más en un TFM que una implementación a medias.
+   - El hallazgo que le da valor: `FOOD_DRINK_OSM_COVERAGE = 0.611` **no es reproducible desde el repositorio**, porque el log que necesita su medición está en `.gitignore` y mide 0 bytes. Es el ejemplo de por qué replicar no es portar: es la diferencia entre un parámetro de configuración y una constante calibrada.
 2. **Extraer una configuración de ciudad** (`src/city_config.py` o un YAML): localidades, rutas, extensión de la rejilla, nivel administrativo, país de Data Commons, idioma. Refactor mecánico con la suite como red.
 3. **Marcar las constantes calibradas** que *no* son configuración sino medición local, `FOOD_DRINK_OSM_COVERAGE` la primera, para que nadie las copie a otra ciudad pensando que son universales.
 4. **Opcional, si queda tiempo: una prueba de humo en otra ciudad.** Elegir una con buena cobertura de OSM, generar solo la rejilla y las lentes (que no necesitan histórico de tráfico) y enseñar que el panorama se construye. **No** prometería el recomendador completo: sin histórico de tráfico no hay accesibilidad, y sin accesibilidad falta uno de los seis criterios.
@@ -274,7 +321,7 @@ El único sitio donde la comparación tiene sentido es el **modelo de oferta esp
 - El paso 2 toca **27 archivos de producción y 20 de prueba** (medido con el AST sobre quien importa `src.locations` o `src.ml.grid`, o usa `NIVEL_LOCALIDAD` o `FOOD_DRINK_OSM_COVERAGE`; es una cota inferior). La estimación anterior, «14 módulos y unas 15 pruebas», se quedaba a la mitad. Es mecánico pero amplio: merece su propio PR, sin mezclar.
 - El paso 4 es el único que consume datos externos y tiempo real.
 
-**Estimación:** paso 1, media sesión (y es el de mayor retorno). Paso 2, 2 sesiones. Paso 4, incierto; depende de la ciudad.
+**Estimación:** paso 1, media sesión — **se cumplió**, y fue el de mayor retorno, aunque la mitad del tiempo se fue en verificar el inventario y no en escribir. Paso 2, 2 sesiones (y ahora se sabe que toca 27 archivos de producción y 20 de prueba, no 14 y 15). Paso 4, incierto; depende de la ciudad.
 
 ---
 
@@ -309,10 +356,10 @@ No es el orden de la lista del asesor: es el orden que maximiza lo que se puede 
 
 | # | Bloque | Por qué aquí |
 |---|---|---|
-| 1 | **Aclarar el malentendido de la red neuronal** (§0.1) | Condiciona los bloques 2 y 5. Una conversación, no código |
-| 2 | **Bloque 1: lo que falta del desglose** | La mitad ya está hecha (`8bb10f0`); quedan la comparación contra la segunda zona, el gráfico y la sensibilidad |
-| 3 | **Bloque 6 paso 1: sección de replicabilidad** | Media sesión y responde dos puntos del asesor con honestidad |
-| 4 | **Bloque 3: migración a `*map` + filtro de costa + coroplético** | La migración hay que hacerla una vez y antes del resto de mapas |
+| ~~1~~ | ~~**Aclarar el malentendido de la red neuronal** (§0.1)~~ | ✅ **Hecho.** No hay ninguna red en el recomendador; es un MCDA |
+| ~~2~~ | ~~**Bloque 1: lo que falta del desglose**~~ | ✅ **Hecho** (PR #90, #91, #92) |
+| ~~3~~ | ~~**Bloque 6 paso 1: sección de replicabilidad**~~ | ✅ **Hecho** (PR #93) |
+| **4** | **Bloque 3: migración a `*map` + filtro de costa + coroplético** ← **AQUÍ** | La migración hay que hacerla una vez y antes del resto de mapas. Inventario medido en §3, paso 1 |
 | 5 | **Bloque 5 puntos 1-3: PCA y clusters explicados** | Barato y visible |
 | 6 | **Bloque 2: árbol contra red, preregistrado** | El de más fondo metodológico; necesita su protocolo |
 | 7 | **Bloque 4: precálculo** | Después de medir, y después de saber qué se va a mostrar |
@@ -326,5 +373,8 @@ Un PR por bloque, como hasta ahora: rama `b#NN_Nombre` desde `develop`, `/code-r
 
 ## Dos avisos que no salen de la reunión pero bloquean el trabajo
 
-1. **OneDrive ha resucitado archivos borrados.** Hay 47 copias de conflicto `-D3ceiver00` y, peor, han vuelto al disco `src/api_extraction.py`, `src/cleaning.py`, `src/scheduler.py` y `data/raw/traffic_weather_data.csv`, que el PR #89 borró. Verificado: las 47 copias son idénticas a versiones ya commiteadas (8-11 nov), así que **no se pierde nada al borrarlas**. El riesgo es un `git add -A` descuidado que vuelva a meter en el repositorio el archivo con la clave de ORS en claro.
-2. **La clave de ORS sigue sin rotar.** Está en el historial de un repositorio público. Ningún cambio de código la saca de ahí.
+1. **OneDrive y el repositorio. Resuelto lo urgente, queda lo de fondo** (remedido el 21-dic-2026).
+   - **Resuelto:** los cuatro archivos que el PR #89 borró y OneDrive había resucitado —`src/api_extraction.py`, `src/cleaning.py`, `src/scheduler.py` y `data/raw/traffic_weather_data.csv`— **ya no están en el disco**, y con ellos se fue el riesgo de que un `git add -A` descuidado reintrodujera la clave de ORS en claro. Se borraron 51 archivos sin rastrear solo después de comprobar que el contenido de cada uno existía ya en la base de objetos de git.
+   - **Quedan 17 copias de conflicto `-D3ceiver00`**, y lo preocupante es dónde: 11 son `.pyc` de `tests/__pycache__/` (basura inocua), pero **las otras 6 están dentro de `.git/`** (`config`, `index`, `FETCH_HEAD`, `ORIG_HEAD` y dos `logs/`). Git no las lee, así que no corrompen nada hoy, pero son la prueba de que **OneDrive está sincronizando el directorio `.git`**. Eso sí puede corromper el repositorio si sincroniza a medias durante una operación de git.
+   - **Lo que habría que hacer**, y es una decisión del usuario porque afecta a su copia de seguridad: excluir `.git` de la sincronización de OneDrive, o mover el repositorio fuera de la carpeta sincronizada. **Nunca usar `git add -A` ni `git add .`** en este repositorio, siempre rutas explícitas.
+2. **La clave de ORS sigue sin rotar. Es lo único de esta lista que no puede hacer nadie más que el usuario.** Está en el historial de un repositorio **público**: borrar el archivo no la saca de ahí, y reescribir el historial tampoco garantiza que no se haya clonado ya. **Hay que invalidarla en OpenRouteService y emitir una nueva.**
