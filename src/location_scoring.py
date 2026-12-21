@@ -309,6 +309,119 @@ def filter_zones(scored: pd.DataFrame, zonas: Optional[Sequence[str]]) -> pd.Dat
     return scored.loc[elegidas].sort_values("score", ascending=False)
 
 
+_TOL_PENDIENTE = 1e-12  # dos rectas con pendientes más cercanas que esto se tratan como paralelas
+_TOL_CORTE = 1e-9  # tolerancia sobre t (no sobre pendientes): dos cortes a menos de esto se tratan como el mismo punto
+_TOL_FRONTERA = 1e-9  # una frontera a menos de esto de 0 o de 1 no cuenta como frontera: es el borde del rango
+
+
+def _limites_de_victoria(zona, nombres, base, pendiente, peso):
+    """Dónde, sobre t en [0, 1], la recta de `zona` es la más alta. Devuelve (desde, hasta, quien_gana_antes,
+    quien_gana_despues); las dos últimas son None si el rango llega al borde (0 o 1) por ese lado.
+
+    Cada rival j limita a `zona` con UNA desigualdad lineal, `s_zona(t) ≥ s_j(t)`, así que el rango es la intersección de
+    semirrectas: un intervalo, sin rejilla y sin cruces que se escapen entre dos puntos. Un rival con pendiente igual
+    (rectas paralelas) no la corta nunca. Si dos rivales cortan en el mismo t, gana al otro lado el de mayor puntaje
+    justo ahí: el de menor pendiente hacia abajo, el de mayor hacia arriba."""
+    inferiores, superiores = [], []
+    for j in nombres:
+        if j == zona:
+            continue
+        c, m = base[zona] - base[j], pendiente[zona] - pendiente[j]
+        if abs(m) <= _TOL_PENDIENTE:
+            continue
+        (inferiores if m > 0 else superiores).append((-c / m, j))
+    # En t = peso la zona ya es la ganadora (lo comprueba quien llama): los límites no pueden dejarla fuera, y si el
+    # ruido de coma flotante lo intentara, se encoge hacia el peso actual en vez de devolver un rango sin ella.
+    desde = min(max([0.0] + [t for t, _ in inferiores]), peso)
+    hasta = max(min([1.0] + [t for t, _ in superiores]), peso)
+    antes = despues = None
+    if desde > _TOL_FRONTERA:
+        empatados = [j for t, j in inferiores if t >= desde - _TOL_CORTE]
+        antes = min(empatados, key=lambda j: (pendiente[j], nombres.index(j)))
+    if hasta < 1 - _TOL_FRONTERA:
+        empatados = [j for t, j in superiores if t <= hasta + _TOL_CORTE]
+        despues = min(empatados, key=lambda j: (-pendiente[j], nombres.index(j)))
+    return desde, hasta, antes, despues
+
+
+def sensibilidad_de_pesos(out: pd.DataFrame, criterios: Sequence[Criterio], zona: str) -> Optional[dict]:
+    """Cuánto aguanta la zona ganadora cuando se mueve, de uno en uno, el peso de cada criterio.
+
+    Para cada criterio `k` se lleva su peso a un valor `t` en [0, 1] y los demás se reescalan proporcionalmente
+    (`w_i · (1 − t) / (1 − w_k)`) para que sigan sumando 1; dejarlos fijos rompería la suma y los puntajes dejarían de ser
+    comparables. Con esa regla el puntaje de cada zona es una RECTA en `t`: `t·A + (1−t)·B`, donde `A` es el normalizado de
+    la zona en `k` (0,5 si falta el dato, igual que en `score_zones`) y `B = (score − w_k·A)/(1 − w_k)` es su puntaje con
+    el resto reescalado. Como son rectas, los cruces se despejan exactos: no hay rejilla ni resolución que elegir, y no
+    puede escaparse un cruce estrecho. Solo se lee `out` (`score`, `<clave>_norm`, `peso_<clave>`): ni base ni
+    `build_zone_features`.
+
+    `zona` debe ser la ganadora de `out` (la primera fila): lo que se mide es hasta dónde aguanta ESA. Otra zona de
+    `out` lanza `ValueError`, porque un «rango» para quien no gana no respondería a la pregunta; una zona que no está, o
+    una sola zona en `out`, devuelve `None` (no hay con quién compararla), igual que `build_comparison`.
+
+    Devuelve `{"zona", "estado", "criterios", "mas_fragil"}`. `estado` es `"ok"` o `"un_criterio"`: con un solo criterio
+    puntuado su peso es 1 por construcción y moverlo no deja suma que reescalar, así que no se calcula nada. Cada
+    elemento de `criterios` trae `clave`, `etiqueta`, `peso`, `estado` y, si es `"calculada"`:
+    - `desde`/`hasta`: el rango de peso en que `zona` sigue ganando (siempre contiene el peso actual);
+    - `decide`: False si la ganadora NO cambia para ningún `t` en [0, 1]. Es el caso más tranquilizador: ese criterio, él
+      solo, no decide nada. Va marcado aparte para que nadie lo lea como un «rango de 0 a 1» cualquiera;
+    - `gana_antes`/`gana_despues`: quién gana por debajo de `desde` / por encima de `hasta` (None si no hay tal lado);
+    - `margen` y `sentido` (`"bajar"`/`"subir"`): cuánto peso falta, en esa dirección, para que cambie la ganadora, el más
+      cercano de los dos lados; None si no decide.
+    Un criterio con `w_k = 1` (el resto con peso 0) no tiene a quién reescalar: queda `"peso_total"`, sin rango.
+    `mas_fragil` es la clave del criterio con menor `margen`, o None si ninguno decide.
+
+    Empates: una frontera es el punto donde dos puntajes se igualan y ahí se cede el paso (el rango es cerrado en la
+    zona elegida, donde empata todavía se la cuenta como ganadora, como hace el orden de `out`). Rectas idénticas nunca
+    se cortan y no limitan. Los cruces fuera de [0, 1] no existen: el peso de un criterio no puede ser negativo ni pasar
+    de 1, así que el rango se recorta a [0, 1] y un cruce fuera de él no cuenta como frontera.
+
+    Mide solo la robustez del ORDEN frente a los pesos, moviendo un criterio cada vez. No dice si la recomendación es
+    correcta, ni qué pasa si se mueven dos pesos a la vez."""
+    if zona not in out.index or len(out) < 2:
+        return None
+    if zona != out.index[0]:
+        raise ValueError(f"Solo se mide la sensibilidad de la ganadora ({out.index[0]}), no la de {zona}")
+    puntuados = [c for c in criterios if f"{c.clave}_norm" in out and f"peso_{c.clave}" in out]
+    if len(puntuados) < 2:
+        return {"zona": zona, "estado": "un_criterio", "criterios": [], "mas_fragil": None}
+
+    nombres = list(out.index)
+    resultado = []
+    for criterio in puntuados:
+        peso = float(out[f"peso_{criterio.clave}"].iloc[0])
+        fila = {"clave": criterio.clave, "etiqueta": criterio.corta, "peso": peso}
+        if 1 - peso <= _TOL_FRONTERA:
+            resultado.append({**fila, "estado": "peso_total"})
+            continue
+        a = out[f"{criterio.clave}_norm"].fillna(0.5).astype(float)
+        b = (out["score"] - peso * a) / (1 - peso)
+        base, pendiente = b.to_dict(), (a - b).to_dict()
+        desde, hasta, antes, despues = _limites_de_victoria(zona, nombres, base, pendiente, peso)
+        margenes = []
+        if antes is not None:
+            margenes.append((peso - desde, "bajar"))
+        if despues is not None:
+            margenes.append((hasta - peso, "subir"))
+        margen, sentido = min(margenes) if margenes else (None, None)
+        resultado.append(
+            {
+                **fila,
+                "estado": "calculada",
+                "desde": desde,
+                "hasta": hasta,
+                "decide": bool(margenes),
+                "gana_antes": antes,
+                "gana_despues": despues,
+                "margen": margen,
+                "sentido": sentido,
+            }
+        )
+    con_margen = [r for r in resultado if r.get("margen") is not None]
+    fragil = min(con_margen, key=lambda r: r["margen"])["clave"] if con_margen else None
+    return {"zona": zona, "estado": "ok", "criterios": resultado, "mas_fragil": fragil}
+
+
 def recommend_for_category(
     db,
     category: str,
