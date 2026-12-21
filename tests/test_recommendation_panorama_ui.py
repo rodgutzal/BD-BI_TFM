@@ -186,11 +186,11 @@ def test_acercar_centra_el_mapa_en_la_celda_y_se_ven_las_calles():
 
     vista, sel, lejos = _vista_y_mapa(acercar=False)
     _, _, cerca = _vista_y_mapa(acercar=True)
-    assert lejos.layout.mapbox.zoom == ps.ZOOM_ISLA
-    assert cerca.layout.mapbox.zoom == ps.ZOOM_CELDA > 14  # a este zoom el mapa base ya rotula las calles
-    assert cerca.layout.mapbox.center.lat == pytest.approx(vista.loc[sel, "lat"])
-    assert cerca.layout.mapbox.center.lon == pytest.approx(vista.loc[sel, "lon"])
-    assert lejos.layout.mapbox.center.lat == pytest.approx(vista["lat"].mean())
+    assert lejos.layout.map.zoom == ps.ZOOM_ISLA
+    assert cerca.layout.map.zoom == ps.ZOOM_CELDA > 14  # a este zoom el mapa base ya rotula las calles
+    assert cerca.layout.map.center.lat == pytest.approx(vista.loc[sel, "lat"])
+    assert cerca.layout.map.center.lon == pytest.approx(vista.loc[sel, "lon"])
+    assert lejos.layout.map.center.lat == pytest.approx(vista["lat"].mean())
 
 
 def test_acercar_sin_celda_elegida_no_cambia_la_vista():
@@ -198,7 +198,7 @@ def test_acercar_sin_celda_elegida_no_cambia_la_vista():
     from streamlit_app.dashboards import panorama_section as ps
 
     _, _, fig = _vista_y_mapa(elegida=None, acercar=True)
-    assert fig.layout.mapbox.zoom == ps.ZOOM_ISLA
+    assert fig.layout.map.zoom == ps.ZOOM_ISLA
 
 
 def test_el_mapa_sin_celda_elegida_no_dibuja_el_marcador():
@@ -708,10 +708,10 @@ def test_el_mapa_de_recomendacion_se_centra_en_la_zona_no_en_la_isla():
     from streamlit_app.dashboards import recommendation_dashboard as rd
 
     _, _, cerca = _mapa_reco()
-    assert cerca.layout.mapbox.zoom == rd.ZOOM_ZONA > rd.ZOOM_ISLA
-    assert cerca.layout.mapbox.center.lat == pytest.approx(LOCATIONS["Birkirkara"].latitude)
+    assert cerca.layout.map.zoom == rd.ZOOM_ZONA > rd.ZOOM_ISLA
+    assert cerca.layout.map.center.lat == pytest.approx(LOCATIONS["Birkirkara"].latitude)
     _, _, lejos = _mapa_reco(isla=True)
-    assert lejos.layout.mapbox.zoom == rd.ZOOM_ISLA
+    assert lejos.layout.map.zoom == rd.ZOOM_ISLA
 
 
 def test_el_hover_de_una_celda_dice_su_calle_y_escapa_el_html():

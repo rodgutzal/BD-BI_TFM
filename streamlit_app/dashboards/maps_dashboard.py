@@ -131,7 +131,7 @@ def render_route_map(db, selected_routes):
         time_txt = f"{travel_time:.1f} min" if travel_time is not None and not pd.isna(travel_time) else "sin dato"
 
         fig.add_trace(
-            go.Scattermapbox(
+            go.Scattermap(
                 mode="lines",
                 lon=[o.longitude, d.longitude],
                 lat=[o.latitude, d.latitude],
@@ -148,7 +148,7 @@ def render_route_map(db, selected_routes):
 
     location_names = list(LOCATIONS.keys())
     fig.add_trace(
-        go.Scattermapbox(
+        go.Scattermap(
             mode="markers+text",
             lon=[LOCATIONS[n].longitude for n in location_names],
             lat=[LOCATIONS[n].latitude for n in location_names],
@@ -165,7 +165,7 @@ def render_route_map(db, selected_routes):
     center_lon = sum(loc.longitude for loc in LOCATIONS.values()) / len(LOCATIONS)
 
     fig.update_layout(
-        mapbox=dict(
+        map=dict(
             style="open-street-map",
             center=dict(lat=center_lat, lon=center_lon),
             zoom=11.5,
@@ -205,7 +205,7 @@ def render_poi_layer(fig, db, selected_categories, source):
     for category, group in pois_df.groupby("category"):
         style = styles.get(category, {"color": "#7f8c8d", "label": category})
         fig.add_trace(
-            go.Scattermapbox(
+            go.Scattermap(
                 mode="markers",
                 lon=group["longitude"],
                 lat=group["latitude"],
