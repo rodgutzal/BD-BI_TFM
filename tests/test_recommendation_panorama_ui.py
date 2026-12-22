@@ -6,6 +6,7 @@ import shutil
 import sys
 from pathlib import Path
 
+import pandas as pd
 import pytest
 import streamlit as st
 from streamlit.testing.v1 import AppTest
@@ -1071,7 +1072,7 @@ def test_el_resumen_final_cierra_el_circulo_de_la_ciudad_a_la_calle(pagina):
     next(b for b in pagina.button if "Buscar" in b.label).click().run()
     assert not pagina.exception, [e.value for e in pagina.exception]
 
-    assert any("En resumen" in s.value for s in pagina.subheader)
+    assert any("Por qué esta zona" in s.value for s in pagina.subheader)
     md = textos(pagina.markdown)
     zona = pagina.metric[0].value
     assert any(f"**{zona}** es la mejor de las" in m for m in md)
@@ -1092,15 +1093,112 @@ def test_el_resumen_final_cierra_el_circulo_de_la_ciudad_a_la_calle(pagina):
     assert any("El **puntaje es de la zona**" in c and "no una predicción" in c for c in textos(pagina.caption))
 
 
-def test_el_resumen_va_al_final_despues_del_panorama(pagina):
-    """«Al final»: el resumen cierra la pantalla, después de la ficha de celda del panorama."""
+def test_el_resumen_va_pegado_a_la_ganadora_y_antes_del_panorama(pagina):
+    """Sustituye al antiguo «el resumen va al final». El porqué (frase, sensibilidad) vive junto a la zona recomendada,
+    antes de la ficha de celda del panorama: el asesor lo veía a seis pantallas de la ganadora."""
     pagina.run()
     pagina.text_input[0].set_value("un restaurante")
     next(b for b in pagina.button if "Buscar" in b.label).click().run()
     md = textos(pagina.markdown)
-    ficha = max(i for i, t in enumerate(md) if t.startswith("##### Ficha de la celda"))
+    ficha = min(i for i, t in enumerate(md) if t.startswith("##### Ficha de la celda"))
     resumen = next(i for i, t in enumerate(md) if "es la mejor de las" in t or "es la única zona" in t)
-    assert resumen > ficha
+    assert resumen < ficha
+
+
+def _aplanar(bloque):
+    """Los elementos de la página en el orden en que se dibujan (los contenedores reservados se recorren en su sitio)."""
+    for hijo in bloque.children.values():
+        if hasattr(hijo, "children"):
+            yield from _aplanar(hijo)
+        else:
+            yield hijo
+
+
+def _texto(elemento) -> str:
+    """El texto visible de un elemento, o su etiqueta; los gráficos no tienen `value` legible y no lo necesitan."""
+    try:
+        return str(elemento.value)
+    except Exception:
+        return str(getattr(elemento, "label", ""))
+
+
+def _buscar(pagina):
+    pagina.run()
+    pagina.text_input[0].set_value("un restaurante")
+    next(b for b in pagina.button if "Buscar" in b.label).click().run()
+    assert not pagina.exception, [e.value for e in pagina.exception]
+
+
+def test_el_porque_aparece_antes_que_las_tablas_y_mapas_de_celdas_y_con_todo_su_contenido(pagina):
+    """Visibilidad (#104): la justificación estaba a 6.000 px de la ganadora. Debe ir entre «Zona recomendada» y el
+    desglose/mapas/panorama (qué -> por qué -> explorar) SIN perder su frase, su gráfico de factores ni su
+    sensibilidad: moverla no puede vaciarla, que es lo que pasaría si dependiera de algo calculado más abajo."""
+    _buscar(pagina)
+    orden = [(e.type, _texto(e)) for e in _aplanar(pagina.main)]
+
+    def donde(tipo, texto):
+        return next(i for i, (t, v) in enumerate(orden) if t == tipo and texto in str(v))
+
+    ganadora = next(i for i, (t, _) in enumerate(orden) if t == "metric")
+    porque = donde("subheader", "Por qué esta zona")
+    celdas = donde("markdown", "Celdas de la zona")
+    desglose = donde("markdown", "Desglose por zona")
+    panorama = donde("subheader", "Panorama por celda")
+    assert ganadora < porque < celdas < desglose < panorama
+    # el porqué conserva sus partes: la frase de comparación, el gráfico por factor y la sensibilidad de pesos
+    entre = orden[porque:celdas]
+    assert any(t == "markdown" and "gana a" in v for t, v in entre)
+    assert any(t == "plotly_chart" for t, _ in entre)
+    assert any(t == "markdown" and " gana mientras " in v for t, v in entre)
+    # «Dónde mirar dentro» usa el panorama, que se calcula más abajo: se rellena al final pero se dibuja aquí
+    assert any(t == "markdown" and "Dónde mirar dentro de" in v for t, v in entre)
+
+
+def test_la_portada_conserva_la_declaracion_metodologica_y_no_enumera_tres_criterios(pagina):
+    """Para que el botón «Buscar» quepa con el panel abierto se acortó la portada. La declaración de que no es machine
+    learning NO se toca, y ya no enumera «demanda, competencia y accesibilidad» como si fueran todos los factores (son
+    seis)."""
+    pagina.run()
+    portada = textos(pagina.caption)[0]
+    assert "no una predicción de machine learning" in portada
+    assert "accesibilidad" not in portada and "demanda, competencia" not in portada
+    assert "clasificador" not in portada
+
+
+def test_el_aviso_del_clasificador_sale_donde_se_interpreta_la_categoria_y_no_en_la_portada(pagina):
+    """La advertencia sobre el clasificador importa tras escribir, no antes: aparece con la interpretación."""
+    aviso = "se interpreta con ayuda de un clasificador entrenado"
+    pagina.run()
+    assert not any(aviso in c for c in textos(pagina.caption))
+    _buscar(pagina)
+    assert any(aviso in c and "corregir la categoría" in c for c in textos(pagina.caption))
+
+
+def test_el_panel_de_pesos_sale_plegado_y_su_titulo_dice_que_explica_el_calculo(pagina):
+    """Plegado a propósito: abierto, el botón «Buscar» quedaba 110 px bajo el pliegue en un portátil de 1366x768 (178 px
+    a 700 de alto), y una pantalla donde no se ve el botón parece rota. Como plegado no se descubre, el título dice qué
+    hay dentro: cómo se calcula el puntaje, y no solo que se pueden ajustar pesos."""
+    pagina.run()
+    panel = next(e for e in pagina.expander if "puntaje" in e.label)
+    assert panel.proto.expanded is False
+    assert "Cómo se calcula el puntaje" in panel.label and "pesos" in panel.label
+    pagina.text_input[0].set_value("un restaurante")
+    next(b for b in pagina.button if "Buscar" in b.label).click().run()
+    panel = next(e for e in pagina.expander if "Cómo se calcula el puntaje" in e.label)
+    assert panel.proto.expanded is False
+
+
+def test_mover_el_porque_no_quita_el_selector_de_percentil_ni_el_aviso_de_borde_en_tierra(pagina):
+    """Nada de lo anterior se pierde: el selector «Color por» (valor/percentil), el pie del filtro de costa y el aviso
+    «Borde en tierra» del hover siguen en la pantalla de Recomendación."""
+    from src.ml import panorama_view as pv
+    from streamlit_app.dashboards import panorama_section as ps
+
+    _buscar(pagina)
+    modo = next(r for r in pagina.radio if r.label == "Color por")
+    assert list(modo.options) == list(ps.MODOS_COLOR)
+    assert any("Filtro de costa" in c for c in textos(pagina.caption))
+    assert "Borde en tierra" in pv.coast_hover(pd.Series({"costa": "cercana"}))
 
 
 def test_el_resumen_sigue_a_la_zona_cuando_se_filtra(pagina):

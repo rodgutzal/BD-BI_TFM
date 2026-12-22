@@ -141,6 +141,11 @@ def render_interpretacion(texto: str, interpretacion: Interpretacion) -> str:
             f"{nombre_sector(sector)}: {SECTORES[sector]['descripcion']} Las {len(CATEGORIAS)} categorías que sé "
             "analizar son todas de este sector; el primario y el secundario quedan fuera de lo que miden estos datos."
         )
+    # Esta advertencia importa DESPUÉS de escribir, no antes: vivía en la portada y empujaba el botón hacia abajo.
+    st.caption(
+        "Solo el texto que escribes se interpreta con ayuda de un clasificador entrenado, cuando las palabras clave no "
+        "reconocen el negocio; siempre puedes corregir la categoría."
+    )
     return elegida
 
 
@@ -173,7 +178,10 @@ def render_zone_filter() -> list:
 
 def render_weight_controls(criterios) -> dict:
     """Un deslizador por criterio disponible. Devuelve los pesos ya normalizados a 1."""
-    with st.expander("⚙️ Ajustar qué tanto pesa cada factor"):
+    # Plegado a propósito: está encima del botón «Buscar» y abierto lo dejaba 110 px bajo el pliegue en un portátil de
+    # 1366x768 (178 px a 700 de alto; el ancho pesa más que el alto porque el texto envuelve más líneas). Como plegado no
+    # se descubre, el título dice qué hay dentro: aquí se explica cómo se calcula el puntaje.
+    with st.expander("⚙️ Cómo se calcula el puntaje (y cómo cambiar los pesos)"):
         st.caption(
             "Importancia relativa de cada factor — no hace falta que sumen 100, se normalizan solos. Pon uno en 0 para "
             "dejarlo fuera del puntaje."
@@ -708,12 +716,11 @@ def render_sensitivity(out, criterios, zona: Optional[str]):
 
 
 def render_summary(out, criterios, panorama=None, zona: Optional[str] = None):
-    """El cierre de la pantalla: de la ciudad al sitio concreto, en un bloque que se pueda leer de un vistazo."""
+    """El porqué de la zona ganadora, pegado a ella: de la ciudad al sitio concreto, en un bloque que se lea de un vistazo."""
     resumen = build_summary(out, criterios, panorama, zona)
     if resumen["zona"] is None:
         return
-    st.divider()
-    st.subheader("📋 En resumen")
+    st.subheader("📋 Por qué esta zona")
     zonas, posicion = resumen["zonas"], resumen["posicion"]
     if zonas == 1:
         cuantas = "la única zona que comparas"
@@ -928,9 +935,7 @@ def main():
     st.caption(
         "Sistema de apoyo a la decisión, no una predicción de machine learning: no existen datos "
         "históricos de resultados de negocio (ventas, cierres) con los que entrenar un modelo. "
-        "Combina demanda, competencia y accesibilidad con criterios explícitos y visibles. "
-        "Solo el texto que escribes se interpreta con ayuda de un clasificador entrenado, cuando las palabras clave no "
-        "reconocen el negocio; siempre puedes corregir la categoría."
+        "Puntúa cada zona con criterios explícitos y visibles."
     )
 
     db = get_database()
@@ -998,6 +1003,10 @@ def main():
             f"Comparando **{len(out)} de {len(todas)} zonas**, las que elegiste arriba. El puntaje de cada una no "
             "cambia por filtrar: sigue midiendo su posición entre las 7."
         )
+    # El porqué va pegado a la ganadora: qué -> por qué -> explorar. Su último párrafo («dónde mirar dentro de la zona»)
+    # usa el panorama por celda, que se calcula más abajo; por eso se reserva el sitio aquí y se rellena al final, con el
+    # mismo patrón que el resto de destinos. El cálculo no se reordena: solo dónde se dibuja.
+    destino_resumen = st.container()
     # Se reservan aquí, bajo la zona recomendada y bajo el desglose, los sitios de lo que calcula el panorama por celda
     # (que depende del perfil, cuyos controles están más abajo): se rellenan al llegar a esa sección.
     destino_celdas = st.container()
@@ -1027,7 +1036,8 @@ def main():
     )
     with destino_mapa:
         render_score_map(out, panorama, top_zone, categoria)
-    render_summary(out, criterios, panorama, top_zone)
+    with destino_resumen:
+        render_summary(out, criterios, panorama, top_zone)
 
 
 if __name__ == "__main__":
