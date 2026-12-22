@@ -207,11 +207,15 @@ def test_el_mapa_sin_celda_elegida_no_dibuja_el_marcador():
     assert not _trazas_elegida(fig)
 
 
-def test_los_puntos_del_mapa_son_legibles():
-    """Los puntos de celda no son diminutos ni casi transparentes (se confundían con las etiquetas del mapa base)."""
+def test_las_celdas_del_mapa_son_legibles():
+    """Antes eran puntos (se pedía que no fueran diminutos ni casi transparentes); ahora son cuadrados, y lo que importa
+    es que el relleno no sea tan tenue que el color no se lea, ni tan opaco que tape las calles del mapa base."""
+    from streamlit_app.dashboards import panorama_section as ps
+
     _, _, fig = _vista_y_mapa()
     capa = next(t for t in fig.data if t.name not in ("celda elegida", "sin datos"))
-    assert capa.marker.size >= 9 and capa.marker.opacity >= 0.9
+    assert capa.type == "choroplethmap"
+    assert capa.marker.opacity == ps.OPACIDAD_CELDAS and 0.4 <= capa.marker.opacity < 1
 
 
 def test_la_ficha_muestra_las_tres_lentes_y_la_confianza():
@@ -711,10 +715,10 @@ def test_el_mapa_de_recomendacion_dibuja_las_celdas_de_la_zona():
     from src.ml import panorama_view as pv
 
     out, pano, fig = _mapa_reco()
-    celdas = next(t for t in fig.data if t.name not in ("zonas", "sin datos") and t.mode == "markers")
+    celdas = [t for t in fig.data if t.type == "choroplethmap" and t.name != "sin datos"]
     esperadas = pano.vista[pv.zone_cells(pano.vista, "Birkirkara")]
-    assert len(celdas.lat) == len(esperadas) > 50
-    assert set(celdas.lat) == set(esperadas["lat"])
+    dibujadas = [c for t in celdas for c in t.locations]
+    assert len(dibujadas) == len(esperadas) > 50 and set(dibujadas) == set(esperadas.index)
 
 
 def test_el_mapa_de_recomendacion_se_centra_en_la_zona_no_en_la_isla():
@@ -730,13 +734,13 @@ def test_el_mapa_de_recomendacion_se_centra_en_la_zona_no_en_la_isla():
 
 def test_el_hover_de_una_celda_dice_su_calle_y_escapa_el_html():
     out, pano, fig = _mapa_reco()
-    celdas = next(t for t in fig.data if t.name not in ("zonas", "sin datos") and t.mode == "markers")
+    celdas = next(t for t in fig.data if t.type == "choroplethmap" and t.name != "sin datos")
     assert any(", Birkirkara<br>" in t for t in celdas.hovertext)
     pano.vista["calle"] = "<b>Triq</b>"
     from streamlit_app.dashboards import recommendation_dashboard as rd
 
     fig2 = rd.build_score_map(out, pano, "Birkirkara", "Mercado (índice 0-1)")
-    hov = next(t for t in fig2.data if t.name not in ("zonas", "sin datos") and t.mode == "markers").hovertext[0]
+    hov = next(t for t in fig2.data if t.type == "choroplethmap" and t.name != "sin datos").hovertext[0]
     assert "<b>" not in hov and "&lt;b&gt;Triq&lt;/b&gt;" in hov
 
 
@@ -771,8 +775,8 @@ def test_con_celdas_la_barra_de_color_es_la_lente_y_la_zona_recomendada_se_disti
     zonas = next(t for t in fig.data if t.name == "zonas")
     assert not zonas.marker.showscale
     assert list(zonas.marker.color) == ["#1a7f37" if z == "Birkirkara" else "#8a8a8a" for z in out.index]
-    celdas = next(t for t in fig.data if t.name not in ("zonas", "sin datos") and t.mode == "markers")
-    assert celdas.marker.showscale
+    celdas = next(t for t in fig.data if t.type == "choroplethmap" and t.name != "sin datos")
+    assert celdas.showscale
 
 
 def test_la_lente_por_defecto_del_mapa_es_el_mercado():
@@ -841,7 +845,7 @@ def test_las_celdas_sin_dato_de_la_lente_salen_en_gris_y_se_cuentan():
     pano.vista.loc[celda, "mercado_total"] = np.nan
     fig = rd.build_score_map(out, pano, "Birkirkara", "Mercado (índice 0-1)")
     grises = [t for t in fig.data if t.name == "sin datos"]
-    assert len(grises) == 1 and len(grises[0].lat) == 1
+    assert len(grises) == 1 and list(grises[0].locations) == [celda]
     assert "sin datos" in grises[0].hovertext[0]
 
 

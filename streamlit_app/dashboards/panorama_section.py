@@ -171,9 +171,125 @@ def cuadrado_celda(cell_id: str):
     return [sur, sur, norte, norte, sur], [oeste, este, este, oeste, oeste]
 
 
+GRIS_SIN_DATOS = "#bbbbbb"  # «sin dato» no es «valor bajo»: no entra en la escala, va en un gris fijo
+
+# Opacidad del relleno de las celdas. Es la palanca del contraste de los rótulos de zona (PR #97): con el relleno más
+# transparente asoma la tesela clara del mapa base y el contraste sube. Valor MEDIDO en pantalla (WCAG sobre capturas),
+# contraste del rótulo bajo la celda / en el peor caso, el tope oscuro de la escala:
+#   0,90 -> 2,13:1 / 1,83:1    0,65 -> 3,29:1 / 3,08:1    0,50 -> 4,70:1 / 4,54:1
+# 0,50 es el único que pasa de 4,5:1 en los dos casos y aún separa los tonos (52 dE entre extremos, 7,7 dE entre
+# vecinos). No subirlo sin repetir la medición.
+#
+# COSTE ACEPTADO, también medido: el relleno lava los rótulos QUE TRAE LA PROPIA TESELA (nombres de calle y de
+# localidad), que pasan de 11,7:1 sin celdas a ~2,9:1 con el relleno al 0,50. Son dos rótulos distintos y conviene no
+# confundirlos: el de zona que dibujamos nosotros va ENCIMA del relleno (4,70:1, el de arriba), y el de la tesela va
+# DEBAJO. No se arregla con el atributo `below` de la traza: `open-street-map` sirve teselas RÁSTER con los rótulos
+# pintados dentro de la imagen, así que no hay capa de etiquetas bajo la que colarse. Se aceptó porque el nombre de la
+# calle no depende del mapa: está en el hover de la celda y en su ficha, con enlace a OpenStreetMap.
+OPACIDAD_CELDAS = 0.50
+# Barra de color más baja que el mapa y pegada abajo: su título chocaba con la barra de herramientas de Plotly (arriba
+# a la derecha).
+BARRA_COLOR = dict(len=0.85, y=0, yanchor="bottom")
+BORDE_CERCANA = dict(width=2, color="#1a1a1a")  # las celdas que solo tocan la costa se distinguen por el contorno
+
+# Línea de las celdas que NO son de borde. Sin ella, MapLibre dibuja entre celdas vecinas una arista de 1 px que es el
+# contorno antialias del relleno, a intensidad plena (no recibe la opacidad): oscura, contrasta ~3 veces más que el dato
+# (ΔE 22,7 frente a 7,7 entre dos tonos vecinos), sugiere una estructura que no existe y cruza los rótulos de zona,
+# bajándoles el contraste local a 3,08:1. Una línea clara y medio transparente la compensa. Valores MEDIDOS (ΔE de Lab de
+# la arista contra el interior de la celda; suelo de ruido 4,65): sin línea a 0,50 -> 22,74; 0,5 px sólida -> 8,92;
+# 1 px sólida -> 16,40; 2 px -> 23,24; 1 px con el extremo oscuro de la escala -> 46,55; 1 px rgba(224,220,220,0,5) -> 7,85
+# (la mejor). La causa real sería `fill-antialias=false` (arista a 6,6), pero no se alcanza desde la API de Plotly en
+# Python. Coste aceptado: las celdas se leen algo más como manchas continuas; la separación sigue en los escalones de
+# color. No cambiar sin repetir la medición. Las `cercana` conservan su borde (`BORDE_CERCANA`).
+ANCHO_LINEA_CELDAS = 1
+COLOR_LINEA_CELDAS = "rgba(224,220,220,0.5)"
+LINEA_TIERRA = dict(width=ANCHO_LINEA_CELDAS, color=COLOR_LINEA_CELDAS)
+
+
+def _rango_comun(valores: pd.Series, simetrico: bool):
+    """(zmin, zmax) calculado sobre TODAS las celdas con valor. Las dos trazas de celdas (tierra y borde) lo comparten:
+    sin rango fijo cada traza normalizaría el suyo y el mismo valor saldría de distinto color según la traza, un error
+    de lectura silencioso. `simetrico` (brecha) centra la escala en 0: `zmid` no hace nada con el rango fijo, así que
+    el centrado se consigue con ±máximo absoluto, que es lo que `zmid` calcularía."""
+    v = valores.dropna()
+    if v.empty:
+        return 0.0, 1.0
+    if simetrico:
+        m = float(v.abs().max()) or 1.0
+        return -m, m
+    return float(v.min()), float(v.max())
+
+
+def trazas_celdas(con, valores, titulo: str, capa: str, textos, sin=None, textos_sin=None) -> list:
+    """Trazas de coroplético de las celdas, cada una dibujada como su cuadrado de 250 m: las «sin datos» en gris fijo, las
+    de tierra sin borde y las `cercana` (solo tocan la costa) con borde. Las dos últimas comparten escala y rango (ver
+    `_rango_comun`) y solo una enseña la barra de color. `textos` va alineado con `con`, y `textos_sin` con `sin`."""
+    escala = "RdBu_r" if capa == pv.CAPA_BRECHA else "YlOrRd"
+    zmin, zmax = _rango_comun(valores[con.index], capa == pv.CAPA_BRECHA)
+    comun = dict(
+        featureidkey="properties.cell_id",
+        colorscale=escala,
+        zmin=zmin,
+        zmax=zmax,
+        marker_opacity=OPACIDAD_CELDAS,
+        hoverinfo="text",
+    )
+    if capa == pv.CAPA_BRECHA:
+        comun["zmid"] = 0
+    trazas = []
+    if sin is not None and len(sin):
+        # También las «sin datos» se parten en tierra y borde: una celda `cercana` lleva su contorno aunque no tenga valor.
+        sin_cercana = (sin["costa"] == "cercana").to_numpy() if "costa" in sin else np.zeros(len(sin), dtype=bool)
+        textos_sin = np.asarray(textos_sin, dtype=object)
+        for mascara, borde in ((~sin_cercana, LINEA_TIERRA), (sin_cercana, BORDE_CERCANA)):
+            if not mascara.any():
+                continue
+            ids = list(sin.index[mascara])
+            trazas.append(
+                go.Choroplethmap(
+                    geojson=grid.cells_geojson(ids),
+                    locations=ids,
+                    z=[0] * len(ids),
+                    colorscale=[[0, GRIS_SIN_DATOS], [1, GRIS_SIN_DATOS]],
+                    showscale=False,
+                    featureidkey="properties.cell_id",
+                    marker_opacity=OPACIDAD_CELDAS,
+                    marker_line_width=borde["width"],
+                    marker_line_color=borde.get("color"),
+                    hovertext=list(textos_sin[mascara]),
+                    hoverinfo="text",
+                    name="sin datos",
+                )
+            )
+    cercana = (con["costa"] == "cercana").to_numpy() if "costa" in con else np.zeros(len(con), dtype=bool)
+    textos = np.asarray(textos, dtype=object)
+    hay_tierra = bool((~cercana).any()) or not cercana.any()
+    for mascara, borde, nombre, barra in (
+        (~cercana, LINEA_TIERRA, titulo, hay_tierra),
+        (cercana, BORDE_CERCANA, f"{titulo} (borde en tierra)", not hay_tierra),
+    ):
+        ids = list(con.index[mascara])
+        trazas.append(
+            go.Choroplethmap(
+                geojson=grid.cells_geojson(ids),
+                locations=ids,
+                z=list(valores[ids]),
+                showscale=barra,
+                colorbar=dict(title=titulo, **BARRA_COLOR),
+                marker_line_width=borde["width"],
+                marker_line_color=borde.get("color"),
+                hovertext=list(textos[mascara]),
+                name=nombre,
+                **comun,
+            )
+        )
+    return trazas
+
+
 def build_map(vista, capa: str, seleccionada: Optional[str], acercar: bool = False):
-    """Mapa de la capa elegida. Si hay celda elegida se dibuja su cuadrado de 250 m; con `acercar`, el mapa se centra en
-    ella y se acerca hasta que se ven las calles (que es lo que permite reconocer el sitio)."""
+    """Mapa de la capa elegida, con cada celda dibujada como el cuadrado de 250 m que es. Si hay celda elegida se dibuja
+    además su contorno; con `acercar`, el mapa se centra en ella y se acerca hasta que se ven las calles (que es lo que
+    permite reconocer el sitio)."""
     valores, titulo = pv.layer_values(vista, capa)
     con, sin = vista[valores.notna()], vista[valores.isna()]
     textos = [
@@ -181,39 +297,10 @@ def build_map(vista, capa: str, seleccionada: Optional[str], acercar: bool = Fal
         f"{pv.coast_hover(r)}"
         for i, (_, r), v in zip(con.index, con.iterrows(), valores[con.index])
     ]
+    textos_sin = [f"{i}<br>sin datos{pv.coast_hover(r)}" for i, (_, r) in zip(sin.index, sin.iterrows())]
     fig = go.Figure()
-    if len(sin):
-        fig.add_trace(
-            go.Scattermap(
-                lat=sin["lat"],
-                lon=sin["lon"],
-                mode="markers",
-                marker=dict(size=7, color="#bbbbbb"),
-                hovertext=[f"{i}<br>sin datos{pv.coast_hover(r)}" for i, (_, r) in zip(sin.index, sin.iterrows())],
-                hoverinfo="text",
-                name="sin datos",
-            )
-        )
-    esc = "RdBu_r" if capa == pv.CAPA_BRECHA else "YlOrRd"
-    fig.add_trace(
-        go.Scattermap(
-            lat=con["lat"],
-            lon=con["lon"],
-            mode="markers",
-            marker=dict(
-                size=9,
-                color=valores[con.index],
-                colorscale=esc,
-                showscale=True,
-                colorbar=dict(title=titulo),
-                opacity=0.9,
-                **({"cmid": 0} if capa == pv.CAPA_BRECHA else {}),
-            ),
-            hovertext=textos,
-            hoverinfo="text",
-            name=titulo,
-        )
-    )
+    for traza in trazas_celdas(con, valores, titulo, capa, textos, sin, textos_sin):
+        fig.add_trace(traza)
     elegida = seleccionada if seleccionada is not None and seleccionada in vista.index else None
     centro = dict(lat=float(vista["lat"].mean()), lon=float(vista["lon"].mean()))
     zoom = ZOOM_ISLA
