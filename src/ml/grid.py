@@ -8,6 +8,7 @@ Geometría: 250 m en latitud son 250 / 111 320 grados; en longitud se corrige po
 referencia (centro del área), así que las celdas son casi cuadradas. Fila 0 = sur, columna 0 = oeste.
 """
 
+import functools
 import math
 from typing import Tuple
 
@@ -70,6 +71,38 @@ def cell_bounds(fila, col):
     sur = SOUTH + np.asarray(fila) * DLAT
     oeste = WEST + np.asarray(col) * DLON
     return sur, oeste, sur + DLAT, oeste + DLON
+
+
+@functools.lru_cache(maxsize=1)
+def _cell_features() -> dict:
+    """Una `Feature` por celda de la rejilla, por identificador. La rejilla es fija (constantes), así que los 2.295
+    polígonos se construyen una sola vez por proceso y no en cada repintado de la pantalla."""
+    out = {}
+    for fila in range(N_ROWS):
+        for col in range(N_COLS):
+            sur, oeste, norte, este = (float(v) for v in cell_bounds(fila, col))
+            identificador = cell_id(fila, col)
+            out[identificador] = {
+                "type": "Feature",
+                "id": identificador,
+                "properties": {"cell_id": identificador},
+                # GeoJSON es (lon, lat) y el anillo exterior va en sentido antihorario y CERRADO: el primer punto se repite.
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [[[oeste, sur], [este, sur], [este, norte], [oeste, norte], [oeste, sur]]],
+                },
+            }
+    return out
+
+
+def cells_geojson(cell_ids=None) -> dict:
+    """`FeatureCollection` con el cuadrado de cada celda, para el coroplético del mapa (se casa por `properties.cell_id`).
+
+    Sin `cell_ids` devuelve toda la rejilla. Quien dibuja pasa solo las celdas de cada traza: plotly serializa el GeoJSON
+    entero dentro de la figura, y mandar las 2.295 celdas en cada traza para pintar unas decenas sería peso muerto."""
+    todas = _cell_features()
+    ids = todas if cell_ids is None else [c for c in cell_ids if c in todas]
+    return {"type": "FeatureCollection", "features": [todas[c] for c in ids]}
 
 
 def cells_frame() -> pd.DataFrame:

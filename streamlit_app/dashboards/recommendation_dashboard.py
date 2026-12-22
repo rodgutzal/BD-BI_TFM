@@ -789,11 +789,11 @@ def _traza_zonas(out, destacada: Optional[str], con_celdas: bool):
         # Color ABSOLUTO a propósito: los nombres se dibujan sobre las teselas de open-street-map, claras con el tema
         # oscuro y con el claro. Heredar el de la plantilla (casi blanco) los hace desaparecer; no "arreglarlo"
         # quitándolo. Peso alto para que el texto se recorte contra las calles.
-        # LÍMITE CONOCIDO, medido en pantalla: con celdas a la vista, un rótulo que caiga sobre el extremo oscuro de
-        # la escala YlOrRd baja a ~1,8:1 de contraste (celda rgb(137,20,50)). Sigue leyéndose porque las celdas son
-        # círculos y entre ellos asoma la tesela clara, pero es el punto débil. No se arregla con otro color: ninguno
-        # sirve a la vez sobre tesela clara y sobre rojo oscuro. Lo que haría falta es un halo, y `textfont` de
-        # `Scattermap` solo admite family/size/color/weight/style — no hay contorno de texto en las trazas de mapa.
+        # LÍMITE CONOCIDO, medido en pantalla con las celdas como círculos: un rótulo que caiga sobre el extremo oscuro
+        # de la escala YlOrRd baja a ~1,8:1 de contraste (celda rgb(137,20,50)). Ahora las celdas son cuadrados con
+        # relleno translúcido (`ps.OPACIDAD_CELDAS`), y esa opacidad es la palanca; hay que volver a medirlo. No se
+        # arregla con otro color: ninguno sirve a la vez sobre tesela clara y sobre rojo oscuro. Lo que haría falta es
+        # un halo, y `textfont` de `Scattermap` solo admite family/size/color/weight/style — no hay contorno de texto.
         textfont=dict(size=13, color=TEXTO_SOBRE_MAPA, weight=700),
         hovertext=[f"{z}<br>Puntaje: {s:.3f}" for z, s in zip(out.index, out["score"])],
         hoverinfo="text",
@@ -812,8 +812,8 @@ def _traza_zonas(out, destacada: Optional[str], con_celdas: bool):
 
 def build_score_map(out, panorama=None, zona: Optional[str] = None, capa: Optional[str] = None, isla: bool = False):
     """Mapa de la recomendación. Con `panorama` y una `zona` conocida dibuja **las celdas de esa zona** coloreadas por
-    la lente `capa`, las celdas marcadas en la tabla como su cuadrado de 250 m, y las zonas como contexto. Sin panorama
-    es el mapa de zonas de siempre."""
+    la lente `capa` (cada una como su cuadrado de 250 m), el contorno de las celdas marcadas en la tabla y las zonas como
+    contexto. Sin panorama es el mapa de zonas de siempre."""
     con_celdas = panorama is not None and zona in LOCATIONS and capa is not None
     fig = go.Figure()
     centro = dict(
@@ -825,43 +825,18 @@ def build_score_map(out, panorama=None, zona: Optional[str] = None, capa: Option
         celdas = panorama.vista[pv.zone_cells(panorama.vista, zona)]
         valores, titulo = pv.layer_values(celdas, capa)
         con, sin = celdas[valores.notna()], celdas[valores.isna()]
-        if len(sin):  # sin dato no es lo mismo que valor bajo: se dibujan en gris, no se omiten en silencio
-            fig.add_trace(
-                go.Scattermap(
-                    lat=sin["lat"],
-                    lon=sin["lon"],
-                    mode="markers",
-                    marker=dict(size=9, color="#bbbbbb"),
-                    hovertext=[
-                        f"{i} · {html.escape(pv.place_label(r))}<br>sin datos{pv.coast_hover(r)}"
-                        for i, (_, r) in zip(sin.index, sin.iterrows())
-                    ],
-                    hoverinfo="text",
-                    name="sin datos",
-                )
-            )
-        fig.add_trace(
-            go.Scattermap(
-                lat=con["lat"],
-                lon=con["lon"],
-                mode="markers",
-                marker=dict(
-                    size=13,
-                    color=valores[con.index],
-                    colorscale="YlOrRd",
-                    showscale=True,
-                    colorbar=dict(title=titulo),
-                    opacity=0.9,
-                ),
-                hovertext=[
-                    f"{i} · {html.escape(pv.place_label(r))}<br>{titulo}: {v:.2f}<br>Confianza: {r['confianza_nivel']}"
-                    f"{pv.coast_hover(r)}"
-                    for i, (_, r), v in zip(con.index, con.iterrows(), valores[con.index])
-                ],
-                hoverinfo="text",
-                name=titulo,
-            )
-        )
+        # sin dato no es lo mismo que valor bajo: se dibujan en gris, no se omiten en silencio
+        textos_sin = [
+            f"{i} · {html.escape(pv.place_label(r))}<br>sin datos{pv.coast_hover(r)}"
+            for i, (_, r) in zip(sin.index, sin.iterrows())
+        ]
+        textos = [
+            f"{i} · {html.escape(pv.place_label(r))}<br>{titulo}: {v:.2f}<br>Confianza: {r['confianza_nivel']}"
+            f"{pv.coast_hover(r)}"
+            for i, (_, r), v in zip(con.index, con.iterrows(), valores[con.index])
+        ]
+        for traza in ps.trazas_celdas(con, valores, titulo, capa, textos, sin, textos_sin):
+            fig.add_trace(traza)
         for cell_id in [c for c in panorama.marcadas if c in celdas.index]:
             lat_sq, lon_sq = ps.cuadrado_celda(cell_id)
             fig.add_trace(

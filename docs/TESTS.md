@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**62 archivos · 1396 funciones de test · 1654 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**63 archivos · 1409 funciones de test · 1668 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -18,6 +18,7 @@
 | [`tests/test_api_clients.py`](#teststest_api_clientspy) | 22 | 22+ |
 | [`tests/test_business_type_classifier.py`](#teststest_business_type_classifierpy) | 17 | 59 |
 | [`tests/test_causal_analysis.py`](#teststest_causal_analysispy) | 49 | 59 |
+| [`tests/test_celdas_coropleticas.py`](#teststest_celdas_coropleticaspy) | 13 | 14 |
 | [`tests/test_check_collection_gaps.py`](#teststest_check_collection_gapspy) | 10 | 10 |
 | [`tests/test_closure_features.py`](#teststest_closure_featurespy) | 22 | 23+ |
 | [`tests/test_closure_labels.py`](#teststest_closure_labelspy) | 93 | 175+ |
@@ -278,6 +279,25 @@
 - `test_el_equilibrio_pondera_cada_control_por_las_veces_que_se_usa` — Emparejamiento con reemplazo: un control usado dos veces pesa el doble. Tratadas x=1,1,1; controles x=1 (usado 2 veces) y x=100 (1 vez): la media ponderada es 34, no 50,5.
 - `test_una_covariable_constante_no_cuenta_como_ajuste` — Una variable sin variación se descarta de la matriz: no puede ajustar nada.
 - `test_el_vecino_mas_cercano_se_elige_entre_los_dos_lados` — Controles separados (0, 1, 5, 10): cada tratada se empareja con el más próximo, venga de la izquierda o de la derecha, y los extremos se quedan con el control del borde.
+
+## `tests/test_celdas_coropleticas.py`
+
+> Tests del coroplético de celdas (PR #100): cada celda se dibuja como el cuadrado de 250 m que es, en dos trazas
+> (tierra y borde en tierra) que comparten escala. La geometría es de `src/ml/grid.py`; el dibujo, de panorama_section.
+
+- `test_el_geojson_tiene_una_feature_por_celda_con_el_anillo_cerrado_y_su_id` — El coroplético casa cada valor con su polígono por `properties.cell_id`: si falta una celda, no se pinta; si el anillo no cierra (primer punto repetido al final), el polígono es inválido para el renderizador.
+- `test_cada_poligono_se_corresponde_con_los_limites_de_su_celda` — El cuadrado dibujado es el que `cell_bounds` da para esa celda, en orden (lon, lat) de GeoJSON; un polígono desplazado o con lat/lon cambiadas pintaría el valor en otra parte del mapa sin que nada fallara.
+- `test_el_geojson_se_construye_una_vez_y_un_subconjunto_solo_lleva_lo_pedido` — Plotly mete el GeoJSON entero en la figura: cada traza lleva solo sus celdas, y las features no se reconstruyen en cada repintado (la rejilla es fija).
+- `test_las_dos_trazas_comparten_zmin_y_zmax` ×2 — Sin rango fijo, cada traza normaliza el suyo y el MISMO valor sale de distinto color en la de tierra y en la de borde: un error de lectura grave y silencioso. El rango se calcula sobre el conjunto completo, no sobre cada subconjunto; para la brecha (RdBu_r) es simétrico, que es lo que `zmid=0` daría si se pudiera combinar.
+- `test_solo_una_traza_enseña_la_barra_de_color` — Dos barras de color en el mismo mapa no se leen: la escala es una, así que la barra también.
+- `test_las_celdas_cercana_van_en_la_traza_con_borde_y_las_tierra_en_la_otra` — El marcado de las celdas de borde sale de separar las trazas: la `cercana` lleva contorno visible y la `tierra` no. Si se cruzaran, el mapa marcaría como borde celdas que son tierra entera.
+- `test_el_mapa_dibuja_las_1107_celdas_sin_las_de_mar` — El filtro de costa se conserva: lo que se dibuja (con valor o gris «sin datos») son exactamente las celdas de la vista, 1.107, no las 1.139 anteriores al filtro.
+- `test_el_hover_sigue_llevando_el_aviso_de_borde_en_las_dos_trazas` — El hover de una celda `cercana` conserva el aviso del PR #99 con el nuevo dibujo, y el de una `tierra` no lo lleva. Se mira el `hovertext` alineado con `locations`, que es lo que Plotly enseña al pasar el cursor.
+- `test_el_mapa_de_la_zona_usa_el_mismo_dibujo_que_el_del_panorama` — Los dos mapas de celdas cambian a la vez: dejar uno con puntos y otro con cuadrados repetiría la incoherencia que ya se corrigió en el hover. En Valletta hay celdas de borde, así que salen las dos trazas, con el mismo rango.
+- `test_una_celda_cercana_sin_datos_lleva_borde_y_una_de_tierra_no` — Coherencia defensiva (hoy no se ve: cada capa es todo-o-nada): una celda `cercana` sin valor lleva el mismo borde que las demás de borde, partiendo la traza gris en dos; si no, el borde dependería de si la celda tiene dato.
+- `test_las_lineas_de_las_celdas_son_las_medidas` — Los cuatro valores (1 px y rgba(224,220,220,0.5) en tierra; 2 px y #1a1a1a en borde) salen de una medición del render de MapLibre (arista entre celdas, ΔE 7,85 frente a 22,74 sin línea): cambiar cualquiera sin repetirla devuelve la cuadrícula oscura o la sube. Se fijan los literales a propósito, en las trazas con valor.
+- `test_la_barra_de_color_no_invade_la_barra_de_herramientas` — El título de la barra chocaba con la barra de herramientas de Plotly (arriba a la derecha): la barra queda más corta y anclada abajo, dejando libre la esquina.
+- `test_las_celdas_sin_datos_siguen_en_gris_fijo_y_como_cuadrados` — «Sin dato» no es «valor bajo»: va en un gris fijo que no depende de la escala, y también como cuadrado.
 
 ## `tests/test_check_collection_gaps.py`
 
@@ -1657,7 +1677,7 @@
 - `test_acercar_centra_el_mapa_en_la_celda_y_se_ven_las_calles` — Sin acercar, el mapa muestra toda la rejilla y la celda es un punto perdido en la isla.
 - `test_acercar_sin_celda_elegida_no_cambia_la_vista` — No hay a qué acercarse: el mapa se queda como está en vez de centrarse en cualquier sitio.
 - `test_el_mapa_sin_celda_elegida_no_dibuja_el_marcador` — Si no hay celda elegida no se añade ningún marcador, rótulo ni cuadrado extra.
-- `test_los_puntos_del_mapa_son_legibles` — Los puntos de celda no son diminutos ni casi transparentes (se confundían con las etiquetas del mapa base).
+- `test_las_celdas_del_mapa_son_legibles` — Antes eran puntos (se pedía que no fueran diminutos ni casi transparentes); ahora son cuadrados, y lo que importa es que el relleno no sea tan tenue que el color no se lea, ni tan opaco que tape las calles del mapa base.
 - `test_la_ficha_muestra_las_tres_lentes_y_la_confianza` — La ficha de la celda elegida trae competencia, mercado, proveedores y la confianza (que no es una probabilidad).
 - `test_el_mapa_y_la_ficha_usan_el_perfil_elegido` — Una celda con competencia indirecta la pierde al quitar ese tipo de competencia: las lentes se recalculan con el perfil del usuario, no con el de por defecto.
 - `test_la_brecha_de_la_ficha_se_etiqueta_como_exploratoria_y_no_validada` — Donde hay brecha (sintética), la ficha la muestra con la advertencia de que no está validada y el intervalo no es de confianza.
