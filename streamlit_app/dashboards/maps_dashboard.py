@@ -1,6 +1,7 @@
 """Maps dashboard: visualización geográfica de las rutas monitorizadas."""
 
 import logging
+import math
 import sys
 from pathlib import Path
 
@@ -101,6 +102,39 @@ POI_CATEGORY_STYLE_FOURSQUARE = {
 }
 
 
+# Mapa de calor. Radio y opacidad MEDIDOS en pantalla (no son un punto de partida):
+# - `radius` va en píxeles y depende del zoom. El rango útil es 8-12 px a zoom de isla y 10-25 a zoom de zona; 10 es el
+#   único valor que sirve en los dos, y el último radio en que los focos se leen como manchas separadas con valle.
+# - `opacity` 0,5. A 0,7 el calor dejaba ilegibles los rótulos de la tesela: «Valletta» a 1,6:1 de contraste e
+#   «Il-Furjana» a 2,8:1 (sin calor, 7,2:1 y 11,5:1); a 0,5 pasan a 2,6:1 y 2,8:1. Sigue siendo poco bajo calor denso:
+#   ESTA CAPA COMPITE CON LOS RÓTULOS DEL MAPA JUSTO DONDE MÁS DENSA ES. Lo que más lava es el color saturado, y
+#   por eso la escala se fija abajo.
+HEAT_RADIUS_PX = 10
+HEAT_OPACITY = 0.5
+HEAT_COLORSCALE = "YlOrRd"
+
+# Escala del calor: FIJA en vez de autoescalada. Con autoescala, el pico de cada foco vale el color máximo sea cual sea
+# el radio, y un foco de 54 POIs y uno de 18 salían idénticos (con r15, el 43 % de lo coloreado estaba en el tope): la
+# capa decía «aquí hay POIs», que ya dicen los pines, y no cuántos, que es lo único que puede añadir.
+# Cómo se lee la cifra (comprobado en el código de plotly.js/MapLibre incluido en plotly 6.7.0): sin `z`, cada POI
+# pesa 1/(zmax-zmin) y el núcleo de MapLibre aporta, en el centro de un POI, 1/√(2π) ≈ 0,399 de ese peso; las
+# aportaciones se suman. Por tanto el color tope se alcanza con zmax·√(2π) POIs COINCIDENTES en el mismo punto. Se
+# expresa como recuento: el color satura a partir de HEAT_POIS_PARA_SATURAR POIs en el mismo punto; repartidos dentro
+# del radio hacen falta más, porque el núcleo es gaussiano y decae hacia el borde. El valor equivale a zmax≈10, con
+# el que se midió que lo saturado baja del 60 % al 12,5 % y aparece jerarquía (Valletta, Msida-Gzira y Sliema).
+# Dos hallazgos MEDIDOS en pantalla que no se deducen leyendo el código:
+# 1. El calor pierde señal al acercarse, porque `radius` va en píxeles: a zoom 12,3 solo Valletta y Birkirkara quedan
+#    naranja; a 13 es un halo difuso; a 15 es casi invisible. Es inherente a un radio en píxeles, no un defecto.
+# 2. El color sigue la densidad ESPACIAL, no el recuento bruto: 48 POIs compactos saturan (t=1,36) y 55 repartidos no
+#    (t=0,72). Es lo correcto para un mapa de calor, pero NO se lee como «número de POIs» y no hay que documentarlo así.
+HEAT_POIS_PARA_SATURAR = 25
+HEAT_ZMIN = 0
+HEAT_ZMAX = HEAT_POIS_PARA_SATURAR / math.sqrt(2 * math.pi)
+
+# Nombre de la traza de las 7 zonas: el interruptor de rutas lo usa para distinguirla de las líneas de ruta.
+NOMBRE_TRAZA_UBICACIONES = "Ubicaciones"
+
+
 def _delay_color(delay) -> str:
     """Colorea la ruta según el retraso medio (última hora)."""
     if delay is None or pd.isna(delay):
@@ -163,7 +197,7 @@ def render_route_map(db, selected_routes):
             # con el tema oscuro y con el claro. Heredar el de la plantilla (casi blanco) lo hace desaparecer; no
             # "arreglarlo" quitándolo. Peso alto para que se recorte contra las calles.
             textfont=dict(size=13, color=TEXTO_SOBRE_MAPA, weight=700),
-            name="Ubicaciones",
+            name=NOMBRE_TRAZA_UBICACIONES,
             showlegend=False,
             hoverinfo="text",
         )
@@ -195,6 +229,46 @@ def render_route_map(db, selected_routes):
     return fig
 
 
+def _pois_de_la_fuente(db, selected_categories, source):
+    """(POIs, estilos) de la fuente y categorías elegidas, o (None, None) si no hay nada que leer.
+
+    Es el ÚNICO sitio que lee los POIs del mapa: los pines y el mapa de calor pasan por aquí, y por eso no pueden
+    divergir en fuente ni en categorías (el usuario las elige una vez y decide cómo verlas)."""
+    if not selected_categories or source not in ("overpass", "foursquare"):
+        return None, None
+    categories = tuple(sorted(selected_categories))
+    if source == "overpass":
+        return _fetch_pois(db, categories), POI_CATEGORY_STYLE
+    return _fetch_pois_foursquare(db, categories), POI_CATEGORY_STYLE_FOURSQUARE
+
+
+def render_heat_layer(fig, db, selected_categories, source):
+    """Añade el mapa de calor: una sola traza de densidad con los MISMOS POIs que los pines.
+
+    Por qué existe y no es decorativa: `business` tiene 2.039 POIs y `food_drink` 1.153, de 4.032 en total. A zoom de
+    isla eso no son pines, es una mancha, y una revisión anterior ya constató que los puntos tapan los rótulos del
+    mapa. Una capa de densidad es la respuesta estándar al solapamiento.
+
+    Sin `z`: cada POI cuenta uno; no hay magnitud que ponderar, solo cuántos hay cerca."""
+    pois_df, _ = _pois_de_la_fuente(db, selected_categories, source)
+    if pois_df is None or pois_df.empty:
+        return
+    fig.add_trace(
+        go.Densitymap(
+            lon=pois_df["longitude"],
+            lat=pois_df["latitude"],
+            radius=HEAT_RADIUS_PX,
+            colorscale=HEAT_COLORSCALE,
+            opacity=HEAT_OPACITY,
+            zmin=HEAT_ZMIN,
+            zmax=HEAT_ZMAX,
+            showscale=False,
+            name="Densidad de POIs",
+            hoverinfo="skip",
+        )
+    )
+
+
 def render_poi_layer(fig, db, selected_categories, source):
     """Añade una capa de marcadores de infraestructura (una traza por
     categoría, para que cada una aparezca como entrada independiente en la
@@ -205,18 +279,8 @@ def render_poi_layer(fig, db, selected_categories, source):
     `school` y `mall` existen en los dos catálogos: al elegir una fuente
     también se dibujaban esas dos categorías de la otra, y el selector "una
     fuente u otra" no aislaba del todo."""
-    if not selected_categories or source not in ("overpass", "foursquare"):
-        return
-
-    categories = tuple(sorted(selected_categories))
-    if source == "overpass":
-        pois_df = _fetch_pois(db, categories)
-        styles = POI_CATEGORY_STYLE
-    else:
-        pois_df = _fetch_pois_foursquare(db, categories)
-        styles = POI_CATEGORY_STYLE_FOURSQUARE
-
-    if pois_df.empty:
+    pois_df, styles = _pois_de_la_fuente(db, selected_categories, source)
+    if pois_df is None or pois_df.empty:
         return
 
     for category, group in pois_df.groupby("category"):
@@ -271,25 +335,82 @@ def render_route_status_table(db, selected_routes):
         st.info("Selecciona al menos una ruta para ver su estado.")
 
 
-def render_map_section(db, selected_routes, poi_labels, poi_source_key):
-    """El mapa de rutas con la capa de infraestructura elegida y su leyenda de colores.
-
-    La capa de POIs es opcional: si falla, el mapa de rutas se dibuja igualmente, sin ella, y se avisa. Se aplica a una
-    copia de la figura para que una capa a medias no quede mezclada con el mapa."""
-    fig = render_route_map(db, selected_routes)
+def _aplicar_capa(fig, nombre, aplicar):
+    """Aplica una capa opcional a una COPIA de la figura. Devuelve (figura, error): si la capa falla, la figura sigue
+    siendo la de antes (sin restos de una capa a medias) y el error se devuelve para avisar."""
     capa = go.Figure(fig)
-    capa_fallida = None
     try:
-        render_poi_layer(capa, db, poi_labels, poi_source_key)
-        fig = capa
+        aplicar(capa)
+        return capa, None
     except Exception as e:
-        logger.exception("Falló la capa de infraestructura del mapa de Maps")
-        capa_fallida = e
+        logger.exception(f"Falló {nombre} del mapa de Maps")
+        return fig, e
+
+
+def render_map_section(
+    db, selected_routes, poi_labels, poi_source_key, mostrar_rutas=True, mostrar_pines=True, mostrar_calor=False
+):
+    """El mapa con tres capas independientes (rutas, pines de POIs, mapa de calor) y la leyenda de colores de las rutas.
+
+    Por defecto se ve lo de siempre (rutas y pines) y el calor, apagado: nadie debe encontrar la pantalla distinta sin
+    tocarla. Los POIs de pines y calor salen de la misma fuente y categorías.
+
+    NO hay capa coroplética de celdas, y no es un olvido: las celdas llevan valores de lentes calculadas para un
+    perfil de negocio, y Maps no tiene contexto de perfil. Traerla obligaría a duplicar aquí el selector de categoría
+    de la pantalla de Recomendación, donde el coroplético ya existe.
+
+    Las capas de POIs son opcionales: si una falla, el resto del mapa se dibuja igualmente y se avisa. Cada una se
+    aplica a una copia de la figura para que una capa a medias no quede mezclada con el mapa."""
+    fig = render_route_map(db, selected_routes)
+    if not mostrar_rutas:
+        # Solo se retiran las líneas de ruta. Las ubicaciones se quedan siempre, como el mapa base: son las 7 zonas,
+        # el marco de referencia y la unidad de análisis del proyecto; sin ellas el mapa no tendría ningún rótulo.
+        fig.data = tuple(t for t in fig.data if t.name == NOMBRE_TRAZA_UBICACIONES)
+
+    avisos = []
+    if mostrar_calor:
+        nombre = "la capa del mapa de calor"
+        fig, error = _aplicar_capa(fig, nombre, lambda f: render_heat_layer(f, db, poi_labels, poi_source_key))
+        if error is not None:
+            avisos.append((nombre, error))
+    if mostrar_pines:
+        nombre = "la capa de infraestructura"
+        fig, error = _aplicar_capa(fig, nombre, lambda f: render_poi_layer(f, db, poi_labels, poi_source_key))
+        if error is not None:
+            avisos.append((nombre, error))
+
     st.plotly_chart(fig, width="stretch")
-    if capa_fallida is not None:
+    # Se basa en los interruptores, no en las trazas: las ubicaciones siempre están, así que la figura nunca queda vacía.
+    if not (mostrar_rutas or mostrar_pines or mostrar_calor):
+        st.info("No hay ninguna capa que mostrar: enciende rutas, pines o mapa de calor.")
+    elif mostrar_calor and poi_source_key not in ("overpass", "foursquare"):
+        # Una pantalla que no muestra algo tiene que decir por qué; y faltar la fuente y faltar una categoría son
+        # acciones distintas, así que son avisos distintos.
+        st.info("El mapa de calor necesita una fuente de infraestructura: elige Overpass o Foursquare arriba.")
+    elif mostrar_calor and not poi_labels:
+        st.info("El mapa de calor necesita al menos una categoría: marca alguna en «Categorías a mostrar».")
+    elif mostrar_pines and poi_source_key in ("overpass", "foursquare") and not poi_labels:
+        # Los pines nacen encendidos con la fuente en «Ninguna»: avisar ahí cambiaría la pantalla por defecto. Solo se
+        # avisa cuando el usuario ya eligió fuente y se quedó sin categorías.
+        st.info("Has elegido una fuente pero ninguna categoría: marca alguna para ver los pines.")
+    if mostrar_pines and mostrar_calor:
+        # Los pines van encima del calor a propósito (son la información precisa; el calor encima los lavaría), así que
+        # a zoom de isla el calor queda tapado y el mapa parece igual con y sin él. Hay que decir que no es un fallo.
+        # La cifra es el recuento REAL de lo que se dibuja (el mismo conjunto de los pines), nunca una escrita a mano:
+        # depende de la fuente y de las categorías elegidas. Sin POIs que contar, la frase va sin número.
+        pois_df, _ = _pois_de_la_fuente(db, poi_labels, poi_source_key)
+        n_pois = 0 if pois_df is None else len(pois_df)
+        pois_txt = f"los {n_pois:,} POIs".replace(",", ".") if n_pois else "los POIs"
+        st.caption(
+            f"Pines y calor sirven a zooms distintos, no se tapan por error. A zoom de isla {pois_txt} de las "
+            "categorías elegidas pueden solaparse hasta formar una mancha y tapar los rótulos de las zonas: apaga los "
+            "pines para leer la densidad. Al acercarte, el calor se diluye (su radio es fijo en píxeles) y los pines "
+            "vuelven a ser legibles."
+        )
+    for nombre, error in avisos:
         st.warning(
-            "No se pudo dibujar la capa de infraestructura; el mapa de rutas se muestra sin ella. "
-            f"({type(capa_fallida).__name__}: {capa_fallida})"
+            f"No se pudo dibujar {nombre}; el resto del mapa se muestra sin esa capa. "
+            f"({type(error).__name__}: {error})"
         )
 
     st.caption(
@@ -382,8 +503,23 @@ def main():
 
     poi_source_key = {"Overpass (OSM)": "overpass", "Foursquare": "foursquare"}.get(poi_source)
 
+    # Interruptores de capa: casillas independientes (no un radio) para poder combinarlas. El calor nace apagado.
+    capa1, capa2, capa3 = st.columns(3)
+    mostrar_rutas = capa1.checkbox("Rutas por retraso", value=True)
+    mostrar_pines = capa2.checkbox("Pines de infraestructura", value=True)
+    mostrar_calor = capa3.checkbox(
+        "Mapa de calor de infraestructura",
+        value=False,
+        help="Densidad de los mismos POIs que los pines (misma fuente y categorías). Útil donde los pines se solapan.",
+    )
+
     # Cada sección va aislada: si una falla (una consulta, el mapa), las demás se siguen viendo.
-    _aislar("Mapa de rutas", lambda: render_map_section(db, selected_routes, poi_labels, poi_source_key))
+    _aislar(
+        "Mapa de rutas",
+        lambda: render_map_section(
+            db, selected_routes, poi_labels, poi_source_key, mostrar_rutas, mostrar_pines, mostrar_calor
+        ),
+    )
     _aislar("Resumen de infraestructura", lambda: render_poi_summary(db, poi_source, poi_labels))
 
     st.divider()
