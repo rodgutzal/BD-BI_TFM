@@ -387,6 +387,23 @@ def layer_values(vista: pd.DataFrame, capa: str) -> Tuple[pd.Series, str]:
     return vista[columna], capa.split(" (")[0]
 
 
+def layer_color(vista: pd.DataFrame, capa: str, por_percentil: bool = False) -> Tuple[pd.Series, str]:
+    """(valores, título de la barra de color) con que se PINTA la capa; el valor que se DICE (hover) sigue siendo el de
+    `layer_values`. Con `por_percentil` se pinta la columna `pct_*` que `CAPAS` empareja con cada lente.
+
+    Es la columna `pct_*` de la propia vista y no la del `panorama.csv` guardado, a propósito: la vista recalcula los
+    percentiles sobre las celdas que se ven (sin las del mar) y con el perfil del usuario, y `opportunity_mask` (la ★)
+    lee esa misma columna. Pintar los guardados (sobre todas las celdas activas, con el perfil por defecto) haría que el
+    color y la ★ discreparan en el margen. La brecha no tiene percentil: se pinta siempre con su valor."""
+    valores, titulo = layer_values(vista, capa)
+    if not por_percentil or capa == CAPA_BRECHA:
+        return valores, titulo
+    return (
+        vista[CAPAS[capa][1]],
+        f"{titulo}<br>percentil",
+    )  # dos líneas: la línea más larga es la de siempre y la barra no ensancha
+
+
 def available_layers(vista: pd.DataFrame) -> List[str]:
     """Capas con datos: se omite la que es toda NaN y la brecha si la categoría no la tiene."""
     capas = [c for c, (col, _) in CAPAS.items() if col in vista and vista[col].notna().any()]
