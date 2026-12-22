@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**63 archivos · 1409 funciones de test · 1668 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**64 archivos · 1426 funciones de test · 1691 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -40,6 +40,7 @@
 | [`tests/test_license.py`](#teststest_licensepy) | 4 | 4 |
 | [`tests/test_location_scoring.py`](#teststest_location_scoringpy) | 47 | 47 |
 | [`tests/test_locations.py`](#teststest_locationspy) | 5 | 5 |
+| [`tests/test_maps_capas.py`](#teststest_maps_capaspy) | 17 | 23+ |
 | [`tests/test_medallion.py`](#teststest_medallionpy) | 20 | 20 |
 | [`tests/test_merge_legacy_data.py`](#teststest_merge_legacy_datapy) | 1 | 1 |
 | [`tests/test_migrations.py`](#teststest_migrationspy) | 18 | 18 |
@@ -974,6 +975,31 @@
 - `test_get_location` — Verifica que se puede obtener una ubicación por nombre.
 - `test_get_all_unique_locations` — Verifica que se retornan todas las ubicaciones únicas.
 - `test_invalid_location` — Verifica que se lanza error para ubicación inexistente.
+
+## `tests/test_maps_capas.py`
+
+> Tests de las capas del mapa de Maps: rutas, pines de POIs y mapa de calor, con interruptores independientes.
+>
+> Se comprueba qué trazas lleva la figura que se entrega a plotly (tipo y número), no el aspecto. El coroplético de
+> celdas no está en Maps a propósito (ver `render_map_section`), así que aquí no se prueba.
+
+- `test_el_estado_por_defecto_es_rutas_y_pines_con_el_calor_apagado` — Sin tocar los interruptores no hay trazas de densidad: la pantalla no cambia para quien no la toca.
+- `test_los_interruptores_de_la_pantalla_nacen_con_rutas_y_pines_encendidos_y_calor_apagado` — Los tres checkbox reales de la pantalla: rutas y pines marcados, calor desmarcado (el contrato del defecto).
+- `test_cada_interruptor_anade_y_quita_exactamente_sus_trazas` — Rutas y pines son `scattermap`; el calor es `densitymap`. Encender o apagar una capa no toca las otras: si el calor retirara pines, o los pines arrastraran rutas, las capas no serían independientes.
+- `test_el_mapa_de_calor_no_lleva_z_porque_cada_poi_cuenta_uno` — Sin `z` y con el radio de la constante: el calor es densidad pura, no una magnitud ponderada.
+- `test_la_escala_del_calor_es_fija_y_se_lee_como_un_recuento_de_pois` — zmin y zmax van fijos: sin ellos el pico de cada foco valdría siempre el color máximo y un foco de 54 POIs saldría igual que uno de 18 (la capa no diría cuántos). Sin `z` cada POI pesa 1/(zmax-zmin) y el núcleo de MapLibre aporta 1/√(2π) de ese peso, así que el tope se alcanza con zmax·√(2π) POIs coincidentes: ese es el recuento que expresa la constante.
+- `test_el_radio_y_la_opacidad_del_calor_son_los_medidos` — 10 px (único radio útil a zoom de isla y de zona) y 0,5 (a 0,7 los rótulos de la tesela quedaban a 1,6:1).
+- `test_el_pie_de_zooms_distintos_sale_solo_con_pines_y_calor_a_la_vez` ×4 — Con los dos encendidos el calor queda tapado por los pines a zoom de isla y el mapa parece igual con y sin él: quien marque la casilla pensaría que no funciona. El pie explica que sirven a zooms distintos, y solo sale cuando las dos casillas están encendidas (no con una sola ni con ninguna).
+- `test_el_pie_dice_el_recuento_real_de_lo_que_se_dibuja` ×3 — La cifra del pie es la de los POIs seleccionados (varias selecciones, ambas fuentes), no una escrita a mano: con otra categoría o con Foursquare un número fijo sería el de otra pantalla. Y no presupone una categoría.
+- `test_el_pie_sin_pois_que_contar_no_lleva_cifra` — Sin fuente o sin categorías no hay recuento: la frase queda en términos generales, sin ningún número.
+- `test_apagar_rutas_conserva_los_nombres_de_las_siete_zonas_y_quita_las_lineas` — Las ubicaciones son el marco de referencia del proyecto, no un dato de tráfico: el interruptor de rutas quita las líneas, no los rótulos de las zonas. Sin ellas quedaría un mapa de Malta sin un solo punto de referencia.
+- `test_apagar_todas_las_capas_no_revienta_y_avisa_aunque_las_ubicaciones_sigan` — Con las tres apagadas no hay excepción y se avisa. El aviso depende de los interruptores, no de que la figura esté vacía: las ubicaciones siempre están, así que la figura nunca queda sin trazas.
+- `test_si_se_piden_pois_sin_fuente_o_sin_categorias_la_pantalla_dice_por_que_no_pinta` — Una pantalla que no muestra algo tiene que decir por qué: calor sin fuente o sin categorías, y pines con fuente pero sin categorías, avisan en vez de quedarse callados.
+- `test_el_estado_por_defecto_no_anade_avisos_nuevos` — Los pines nacen encendidos con la fuente en «Ninguna»: avisar ahí cambiaría la pantalla por defecto, y nadie debe encontrarla distinta sin tocarla.
+- `test_el_calor_usa_los_mismos_pois_que_los_pines` ×2 — Misma fuente y mismas categorías (parametrizado por fuente): los puntos del calor son exactamente los de los pines. Si el calor leyera de otra fuente, las capas no se compondrían y el selector único sería mentira.
+- `test_el_calor_respeta_las_categorias_elegidas` — Si se elige solo `hospital`, el calor lleva un único punto: no mezcla las categorías no elegidas.
+- `test_si_la_capa_de_calor_falla_el_mapa_de_rutas_y_los_pines_se_dibujan` — Aislamiento: una capa de calor que añade algo y luego falla no deja restos, no tumba el mapa y se avisa.
+- `test_si_fallan_los_pines_el_calor_se_dibuja` — El aislamiento es por capa en las dos direcciones: pines rotos no se llevan el calor ni las rutas.
 
 ## `tests/test_medallion.py`
 
