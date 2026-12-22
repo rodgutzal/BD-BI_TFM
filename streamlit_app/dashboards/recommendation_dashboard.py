@@ -810,10 +810,18 @@ def _traza_zonas(out, destacada: Optional[str], con_celdas: bool):
     return go.Scattermap(marker=dict(size=16, color=colores, opacity=0.9), **comun)
 
 
-def build_score_map(out, panorama=None, zona: Optional[str] = None, capa: Optional[str] = None, isla: bool = False):
+def build_score_map(
+    out,
+    panorama=None,
+    zona: Optional[str] = None,
+    capa: Optional[str] = None,
+    isla: bool = False,
+    por_percentil: bool = False,
+):
     """Mapa de la recomendación. Con `panorama` y una `zona` conocida dibuja **las celdas de esa zona** coloreadas por
     la lente `capa` (cada una como su cuadrado de 250 m), el contorno de las celdas marcadas en la tabla y las zonas como
-    contexto. Sin panorama es el mapa de zonas de siempre."""
+    contexto. Sin panorama es el mapa de zonas de siempre. Con `por_percentil` el color es el percentil de la celda entre
+    TODAS las del panorama (no solo las de la zona), como en el mapa del panorama; el hover sigue diciendo el valor."""
     con_celdas = panorama is not None and zona in LOCATIONS and capa is not None
     fig = go.Figure()
     centro = dict(
@@ -824,6 +832,7 @@ def build_score_map(out, panorama=None, zona: Optional[str] = None, capa: Option
     if con_celdas:
         celdas = panorama.vista[pv.zone_cells(panorama.vista, zona)]
         valores, titulo = pv.layer_values(celdas, capa)
+        colores, titulo_barra = pv.layer_color(celdas, capa, por_percentil)
         con, sin = celdas[valores.notna()], celdas[valores.isna()]
         # sin dato no es lo mismo que valor bajo: se dibujan en gris, no se omiten en silencio
         textos_sin = [
@@ -835,7 +844,7 @@ def build_score_map(out, panorama=None, zona: Optional[str] = None, capa: Option
             f"{pv.coast_hover(r)}"
             for i, (_, r), v in zip(con.index, con.iterrows(), valores[con.index])
         ]
-        for traza in ps.trazas_celdas(con, valores, titulo, capa, textos, sin, textos_sin):
+        for traza in ps.trazas_celdas(con, colores, titulo_barra, capa, textos, sin, textos_sin, por_percentil):
             fig.add_trace(traza)
         for cell_id in [c for c in panorama.marcadas if c in celdas.index]:
             lat_sq, lon_sq = ps.cuadrado_celda(cell_id)
@@ -884,7 +893,7 @@ def render_score_map(out, panorama=None, zona: Optional[str] = None, categoria: 
         st.plotly_chart(build_score_map(out), width="stretch")
         st.caption(f"Las {len(out)} zonas que estás comparando, coloreadas por su puntaje.")
         return
-    c1, c2 = st.columns([3, 1])
+    c1, c_modo, c2 = st.columns([3, 2, 1])
     # Las claves llevan la categoría, como el resto de controles: buscar otro negocio no debe arrastrar la lente elegida.
     capa = c1.radio(
         "Color de las celdas",
@@ -893,8 +902,12 @@ def render_score_map(out, panorama=None, zona: Optional[str] = None, categoria: 
         horizontal=True,
         key=f"reco_capa_celdas_{categoria}",
     )
+    por_percentil = (
+        c_modo.radio("Color por", ps.MODOS_COLOR, horizontal=True, key=f"reco_modo_celdas_{categoria}")
+        == ps.MODO_PERCENTIL
+    )
     isla = c2.toggle("Ver toda la isla", value=False, key=f"reco_mapa_isla_{categoria}")
-    st.plotly_chart(build_score_map(out, panorama, zona, capa, isla), width="stretch")
+    st.plotly_chart(build_score_map(out, panorama, zona, capa, isla, por_percentil), width="stretch")
     valores, _ = pv.layer_values(panorama.vista[pv.zone_cells(panorama.vista, zona)], capa)
     n, sin_dato = int(valores.notna().sum()), int(valores.isna().sum())
     st.caption(
@@ -906,6 +919,8 @@ def render_score_map(out, panorama=None, zona: Optional[str] = None, categoria: 
         "no el puntaje de la zona** — ese puntaje no existe por celda, porque la población y el tiempo de viaje se miden "
         "por zona. Las celdas que marques en la tabla de arriba se dibujan aquí con su cuadrado de 250 m."
     )
+    if por_percentil:
+        st.caption(ps.texto_percentil(len(panorama.vista), len(valores)))
 
 
 def main():

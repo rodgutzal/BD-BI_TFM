@@ -206,6 +206,34 @@ COLOR_LINEA_CELDAS = "rgba(224,220,220,0.5)"
 LINEA_TIERRA = dict(width=ANCHO_LINEA_CELDAS, color=COLOR_LINEA_CELDAS)
 
 
+MODO_VALOR = "Valor"
+MODO_PERCENTIL = "Percentil"
+MODOS_COLOR = [MODO_VALOR, MODO_PERCENTIL]
+
+
+def texto_percentil(n_celdas: int, n_dibujadas: Optional[int] = None) -> str:
+    """Pie que acompaña al mapa SOLO cuando se pinta por percentil. El riesgo de este modo es leer el color como una
+    cantidad, así que dice qué es (una posición entre celdas) y qué no, y de entre cuántas celdas sale: las que se ven,
+    porque la vista recalcula el percentil sin las del mar y con el perfil elegido (el mismo que usa la ★).
+
+    `n_dibujadas` es cuántas celdas dibuja ESTE mapa cuando son menos que las del panorama (el mapa de la zona): sin esa
+    precisión, junto a 107 celdas «1.107 celdas» se lee como un percentil entre esas 107, y no lo es."""
+    if n_dibujadas is None or n_dibujadas == n_celdas:
+        universo = f"entre las **{miles(n_celdas)} celdas de este panorama** (las que se ven, sin las del mar)"
+    else:
+        universo = (
+            f"entre las **{miles(n_celdas)} celdas del panorama completo** (sin las del mar), **no solo entre las "
+            f"{miles(n_dibujadas)} que dibuja este mapa**"
+        )
+    return (
+        f"Color por **percentil**: la posición de la celda {universo}, de 0 a 1. Dice «está por encima del 80 % de las demás», **no** «aquí hay 80 "
+        "locales»: el valor real sigue en el cursor. Así los extremos dejan de comprimir la escala y se ven **otras zonas "
+        "potenciales**, con una escala comparable entre lentes y entre categorías. Dos avisos: un percentil reparte las "
+        "celdas por igual, así que **siempre hay un 25 % en la parte alta aunque su valor absoluto sea bajo**; y en la "
+        "capa de competencia, más oscuro es **más competencia**, no mejor sitio."
+    )
+
+
 def _rango_comun(valores: pd.Series, simetrico: bool):
     """(zmin, zmax) calculado sobre TODAS las celdas con valor. Las dos trazas de celdas (tierra y borde) lo comparten:
     sin rango fijo cada traza normalizaría el suyo y el mismo valor saldría de distinto color según la traza, un error
@@ -220,12 +248,21 @@ def _rango_comun(valores: pd.Series, simetrico: bool):
     return float(v.min()), float(v.max())
 
 
-def trazas_celdas(con, valores, titulo: str, capa: str, textos, sin=None, textos_sin=None) -> list:
+def trazas_celdas(
+    con, valores, titulo: str, capa: str, textos, sin=None, textos_sin=None, por_percentil: bool = False
+) -> list:
     """Trazas de coroplético de las celdas, cada una dibujada como su cuadrado de 250 m: las «sin datos» en gris fijo, las
     de tierra sin borde y las `cercana` (solo tocan la costa) con borde. Las dos últimas comparten escala y rango (ver
-    `_rango_comun`) y solo una enseña la barra de color. `textos` va alineado con `con`, y `textos_sin` con `sin`."""
+    `_rango_comun`) y solo una enseña la barra de color. `textos` va alineado con `con`, y `textos_sin` con `sin`.
+
+    `valores` y `titulo` son los del COLOR (ver `pv.layer_color`); el valor bruto va en `textos`. Con `por_percentil` el
+    rango se fija en 0-1 en vez de al mínimo y máximo de los datos: un percentil tiene ese rango por definición, y fijarlo
+    hace la escala comparable entre lentes y categorías. Sigue siendo un rango común a las dos trazas."""
     escala = "RdBu_r" if capa == pv.CAPA_BRECHA else "YlOrRd"
-    zmin, zmax = _rango_comun(valores[con.index], capa == pv.CAPA_BRECHA)
+    if por_percentil and capa != pv.CAPA_BRECHA:
+        zmin, zmax = 0.0, 1.0
+    else:
+        zmin, zmax = _rango_comun(valores[con.index], capa == pv.CAPA_BRECHA)
     comun = dict(
         featureidkey="properties.cell_id",
         colorscale=escala,
@@ -286,11 +323,12 @@ def trazas_celdas(con, valores, titulo: str, capa: str, textos, sin=None, textos
     return trazas
 
 
-def build_map(vista, capa: str, seleccionada: Optional[str], acercar: bool = False):
+def build_map(vista, capa: str, seleccionada: Optional[str], acercar: bool = False, por_percentil: bool = False):
     """Mapa de la capa elegida, con cada celda dibujada como el cuadrado de 250 m que es. Si hay celda elegida se dibuja
     además su contorno; con `acercar`, el mapa se centra en ella y se acerca hasta que se ven las calles (que es lo que
-    permite reconocer el sitio)."""
+    permite reconocer el sitio). Con `por_percentil` el COLOR es el percentil, pero el hover sigue diciendo el valor."""
     valores, titulo = pv.layer_values(vista, capa)
+    colores, titulo_barra = pv.layer_color(vista, capa, por_percentil)
     con, sin = vista[valores.notna()], vista[valores.isna()]
     textos = [
         f"{i} · {html.escape(pv.place_label(r))}<br>{titulo}: {v:.2f}<br>Confianza: {r['confianza_nivel']}"
@@ -299,7 +337,7 @@ def build_map(vista, capa: str, seleccionada: Optional[str], acercar: bool = Fal
     ]
     textos_sin = [f"{i}<br>sin datos{pv.coast_hover(r)}" for i, (_, r) in zip(sin.index, sin.iterrows())]
     fig = go.Figure()
-    for traza in trazas_celdas(con, valores, titulo, capa, textos, sin, textos_sin):
+    for traza in trazas_celdas(con, colores, titulo_barra, capa, textos, sin, textos_sin, por_percentil):
         fig.add_trace(traza)
     elegida = seleccionada if seleccionada is not None and seleccionada in vista.index else None
     centro = dict(lat=float(vista["lat"].mean()), lon=float(vista["lon"].mean()))
@@ -579,7 +617,14 @@ def render_panorama_section(
     render_zone_lenses(vista, destino_zonas)
 
     capas = pv.available_layers(vista)
-    capa = st.radio("Qué mostrar en el mapa", capas, horizontal=True, key=f"pano_capa_{categoria}")
+    c_capa, c_modo = st.columns([3, 1])
+    capa = c_capa.radio("Qué mostrar en el mapa", capas, horizontal=True, key=f"pano_capa_{categoria}")
+    # La brecha no tiene percentil: sin selector, para no ofrecer un modo que no cambiaría nada. Por defecto, el valor.
+    por_percentil = False
+    if capa != pv.CAPA_BRECHA:
+        por_percentil = (
+            c_modo.radio("Color por", MODOS_COLOR, horizontal=True, key=f"pano_modo_{categoria}") == MODO_PERCENTIL
+        )
     if capa == pv.CAPA_BRECHA:
         st.warning(
             "Capa **exploratoria**: no está validada. En la validación espacial ningún modelo superó con claridad a la densidad de "
@@ -604,11 +649,13 @@ def render_panorama_section(
         key=f"pano_acercar_{categoria}",
         help="Apágalo para volver a ver toda la rejilla y comparar unas celdas con otras.",
     )
-    st.plotly_chart(build_map(vista, capa, elegida, acercar), width="stretch")
+    st.plotly_chart(build_map(vista, capa, elegida, acercar, por_percentil), width="stretch")
     st.caption(
         "La celda elegida se dibuja como el cuadrado de 250 m que es."
         + ("" if acercar else " Acércate con el control de arriba para ver sus calles.")
     )
+    if por_percentil:
+        st.caption(texto_percentil(len(vista)))
     st.caption(texto_filtro_costa(manifiesto.get("filtro_costa"), len(vista)))
 
     st.caption(

@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**64 archivos · 1426 funciones de test · 1691 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**65 archivos · 1442 funciones de test · 1709 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -40,6 +40,7 @@
 | [`tests/test_license.py`](#teststest_licensepy) | 4 | 4 |
 | [`tests/test_location_scoring.py`](#teststest_location_scoringpy) | 47 | 47 |
 | [`tests/test_locations.py`](#teststest_locationspy) | 5 | 5 |
+| [`tests/test_mapa_por_percentil.py`](#teststest_mapa_por_percentilpy) | 16 | 18 |
 | [`tests/test_maps_capas.py`](#teststest_maps_capaspy) | 17 | 23+ |
 | [`tests/test_medallion.py`](#teststest_medallionpy) | 20 | 20 |
 | [`tests/test_merge_legacy_data.py`](#teststest_merge_legacy_datapy) | 1 | 1 |
@@ -975,6 +976,28 @@
 - `test_get_location` — Verifica que se puede obtener una ubicación por nombre.
 - `test_get_all_unique_locations` — Verifica que se retornan todas las ubicaciones únicas.
 - `test_invalid_location` — Verifica que se lanza error para ubicación inexistente.
+
+## `tests/test_mapa_por_percentil.py`
+
+> Tests del selector «Color por: valor / percentil» de los mapas de celdas (PR #103). El modo cambia solo el COLOR: el
+> hover sigue diciendo el valor bruto, y el percentil que se pinta es el de la vista, el mismo que usa la ★.
+
+- `test_por_percentil_el_color_sale_de_la_columna_pct_y_esta_va_de_0_a_1` — El selector cambia la columna que alimenta el color: valor bruto con «Valor», `pct_*` con «Percentil». Y un percentil está en 0-1 por definición; si no, la escala fija 0-1 recortaría o desperdiciaría el color.
+- `test_la_brecha_no_tiene_percentil_y_se_pinta_siempre_con_su_valor` — La brecha es exploratoria y no tiene `pct_*`: pedirla por percentil devuelve su valor, sin error.
+- `test_con_percentil_zmin_0_zmax_1_y_las_dos_trazas_lo_comparten` — Trampa del #100: sin rango fijo cada traza normaliza el suyo y el mismo percentil sale de distinto color en tierra y en borde. En percentil el rango es 0-1 (el de la definición), común a las dos trazas, no el de los datos.
+- `test_con_valor_el_rango_sigue_siendo_el_de_los_datos` — Regresión: el modo por defecto no cambia, el rango es el mínimo y máximo del valor bruto.
+- `test_el_titulo_de_la_barra_de_color_dice_percentil_solo_en_ese_modo` — Leer un percentil como una cantidad es el riesgo del modo: el título de la barra lo dice.
+- `test_el_hover_lleva_el_valor_bruto_en_los_dos_modos` ×2 — Dos cosas a la vez informan más que una: el color dice la posición y el cursor dice la cantidad. Si el hover pasara a decir el percentil, en este modo no habría forma de saber cuántos locales hay.
+- `test_el_mapa_de_la_zona_usa_el_mismo_modo_que_el_del_panorama` ×2 — Si un mapa pintara por percentil y el otro por valor, la misma celda tendría dos colores en dos pantallas. Se comparan los valores de color que lleva cada celda en ambos mapas.
+- `test_el_percentil_pintado_es_el_de_la_vista_y_coincide_con_el_de_la_estrella` — La vista recalcula los percentiles sobre las celdas que se ven y con el perfil elegido, y `opportunity_mask` lee esa misma columna. Se pinta, pues, la de la vista y no la guardada: así una celda ★ se ve a la derecha en mercado (>= 0,75) y a la izquierda en competencia (<= 0,25), sin discrepar en el margen. Si se pintara otra columna, el color y la ★ podrían contradecirse.
+- `test_el_color_sigue_la_columna_de_la_vista_aunque_cambie` — Si se altera `pct_mercado_total` de la vista, el color y la ★ cambian juntos: demuestra que el color no se lee de ninguna otra fuente (p. ej. el panorama guardado), que no cambiaría.
+- `test_en_el_panorama_el_modo_por_defecto_es_valor_y_sin_pie` — Nadie debe encontrar la pantalla distinta sin tocarla: por defecto, valor bruto y sin el pie de percentil.
+- `test_en_el_panorama_el_pie_sale_solo_en_modo_percentil` — El pie explica cómo leer el percentil; en valor bruto sobraría y confundiría.
+- `test_en_recomendacion_el_modo_por_defecto_es_valor_y_el_pie_sale_solo_en_percentil` — Lo mismo en el mapa de la zona: valor por defecto, pie solo con percentil.
+- `test_el_texto_del_pie_dice_de_cuantas_celdas_sale_y_que_no_es_una_cantidad` — El pie nombra el universo del percentil (las celdas que se ven) y avisa de que no es una cantidad.
+- `test_el_pie_del_mapa_de_la_zona_aclara_que_el_percentil_es_del_panorama_completo` — Junto a un mapa de 107 celdas, «1.107 celdas» invita a leer un percentil entre esas 107, y es entre las del panorama entero. El pie de la zona lo precisa; el del panorama, que dibuja las 1.107, no lo necesita; los dos dicen su recuento real y no son el mismo texto.
+- `test_en_recomendacion_el_pie_lleva_el_recuento_de_la_zona_y_el_del_panorama` — En la pantalla real el pie de la zona dice cuántas celdas dibuja el mapa (las de Valletta) y de cuántas es el percentil (las del panorama entero).
+- `test_el_titulo_de_la_barra_en_percentil_no_alarga_su_linea_mas_larga` — Al pasar a percentil el mapa se encogía porque el título era más largo y la barra ocupaba más ancho. En dos líneas la más larga es la del título de siempre. (El ancho real en pantalla no se mide aquí.)
 
 ## `tests/test_maps_capas.py`
 
