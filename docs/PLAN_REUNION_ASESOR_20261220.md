@@ -19,12 +19,24 @@ Las estimaciones son eso, estimaciones; no están probadas. El estado del códig
 | 4 | **Bloque 3, paso 1.** Migración `*mapbox` → `*map` (MapLibre): 12 trazas, 3 layouts, 11 usos en tests. Los avisos de la suite bajan de 2091 a 449 | #96 |
 | — | Colores de lo que se dibuja **encima** del mapa: la leyenda era blanco sobre blanco y los nombres de las 7 zonas no se leían | #97 |
 | 5 | **Bloque 3, pasos 2-4.** Filtro de costa: clasificación `tierra` / `cercana` / `mar` de las 2.295 celdas contra `natural=coastline`, con su herramienta y su artefacto. Medido antes de aplicar: de las 1.139 activas, **32** están del todo en el agua y **ninguna** aparece en ningún top 10 | #98 |
+| 6 | **Filtro de costa aplicado.** Quedan **1.107** celdas activas; las **77** de borde se conservan y lo dicen en el *hover*, en los dos mapas. Único efecto medido sobre lo que ya se mostraba: 2 celdas de 11.070 pierden su ★, porque la ★ es un percentil y la población de referencia encogió | #99 |
+| 7 | **Bloque 3, paso 5.** Las celdas se dibujan como **el cuadrado de 250 m que son** (`go.Choroplethmap`). Cierra el contraste pendiente del #97: el rótulo de zona pasa de 1,8:1 a **4,70:1** con la opacidad medida en 0,50 | #100 |
 
-**Lo siguiente: Bloque 3, pasos 5 a 7** — **aplicar** la clasificación de costa en la interfaz (excluir `mar`, marcar `cercana`), el coroplético de celdas, el mapa por capas y el mapa por percentil de ajuste. El paso 5 arrastra además el contraste que quedó pendiente del PR #97.
+**Lo siguiente: Bloque 3, pasos 6 y 7** — el **mapa por capas con conmutador** (pines, mapa de calor con `go.Densitymap`, coroplético de celdas y rutas por retraso, que el usuario encienda y apague) y el **mapa por percentil de ajuste**, que es el último punto que pidió el asesor y hoy no existe: los mapas pintan el valor bruto y los percentiles solo se usan en el filtro de oportunidad (`panorama_view.py:194-196`).
+
+**Lo que conviene mirar antes de empezar el paso 7.** Pintar por percentil es más legible porque los extremos dejan de comprimir la escala, pero **cambia lo que el color significa**, y eso toca explicarlo en pantalla: un percentil dice «de las 1.107 celdas, esta está por encima del 80 %», no «aquí hay 80 locales». Hay precedente en este mismo bloque de que cambiar la población de referencia mueve cosas (las 2 celdas que perdieron la ★ en el #99).
 
 **Lo que hay que hacer antes de tocar código**, y no es código: ver la app con la lista del asesor delante, pantalla por pantalla, para separar «no existe» de «existe pero no se encuentra». El bloque 1 enseñó que esa distinción es la que más trabajo ahorra: su punto de mayor retorno resultó ser un `expanded=True`, no una funcionalidad nueva.
 
-**Lección de método de esta tanda, que conviene no perder:** el plan original afirmaba cosas que el código desmentía, y salió de fiarse de informes sin abrir los archivos. Las cuatro afirmaciones falsas del Bloque 6 (§6) y la corrección del Bloque 1 (§1) salieron de comprobarlas una a una. **Antes de que una cifra de este plan pase a la memoria, hay que verificarla contra el código.**
+**Lecciones de método de esta tanda, que conviene no perder:**
+
+1. **Antes de que una cifra de este plan pase a la memoria, hay que verificarla contra el código.** El plan original afirmaba cosas que el código desmentía, por fiarse de informes sin abrir los archivos. Las cuatro afirmaciones falsas del Bloque 6 (§6) y la corrección del Bloque 1 (§1) salieron de comprobarlas una a una.
+2. **Un test que reimplementa la regla que vigila no vigila nada.** El primer test de la clasificación de costa usaba los mismos ayudantes que la función, así que no podía cazar el defecto de los promontorios (§3, paso 3). Se comprueba la **propiedad**, no el procedimiento.
+3. **Y un test que fija constantes puede no morder.** Antes de dar por bueno uno, hay que **mutar el valor** y ver que falla. En el #100 se mutaron los cinco y los cinco rompieron.
+4. **Parametrizar con el caso que ejercita, no con el cómodo.** El test del aviso de borde en el mapa de zona se escribió con Valletta y Sliema: con Birkirkara —la única zona sin celdas de borde, y justo la que sale recomendada por defecto— habría dado verde sin comprobar nada.
+5. **No se verifica un árbol que se está editando.** En el #99 se lanzó la batería a la vez que los arreglos y midió una instantánea intermedia; desde entonces el verificador comprueba los MD5 antes y después.
+6. **Al encargar una medición, decir QUÉ se mide.** Dos revisiones midieron «el rótulo de Birkirkara» y dieron 4,7:1 y 2,9:1, y ninguna se equivocó: había dos rótulos con el mismo texto, uno encima del relleno y otro debajo.
+7. **Lo que se ve solo se comprueba mirando.** Los defectos de color del #97, el artefacto de antialias del #100 y la incoherencia del *hover* del #99 no los podía cazar ni `AppTest` (devuelve el objeto sin estilo) ni `/code-review` (comprueba que el CSS es válido, no de qué color es).
 
 ---
 
@@ -395,7 +407,7 @@ No es el orden de la lista del asesor: es el orden que maximiza lo que se puede 
 | ~~1~~ | ~~**Aclarar el malentendido de la red neuronal** (§0.1)~~ | ✅ **Hecho.** No hay ninguna red en el recomendador; es un MCDA |
 | ~~2~~ | ~~**Bloque 1: lo que falta del desglose**~~ | ✅ **Hecho** (PR #90, #91, #92) |
 | ~~3~~ | ~~**Bloque 6 paso 1: sección de replicabilidad**~~ | ✅ **Hecho** (PR #93) |
-| **4** | **Bloque 3: migración a `*map` ✅ (#96) + filtro de costa + coroplético** ← **AQUÍ** | La migración ya está hecha. Siguen los pasos 2 a 7: costa, coroplético, capas y percentil |
+| **4** | **Bloque 3** ← **AQUÍ.** Pasos 1-5 ✅ (#96, #97, #98, #99, #100): migración a `*map`, colores sobre el mapa, filtro de costa y coroplético. **Quedan los pasos 6 y 7**: mapa por capas y mapa por percentil de ajuste | Lo hecho era la base: migrar una vez, saber qué celdas son tierra y pintarlas como cuadrados. Lo que queda son las dos capas que el asesor pidió encima |
 | 5 | **Bloque 5 puntos 1-3: PCA y clusters explicados** | Barato y visible |
 | 6 | **Bloque 2: árbol contra red, preregistrado** | El de más fondo metodológico; necesita su protocolo |
 | 7 | **Bloque 4: precálculo** | Después de medir, y después de saber qué se va a mostrar |
