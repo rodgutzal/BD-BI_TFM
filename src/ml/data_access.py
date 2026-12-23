@@ -24,6 +24,20 @@ def _read(db_path, sql: str) -> pd.DataFrame:
         conn.close()
 
 
+def filtro_ors(db_path) -> str:
+    """Cláusula WHERE que deja solo las mediciones de OpenRouteService, o cadena vacía si no hay columna de fuente.
+
+    La base completa mezcla ORS y TomTom, cuya licencia el proyecto decidió no exponer (§3.N). La condición es
+    obligatoria: la tabla `route_measurements` del paquete de entrada ya viene agregada y SIN `data_source` (se filtró
+    al construirlo), y un WHERE incondicional fallaría contra él."""
+    conn = _connect(db_path)
+    try:
+        columnas = [fila[1] for fila in conn.execute("PRAGMA table_info(route_measurements)")]
+    finally:
+        conn.close()
+    return " WHERE data_source = 'ors'" if "data_source" in columnas else ""
+
+
 def load_pois(db_path) -> pd.DataFrame:
     """POIs de Overpass: category, subcategory, latitude, longitude."""
     return _read(db_path, "SELECT category, subcategory, latitude, longitude FROM pois")
@@ -57,8 +71,8 @@ def load_zone_table(db_path) -> pd.DataFrame:
     demografia = _read(db_path, "SELECT zone_name, population FROM zone_demographics")
     rutas = _read(
         db_path,
-        "SELECT origin, destination, AVG(travel_time_min) AS tiempo FROM route_measurements "
-        "GROUP BY origin, destination",
+        "SELECT origin, destination, AVG(travel_time_min) AS tiempo FROM route_measurements"
+        f"{filtro_ors(db_path)} GROUP BY origin, destination",
     )
     zonas = pd.DataFrame(index=pd.Index(list(LOCATIONS), name="zona"))
     zonas["demanda"] = demografia.set_index("zone_name")["population"].reindex(zonas.index).astype(float)

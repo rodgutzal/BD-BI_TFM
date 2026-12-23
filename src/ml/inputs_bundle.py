@@ -8,7 +8,8 @@ cualquier herramienta lo acepta en `--db` sin cambios:
   pois                category, subcategory, name, latitude, longitude
   pois_foursquare     category, subcategory, name, latitude, longitude   (vacía si no hay datos de Foursquare)
   zone_demographics   zone_name, population
-  route_measurements  origin, destination, travel_time_min, n_mediciones  (YA agregada por par origen-destino)
+  route_measurements  origin, destination, travel_time_min, n_mediciones  (YA agregada por par origen-destino y solo
+                      con las mediciones de ORS, ver data_access.filtro_ors)
   osm_context         category, subcategory, latitude, longitude          (contexto de la fase 1b, ya normalizado)
   manifest            clave, valor: formato, fecha, commit, versiones de las librerías, y por tabla filas y sha256
 
@@ -26,6 +27,8 @@ from typing import Dict, List, Optional
 
 import pandas as pd
 
+from src.ml import data_access
+
 FORMATO = 1
 TABLAS = ("pois", "pois_foursquare", "zone_demographics", "route_measurements", "osm_context")
 COLUMNAS_CONTEXTO = ["category", "subcategory", "latitude", "longitude"]
@@ -36,7 +39,7 @@ _LECTURAS = {
     "pois_foursquare": "SELECT category, subcategory, name, latitude, longitude FROM pois_foursquare",
     "zone_demographics": "SELECT zone_name, population FROM zone_demographics",
     "route_measurements": "SELECT origin, destination, AVG(travel_time_min) AS travel_time_min, COUNT(*) AS n_mediciones "
-    "FROM route_measurements GROUP BY origin, destination",
+    "FROM route_measurements{filtro} GROUP BY origin, destination",
 }
 _VACIAS = {
     "pois_foursquare": _POIS,
@@ -106,6 +109,10 @@ def export_bundle(
     tablas: Dict[str, pd.DataFrame] = {}
     for nombre, sql in _LECTURAS.items():
         try:
+            if nombre == "route_measurements":
+                # Condicional también aquí: con un WHERE fijo, una base sin `data_source` caería en el `except` de
+                # abajo y el paquete saldría con las rutas vacías sin avisar.
+                sql = sql.format(filtro=data_access.filtro_ors(db_path))
             tablas[nombre] = _leer(db_path, sql)
         except Exception:
             if nombre not in _VACIAS:  # `pois` es obligatoria; las demás son opcionales

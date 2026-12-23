@@ -1,12 +1,15 @@
 """Modelos de oferta esperada: cuántos locales de la categoría objetivo debería haber en una celda según su contexto.
 
-Candidatos (los dos 'reales') y líneas base (lo que el ML tiene que superar, ver docs/DISENO_ML_RECOMENDACION.md §4):
+Candidatos (los tres 'reales') y líneas base (lo que el ML tiene que superar, ver docs/DISENO_ML_RECOMENDACION.md §4):
 
   boosting         HistGradientBoostingRegressor con pérdida de Poisson, sobre todas las variables.
   mlp              Red neuronal MLP de scikit-learn (32-16) sobre las mismas variables, promediando varias semillas.
                    scikit-learn NO ofrece pérdida de Poisson en la red: se entrena sobre log(1 + conteo) con error
                    cuadrático, y se deshace la transformación. Es una limitación conocida (la comparación con el
                    boosting es justa en datos y variables, no en la función de pérdida).
+  arbol            un único árbol de decisión con criterio de Poisson (§3.N): responde a cuánto cuesta la legibilidad.
+                   Es el único que elige un hiperparámetro (max_depth), por validación cruzada POR BLOQUES dentro del
+                   entrenamiento; la asimetría está preregistrada a propósito.
   media            promedio de entrenamiento, constante.
   solo_distancia   regresión de Poisson con la distancia al centro de zona.
   solo_poblacion   regresión de Poisson con la población suavizada (≈ la dimensión 'demanda' del MCDA actual).
@@ -18,7 +21,7 @@ Todas devuelven conteos esperados > 0 (la desviación de Poisson lo exige).
 """
 
 import warnings
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 import numpy as np
 import pandas as pd
@@ -29,19 +32,27 @@ from sklearn.linear_model import PoissonRegressor
 from sklearn.neural_network import MLPRegressor
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
+from sklearn.tree import DecisionTreeRegressor
 
 from src.ml.features import CATEGORIAS
 from src.ml.osm_context import CONTEXTO
 
 MIN_ESPERADO = 1e-3
 BASELINES = ("media", "solo_distancia", "solo_poblacion", "solo_densidad")
-CANDIDATOS = ("boosting", "mlp")
+CANDIDATOS = ("boosting", "mlp", "arbol")
 TODOS = BASELINES + CANDIDATOS
 # Solo con el contexto de la fase 1b (edificios, alojamiento, transporte, industria):
 #   solo_edificios  línea base: regresión de Poisson con la densidad de edificios (proxy de superficie construida).
 #   boosting_poi    el mismo boosting SIN las variables de contexto: permite medir si el contexto aporta algo.
 OPCIONALES = ("solo_edificios", "boosting_poi")
 MLP_SEMILLAS = 3
+# Árbol (§3.N): rejilla y hoja mínima preregistradas. La hoja mínima iguala a la del boosting a propósito.
+PROFUNDIDADES = (2, 3, 4, 5, 6, 8)
+MIN_HOJA_ARBOL = 20
+PLIEGUES_INTERNOS = 5
+# Sin etiquetas de bloque no hay CV espacial posible, y una CV al azar elegiría un árbol demasiado profundo (celdas
+# vecinas a ambos lados de la partición). Se fija la profundidad del boosting en vez de inventar otro criterio.
+PROFUNDIDAD_SIN_BLOQUES = 3
 _PREFIJOS_CONTEXTO = tuple(f"{c}_" for c in CONTEXTO)
 
 
@@ -123,12 +134,63 @@ def _mlp(Xa: pd.DataFrame, y, Xb: pd.DataFrame, seed: int) -> np.ndarray:
     return np.mean(predicciones, axis=0)
 
 
-def fit_predict(nombre: str, X_train: pd.DataFrame, y_train, X_test: pd.DataFrame, seed: int = 0) -> np.ndarray:
+def _ajustar_arbol(X: pd.DataFrame, y: np.ndarray, profundidad: int, seed: int) -> DecisionTreeRegressor:
+    # Sin imputador: scikit-learn 1.9.0 trata los NaN de forma nativa también con criterion="poisson" (comprobado).
+    modelo = DecisionTreeRegressor(
+        criterion="poisson", min_samples_leaf=MIN_HOJA_ARBOL, max_depth=profundidad, random_state=seed
+    )
+    return modelo.fit(X, y)
+
+
+def _profundidad_por_bloques(X: pd.DataFrame, y: np.ndarray, bloques: np.ndarray, seed: int) -> int:
+    """Profundidad con menor desviación de Poisson en una CV por bloques que solo recibe filas de ENTRENAMIENTO.
+
+    La desviación se promedia por celda sobre todas las predicciones fuera de pliegue (no la media de las medias de
+    pliegue, que daría más peso a los bloques con menos celdas). En empate gana la menos profunda, la más legible."""
+    from src.ml import validation  # import tardío: validation importa este módulo
+
+    n_pliegues = min(PLIEGUES_INTERNOS, len(np.unique(bloques)))
+    pliegues = validation.assign_folds(bloques, n_pliegues, np.random.default_rng(seed))
+    desviaciones = []
+    for profundidad in PROFUNDIDADES:
+        pred = np.empty(len(y))
+        for f in range(n_pliegues):
+            fuera = pliegues == f
+            pred[fuera] = _ajustar_arbol(X[~fuera], y[~fuera], profundidad, seed).predict(X[fuera])
+        desviaciones.append(validation.poisson_deviance(y, pred).mean())
+    return PROFUNDIDADES[int(np.argmin(desviaciones))]
+
+
+def _arbol(Xa: pd.DataFrame, y: np.ndarray, Xb: pd.DataFrame, seed: int, bloques, info: Optional[dict]) -> np.ndarray:
+    con_cv = bloques is not None and len(np.unique(bloques)) > 1
+    profundidad = _profundidad_por_bloques(Xa, y, np.asarray(bloques), seed) if con_cv else PROFUNDIDAD_SIN_BLOQUES
+    modelo = _ajustar_arbol(Xa, y, profundidad, seed)
+    if info is not None:
+        # `profundidad_real` puede quedar por debajo de la pedida: la hoja mínima corta antes que max_depth.
+        info.update(profundidad=profundidad, profundidad_real=int(modelo.get_depth()), cv_interna=con_cv)
+    return modelo.predict(Xb)
+
+
+def fit_predict(
+    nombre: str,
+    X_train: pd.DataFrame,
+    y_train,
+    X_test: pd.DataFrame,
+    seed: int = 0,
+    bloques: Optional[np.ndarray] = None,
+    info: Optional[dict] = None,
+) -> np.ndarray:
     """Ajusta el modelo `nombre` con el conjunto de entrenamiento y devuelve el conteo esperado (> 0) de cada fila de
     `X_test`. Determinista para una semilla.
 
     Las variables que en el entrenamiento son TODO NaN (por ejemplo, la accesibilidad cuando la base no tiene datos de
-    rutas) se descartan: no aportan nada y el boosting falla al discretizarlas."""
+    rutas) se descartan: no aportan nada y el boosting falla al discretizarlas.
+
+    Solo el árbol usa los dos últimos argumentos:
+      bloques  etiqueta de bloque espacial de cada fila de `X_train`, para su CV interna de profundidad. Sin ellas (o
+               con un único bloque) NO hay CV: usa PROFUNDIDAD_SIN_BLOQUES y lo declara en `info`.
+      info     diccionario que se rellena con `profundidad`, `profundidad_real` y `cv_interna`. Es una vía de salida
+               aparte para no cambiar lo que devuelve la función."""
     vacias = X_train.columns[X_train.isna().all()]
     if len(vacias):
         X_train, X_test = X_train.drop(columns=vacias), X_test.drop(columns=vacias, errors="ignore")
@@ -146,6 +208,8 @@ def fit_predict(nombre: str, X_train: pd.DataFrame, y_train, X_test: pd.DataFram
         esperado = _boosting(columnas_de(nombre, X_train), y, columnas_de(nombre, X_test), seed)
     elif nombre == "mlp":
         esperado = _mlp(X_train, y, X_test, seed)
+    elif nombre == "arbol":
+        esperado = _arbol(X_train, y, X_test, seed, bloques, info)
     else:
         raise ValueError(f"Modelo desconocido: {nombre!r}. Disponibles: {list(TODOS + OPCIONALES)}")
     return np.clip(np.asarray(esperado, dtype=float), MIN_ESPERADO, None)
