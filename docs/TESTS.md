@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**69 archivos · 1512 funciones de test · 1793 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**69 archivos · 1516 funciones de test · 1802 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -46,7 +46,7 @@
 | [`tests/test_medallion.py`](#teststest_medallionpy) | 20 | 20 |
 | [`tests/test_merge_legacy_data.py`](#teststest_merge_legacy_datapy) | 1 | 1 |
 | [`tests/test_migrations.py`](#teststest_migrationspy) | 18 | 18 |
-| [`tests/test_ml_arbol.py`](#teststest_ml_arbolpy) | 17 | 18 |
+| [`tests/test_ml_arbol.py`](#teststest_ml_arbolpy) | 21 | 27 |
 | [`tests/test_ml_coast.py`](#teststest_ml_coastpy) | 14 | 14 |
 | [`tests/test_ml_context.py`](#teststest_ml_contextpy) | 37 | 39+ |
 | [`tests/test_ml_grid.py`](#teststest_ml_gridpy) | 19 | 22 |
@@ -1138,6 +1138,10 @@
 - `test_run_target_usa_el_nivel_corregido_salvo_en_el_descriptivo_del_contexto` — Los tres candidatos van al 98,33 % y «¿aporta el contexto?», que no entra en la multiplicidad, al 95 %.
 - `test_una_pasada_de_prueba_no_escribe_el_resultado_oficial` — Sin paquete, o con un solo objetivo, no se toca el archivo oficial; --salida permite guardar en otro sitio.
 - `test_la_ejecucion_oficial_rechaza_antes_de_entrenar_un_paquete_que_no_declara_ors` ×2 — Un paquete anterior al filtro (sin la clave) o exportado de una base sin fuente pasa verify_bundle, así que la ejecución oficial lo rechaza por el manifiesto y sin llegar a mostrar ninguna cifra.
+- `test_un_paquete_sin_ninguna_fila_de_ors_no_declara_ors_y_la_ejecucion_oficial_para` ×3 — Regresión de code-review: bastaba con que existiera `data_source` para declarar `ors`; el paquete salía sin rutas, pasaba la puerta y el resultado oficial se escribía con un modelo que nunca vio un tiempo de viaje.
+- `test_la_puerta_no_se_fia_de_un_manifiesto_que_declara_ors_sin_tiempos_de_viaje` — Un paquete exportado con la versión que tenía el fallo declara `ors` estando vacío: la puerta mira los datos.
+- `test_pedir_a_mano_la_ruta_oficial_exige_las_condiciones_del_protocolo` ×4 — Regresión de code-review: `--target food_drink --salida <oficial>` pisaba el resultado de dos objetivos con uno de uno solo y salía con 0.
+- `test_el_conjunto_reenvia_los_bloques_para_que_el_arbol_sea_el_validado` — Regresión de code-review: sin reenviar `bloques`, cada árbol del conjunto caía en la profundidad 3 fija en vez de la elegida por la CV interna.
 
 ## `tests/test_ml_coast.py`
 

@@ -216,16 +216,27 @@ def fit_predict(
 
 
 def fit_predict_ensemble(
-    nombre: str, X_train: pd.DataFrame, y_train, X_test: pd.DataFrame, n: int = 10, seed: int = 0
+    nombre: str,
+    X_train: pd.DataFrame,
+    y_train,
+    X_test: pd.DataFrame,
+    n: int = 10,
+    seed: int = 0,
+    bloques: Optional[np.ndarray] = None,
 ) -> Dict[str, np.ndarray]:
     """Conjunto de `n` modelos entrenados sobre remuestreos bootstrap del entrenamiento (con semillas distintas).
-    Devuelve el esperado medio y su dispersión: la incertidumbre que verá el usuario como intervalo de la 'brecha'."""
+    Devuelve el esperado medio y su dispersión: la incertidumbre que verá el usuario como intervalo de la 'brecha'.
+
+    `bloques` (uno por fila de `X_train`) se remuestrea con las filas: sin él el árbol del conjunto no haría su CV de
+    profundidad y el modelo publicado no sería el validado. Las filas repetidas comparten bloque, así que la CV interna
+    nunca las reparte entre ajuste y evaluación."""
     rng = np.random.default_rng(seed)
     y = np.asarray(y_train, dtype=float)
     preds = []
     for k in range(n):
         idx = rng.integers(0, len(X_train), len(X_train))
-        preds.append(fit_predict(nombre, X_train.iloc[idx], y[idx], X_test, seed=seed + k))
+        muestra = None if bloques is None else np.asarray(bloques)[idx]
+        preds.append(fit_predict(nombre, X_train.iloc[idx], y[idx], X_test, seed=seed + k, bloques=muestra))
     preds = np.stack(preds)
     return {
         "esperado": preds.mean(axis=0),

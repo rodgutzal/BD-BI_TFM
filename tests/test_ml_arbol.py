@@ -305,9 +305,8 @@ def test_exportar_una_base_sin_columna_de_fuente_no_deja_las_rutas_vacias(tmp_pa
 # ---- herramienta y JSON de agregados -----------------------------------------------------------------------------
 
 
-@pytest.fixture
-def paquete(tmp_path):
-    """Paquete sintético con contexto, que es la entrada que exige el protocolo."""
+def _crear_paquete(tmp_path, fuentes=("ors", "tomtom"), con_contexto=True):
+    """Paquete sintético; con sus valores por defecto es la entrada que exige el protocolo."""
     rng = np.random.default_rng(0)
     db = tmp_path / "mobility.db"
     con = sqlite3.connect(db)
@@ -323,11 +322,21 @@ def paquete(tmp_path):
     con.execute(
         "CREATE TABLE route_measurements (origin TEXT, destination TEXT, travel_time_min REAL, data_source TEXT)"
     )
+    zonas = list(LOCATIONS)
+    con.executemany(
+        "INSERT INTO route_measurements VALUES (?,?,?,?)",
+        [(o, d, 8.0 + i, f) for i, (o, d) in enumerate(zip(zonas, zonas[1:])) for f in fuentes],
+    )
     con.commit()
     con.close()
     out = tmp_path / "ml_inputs.sqlite"
-    inputs_bundle.export_bundle(db, out, pd.DataFrame(contexto))
+    inputs_bundle.export_bundle(db, out, pd.DataFrame(contexto) if con_contexto else None)
     return out
+
+
+@pytest.fixture
+def paquete(tmp_path):
+    return _crear_paquete(tmp_path)
 
 
 _RAPIDO = ["--repeats", "2", "--folds", "3", "--boot", "40"]
@@ -421,3 +430,80 @@ def test_la_ejecucion_oficial_rechaza_antes_de_entrenar_un_paquete_que_no_declar
     prueba = tmp_path / "prueba.json"
     assert vlm.main(["--db", str(paquete), "--target", "food_drink", "--salida", str(prueba), *_RAPIDO]) == 0
     assert json.loads(prueba.read_text(encoding="utf-8"))["fuente_de_las_rutas"] != "ors"
+
+
+@pytest.mark.parametrize("fuentes", [("tomtom",), ("unknown",), ("tomtom", "unknown")])
+def test_un_paquete_sin_ninguna_fila_de_ors_no_declara_ors_y_la_ejecucion_oficial_para(
+    tmp_path, resultado_por_defecto, monkeypatch, capsys, fuentes
+):
+    """Regresión de code-review: bastaba con que existiera `data_source` para declarar `ors`; el paquete salía sin
+    rutas, pasaba la puerta y el resultado oficial se escribía con un modelo que nunca vio un tiempo de viaje."""
+    paquete = _crear_paquete(tmp_path, fuentes=fuentes)
+    assert inputs_bundle._leer(paquete, "SELECT * FROM route_measurements").empty
+    assert inputs_bundle.verify_bundle(paquete) == []
+    assert inputs_bundle.read_manifest(paquete)["rutas.fuente"] == "sin_declarar"
+    monkeypatch.setattr(validation, "evaluate", lambda *a, **k: pytest.fail("no debe entrenar"))
+    assert vlm.main(["--db", str(paquete), *_RAPIDO]) == 1
+    assert "no hay ningún tiempo de viaje" in capsys.readouterr().out and not resultado_por_defecto.exists()
+
+
+def test_la_puerta_no_se_fia_de_un_manifiesto_que_declara_ors_sin_tiempos_de_viaje(tmp_path, monkeypatch, capsys):
+    """Un paquete exportado con la versión que tenía el fallo declara `ors` estando vacío: la puerta mira los datos."""
+    paquete = _crear_paquete(tmp_path, fuentes=("tomtom",))
+    con = sqlite3.connect(paquete)
+    con.execute("UPDATE manifest SET valor = 'ors' WHERE clave = 'rutas.fuente'")
+    con.commit()
+    con.close()
+    monkeypatch.setattr(validation, "evaluate", lambda *a, **k: pytest.fail("no debe entrenar"))
+    assert vlm.main(["--db", str(paquete), *_RAPIDO]) == 1
+    assert "no hay ningún tiempo de viaje" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("caso", ["un_objetivo", "sin_contexto", "contexto_de_directorio", "base_viva"])
+def test_pedir_a_mano_la_ruta_oficial_exige_las_condiciones_del_protocolo(
+    tmp_path, resultado_por_defecto, monkeypatch, capsys, caso
+):
+    """Regresión de code-review: `--target food_drink --salida <oficial>` pisaba el resultado de dos objetivos con uno
+    de uno solo y salía con 0."""
+    paquete = _crear_paquete(tmp_path, con_contexto=caso != "sin_contexto")
+    directorio = tmp_path / "ctx"
+    directorio.mkdir()
+    edificio = {"type": "node", "lat": 35.9, "lon": 14.48, "tags": {"building": "y"}}
+    (directorio / "edificios_0.json").write_text(
+        json.dumps({"tema": "edificios", "elements": [edificio]}), encoding="utf-8"
+    )
+    extra = {"un_objetivo": ["--target", "food_drink"], "contexto_de_directorio": ["--contexto", str(directorio)]}
+    db = tmp_path / "mobility.db" if caso == "base_viva" else paquete
+    resultado_por_defecto.parent.mkdir(parents=True)
+    resultado_por_defecto.write_text("resultado previo", encoding="utf-8")
+    monkeypatch.setattr(validation, "evaluate", lambda *a, **k: pytest.fail("no debe entrenar"))
+    argumentos = ["--db", str(db), "--salida", str(resultado_por_defecto), *extra.get(caso, []), *_RAPIDO]
+    assert vlm.main(argumentos) == 1
+    motivo = {
+        "un_objetivo": "hacen falta los dos objetivos",
+        "sin_contexto": "hace falta el contexto",
+        "contexto_de_directorio": "hace falta el contexto",
+        "base_viva": "no es un paquete verificado",
+    }[caso]
+    salida = capsys.readouterr().out
+    assert "no es la ejecución del protocolo" in salida and motivo in salida
+    assert resultado_por_defecto.read_text(encoding="utf-8") == "resultado previo"
+
+
+def test_el_conjunto_reenvia_los_bloques_para_que_el_arbol_sea_el_validado():
+    """Regresión de code-review: sin reenviar `bloques`, cada árbol del conjunto caía en la profundidad 3 fija en vez
+    de la elegida por la CV interna."""
+    X, y = _datos()
+    f, c = validation.positions(X.index)
+    bloques = validation.block_labels(f, c)
+    rng = np.random.default_rng(5)
+    esperadas, profundidades = [], set()
+    for k in range(3):
+        idx = rng.integers(0, len(X), len(X))
+        info = {}
+        pred = models.fit_predict("arbol", X.iloc[idx], y[idx], X, seed=5 + k, bloques=bloques[idx], info=info)
+        esperadas.append(pred)
+        profundidades.add(info["profundidad"])
+    conjunto = models.fit_predict_ensemble("arbol", X, y, X, n=3, seed=5, bloques=bloques)
+    np.testing.assert_allclose(conjunto["esperado"], np.mean(esperadas, axis=0))
+    assert profundidades != {models.PROFUNDIDAD_SIN_BLOQUES}  # si no, el test pasaría también sin reenviarlos

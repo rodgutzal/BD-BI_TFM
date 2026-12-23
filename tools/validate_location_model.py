@@ -12,8 +12,9 @@ mejor que algo trivial.
 
 El resultado agregado se guarda en docs/RESULTADO_ARBOL_CONTRA_RED.json solo cuando la ejecución es la del protocolo en
 lo que la herramienta puede comprobar: paquete de entrada verificado, con su contexto y los dos objetivos. Con cualquier
-otra entrada no se escribe nada, salvo que se pida con --salida. Para escribir ese archivo el manifiesto del paquete
-tiene que declarar que las rutas son solo de ORS; si no, la herramienta sale con error ANTES de entrenar.
+otra entrada no se escribe nada, salvo que se pida con --salida a otro archivo. Para escribir ese archivo, también si su
+ruta se pide a mano, hacen falta además que el manifiesto declare rutas solo de ORS y que haya tiempos de viaje; si no se
+cumple algo de esto, la herramienta sale con error ANTES de entrenar.
 
 Además calcula la BRECHA DE OFERTA fuera de muestra (esperado − observado: cada celda se predice con un modelo que no
 vio su bloque) y la contrasta con Foursquare, una fuente independiente:
@@ -159,6 +160,29 @@ def run_target(
 def zona_mas_cercana(fila, col) -> str:
     lat, lon = grid.cell_center(fila, col)
     return min(LOCATIONS, key=lambda z: grid.haversine_m(LOCATIONS[z].latitude, LOCATIONS[z].longitude, lat, lon))
+
+
+def faltas_para_el_resultado_oficial(args, con_contexto: bool, zonas: pd.DataFrame) -> list:
+    """Qué impide escribir el resultado oficial (§3.N); lista vacía si nada.
+
+    Los tiempos de viaje se miran en los datos además de en el manifiesto: si no hay ninguno, `fit_predict` descarta la
+    accesibilidad por ser toda NaN y el modelo correría sin una variable preregistrada sin avisar."""
+    es_paquete = inputs_bundle.is_bundle(args.db)
+    manifiesto = inputs_bundle.read_manifest(args.db) if es_paquete else {}
+    condiciones = (
+        (es_paquete, "la entrada no es un paquete verificado"),
+        (
+            con_contexto and not args.contexto,
+            "hace falta el contexto de OSM que lleva el propio paquete (sin --contexto)",
+        ),
+        (args.target == "all", "hacen falta los dos objetivos (sin --target)"),
+        (
+            manifiesto.get(inputs_bundle.CLAVE_FUENTE_RUTAS) == inputs_bundle.FUENTE_ORS,
+            "el manifiesto no declara rutas solo de ORS (vuelve a exportar con tools/export_ml_inputs.py)",
+        ),
+        (zonas["tiempo_viaje_prom"].notna().any(), "no hay ningún tiempo de viaje: la accesibilidad quedaría vacía"),
+    )
+    return [falta for cumple, falta in condiciones if not cumple]
 
 
 def porcentaje(nivel: float) -> str:
@@ -365,16 +389,12 @@ def main(argv=None) -> int:
     # Una pasada de prueba no debe pisar el resultado oficial: el destino por defecto exige la entrada del protocolo.
     if destino is None and inputs_bundle.is_bundle(args.db) and con_contexto and not args.contexto:
         destino = RESULTADO_POR_DEFECTO if args.target == "all" else None
-    # El resultado oficial afirma que no hay TomTom: se exige que el paquete lo declare, también si la ruta oficial se
-    # pide a mano con --salida.
+    # Las condiciones se exigen también si la ruta oficial se pide a mano: si no, una pasada parcial la pisaría.
     if destino and destino.resolve() == RESULTADO_POR_DEFECTO.resolve():
-        es_paquete = inputs_bundle.is_bundle(args.db)
-        manifiesto = inputs_bundle.read_manifest(args.db) if es_paquete else {}
-        if manifiesto.get(inputs_bundle.CLAVE_FUENTE_RUTAS) != inputs_bundle.FUENTE_ORS:
-            print(
-                "No se ejecuta: el manifiesto de la entrada no declara rutas solo de ORS. Vuelve a exportar el paquete "
-                "con tools/export_ml_inputs.py, o usa --salida con otro archivo para una pasada de prueba."
-            )
+        faltas = faltas_para_el_resultado_oficial(args, con_contexto, zonas)
+        if faltas:
+            print("No se ejecuta, esto no es la ejecución del protocolo:\n  " + "\n  ".join(faltas))
+            print("Para una pasada de prueba, usa --salida con otro archivo.")
             return 1
     objetivos = {}
     for clave in (TARGETS if args.target == "all" else (args.target,)):

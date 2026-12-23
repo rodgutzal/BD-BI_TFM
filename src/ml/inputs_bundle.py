@@ -121,7 +121,9 @@ def export_bundle(
                 # abajo y el paquete saldría con las rutas vacías sin avisar.
                 filtro = data_access.filtro_ors(db_path)
                 tablas[nombre] = _leer(db_path, sql.format(filtro=filtro))
-                if filtro:  # solo se declara ORS si el filtro se aplicó de verdad y la lectura no falló
+                # Que exista la columna no basta: con todas las rutas en `tomtom` o `unknown` la tabla queda vacía,
+                # el modelo nunca vería un tiempo de viaje y el manifiesto afirmaría «solo ORS» (§3.N).
+                if filtro and tablas[nombre]["travel_time_min"].notna().any():
                     fuente_rutas = FUENTE_ORS
             else:
                 tablas[nombre] = _leer(db_path, sql)
