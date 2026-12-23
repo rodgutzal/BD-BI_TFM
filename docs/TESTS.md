@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**68 archivos · 1484 funciones de test · 1757 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**68 archivos · 1486 funciones de test · 1763 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -61,7 +61,7 @@
 | [`tests/test_operations_status.py`](#teststest_operations_statuspy) | 11 | 16 |
 | [`tests/test_ors_null_fields.py`](#teststest_ors_null_fieldspy) | 2 | 2 |
 | [`tests/test_poi_extraction.py`](#teststest_poi_extractionpy) | 23 | 23 |
-| [`tests/test_predictive_arbol_roc_auc.py`](#teststest_predictive_arbol_roc_aucpy) | 15 | 18 |
+| [`tests/test_predictive_arbol_roc_auc.py`](#teststest_predictive_arbol_roc_aucpy) | 17 | 24 |
 | [`tests/test_predictive_modeling_dashboard.py`](#teststest_predictive_modeling_dashboardpy) | 13 | 13 |
 | [`tests/test_predictive_modeling_ondemand.py`](#teststest_predictive_modeling_ondemandpy) | 6 | 6 |
 | [`tests/test_query_measurements_polyline.py`](#teststest_query_measurements_polylinepy) | 8 | 8 |
@@ -1620,7 +1620,9 @@
 
 - `test_las_cajas_del_arbol_no_se_tocan` ×4 — En ninguna fila del árbol se solapan dos cajas, a ninguna de las profundidades del deslizador.
 - `test_el_tamano_se_deriva_de_la_profundidad_y_no_es_el_fijo_de_antes` — Ni la figura ni la letra son constantes: cambian con la profundidad que se muestra.
-- `test_a_profundidad_por_defecto_la_letra_final_llega_al_minimo_legible` — Con los 3 niveles por defecto la letra final, a 1402 px de contenedor, llega a TEXTO_MIN_PX.
+- `test_la_profundidad_inicial_se_lee_en_una_ventana_de_portatil` — El valor con que se abre el deslizador da letra >= TEXTO_MIN_PX en un contenedor de 862 px (ventana de 1366).
+- `test_la_imagen_servida_es_la_que_dice_el_pie` — El ancho que el pie da para la imagen es el servido (tope de st.image), no el de la figura a escala 1.
+- `test_un_auc_no_exactamente_uno_nunca_se_muestra_como_1_000` ×5 — `_formatear_auc` añade decimales en vez de redondear a «1.000» un AUC que no es 1.
 - `test_la_letra_informada_coincide_con_la_imagen_que_sube_streamlit` — La letra final que se calcula coincide con la medida sobre el PNG que genera `st.pyplot` (dpi 200, recorte).
 - `test_el_arbol_usa_el_fondo_oscuro_de_la_app_y_trazos_claros` — Fondo de figura y de ejes oscuros (el del tema de Streamlit) y flechas y True/False claros.
 - `test_el_pie_dice_que_es_uno_de_n_y_que_la_vista_esta_recortada` — El pie dice que es el primero de los N árboles, que el RF no tiene max_depth y que la vista está recortada.

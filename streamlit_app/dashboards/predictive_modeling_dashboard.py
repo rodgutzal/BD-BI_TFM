@@ -241,6 +241,13 @@ _FUENTE_PRUEBA_ARBOL = 10.0
 # st.pyplot guarda con dpi 200 y recorte al contenido (bbox_inches="tight", pad 0,1 pulgadas por lado).
 _PAD_PYPLOT_IN = 0.2
 PNG_DPI_ARBOL = 200
+try:  # el tope con que st.image reduce las imágenes anchas (2 x 730 px); si Streamlit lo mueve, se usa el valor medido
+    from streamlit.elements.lib.image_utils import MAXIMUM_CONTENT_WIDTH as ANCHO_MAX_IMAGEN_STREAMLIT
+except ImportError:  # pragma: no cover
+    ANCHO_MAX_IMAGEN_STREAMLIT = 1460
+# Profundidad con que se abre el deslizador: 2 niveles se leen (>= TEXTO_MIN_PX) desde ~430 px de contenedor, es decir
+# en cualquier ventana; con 3 hacen falta ~1200 px y un portátil de 1366 px (contenedor ~860) no llegaba.
+PROFUNDIDAD_ARBOL_INICIAL = 2
 
 
 def _envolver_nombre(nombre: str, ancho: int = ANCHO_NOMBRE_ARBOL) -> str:
@@ -348,7 +355,9 @@ def _plot_tree_figure(rf_model, feature_names: list[str], max_depth_view: int):
     info = {
         "figsize": tuple(fig.get_size_inches()),
         "fontsize": fontsize,
-        "imagen_px": imagen_px,  # ancho de la imagen que se muestra, a escala 1
+        "imagen_px": imagen_px,  # ancho de la figura a escala 1 (base del cálculo de la letra)
+        # Ancho de la imagen que sirve st.image: Streamlit reduce lo que pasa de MAXIMUM_CONTENT_WIDTH.
+        "imagen_servida_px": min(imagen_px * PNG_DPI_ARBOL / DPI_ARBOL, ANCHO_MAX_IMAGEN_STREAMLIT),
         "texto_px": texto_nativo_px,  # letra a escala 1
         "png_ancho_px": imagen_px * PNG_DPI_ARBOL / DPI_ARBOL,  # ancho del PNG a tamaño natural (dpi de st.pyplot)
         "texto_en_contenedor": lambda contenedor_px: texto_nativo_px * contenedor_px / imagen_px,
@@ -385,6 +394,21 @@ def _figura_roc(y_test, curvas: list[tuple[str, np.ndarray]]) -> go.Figure:
     return fig
 
 
+def _formatear_auc(valor: float) -> str:
+    """AUC con 3 decimales, pero nunca «1.000» para un valor que no es exactamente 1.
+
+    ≈0,9996 se redondeaba a 1.000, y un AUC presentado como perfecto invita a creer que el modelo lo es, justo lo
+    contrario de lo que explica el aviso de esta pantalla. Si el redondeo llegaría a 1, se añaden decimales hasta que
+    deje de hacerlo (con un tope: por debajo de 1e-12 de 1 es 1 a efectos prácticos).
+    """
+    texto = f"{valor:.3f}"
+    decimales = 3
+    while valor < 1 and float(texto) >= 1 and decimales < 12:
+        decimales += 1
+        texto = f"{valor:.{decimales}f}"
+    return texto
+
+
 def _texto_dos_auc(n_train: int, n_test: int) -> str:
     """Aclara que los dos AUC de la pantalla son medidas distintas del mismo modelo.
 
@@ -417,8 +441,8 @@ def _texto_arbol(n_arboles: int, max_depth_rf, info: dict, max_depth_view: int) 
         "**Cómo leer una caja:** la regla (cumple → izquierda, «True»; no cumple → derecha), el % de las muestras de "
         "entrenamiento de este árbol que llegan a ella, la proporción `[Normal, Alta demora]` de esas muestras y la clase "
         "mayoritaria (`Normal` = «Movilidad normal»). El color es la clase y su intensidad, la pureza.\n\n"
-        f"**Tamaño de la letra (medido):** la imagen se dibuja a {info['imagen_px']:,.0f} px de ancho y el navegador la "
-        f"ajusta al contenedor. Con {max_depth_view} niveles la letra mide ≈{info['texto_en_contenedor'](1400):.0f} px a "
+        f"**Tamaño de la letra (medido):** la imagen se sirve a {info['imagen_servida_px']:,.0f} px de ancho y el "
+        f"navegador la ajusta al contenedor. Con {max_depth_view} niveles la letra mide ≈{info['texto_en_contenedor'](1400):.0f} px a "
         f"1400 px de contenedor. **Con {max_depth_view} niveles el texto se lee (≥{TEXTO_MIN_PX} px) si el contenedor "
         f"mide al menos ≈{info['contenedor_minimo_px']:,.0f} px de ancho.** En uno más estrecho el navegador reduce la "
         "imagen y la letra con ella: ensancha la ventana o descarga el PNG, que va a tamaño completo "
@@ -464,7 +488,7 @@ def render_classification(d: pd.DataFrame) -> None:
     c2.metric("Balanced Accuracy — RF", f"{m_rf['Balanced Accuracy']:.1%}")
     c3.metric(
         f"AUC — RF (CV temporal {N_PLIEGUES_CV} pliegues)",
-        f"{res['cv_auc']:.3f}",
+        _formatear_auc(res["cv_auc"]),
         help=(
             f"max_features óptimo: {res['best_max_features']}. Media del AUC en los {N_PLIEGUES_CV} pliegues de "
             "TimeSeriesSplit dentro del entrenamiento; no usa el test (el AUC de la curva ROC sí)."
@@ -487,7 +511,7 @@ def render_classification(d: pd.DataFrame) -> None:
         st.plotly_chart(fig, width="stretch")
         st.caption(
             f"AUC en el test ({res['n_test']:,} filas, sin validación cruzada): "
-            f"Random Forest **{m_rf['AUC']:.3f}** · Regresión logística **{m_logit['AUC']:.3f}**."
+            f"Random Forest **{_formatear_auc(m_rf['AUC'])}** · Regresión logística **{_formatear_auc(m_logit['AUC'])}**."
         )
 
     with col_imp:
@@ -519,7 +543,7 @@ def render_classification(d: pd.DataFrame) -> None:
             "Profundidad a mostrar",
             2,
             5,
-            3,
+            PROFUNDIDAD_ARBOL_INICIAL,
             key="pm_tree_depth",
             help="Solo limita lo que se dibuja; el árbol entrenado internamente es más profundo.",
         )

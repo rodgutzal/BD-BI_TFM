@@ -90,13 +90,39 @@ def test_el_tamano_se_deriva_de_la_profundidad_y_no_es_el_fijo_de_antes(bosque):
     assert letras == sorted(letras, reverse=True) and len(set(letras)) == 4
 
 
-def test_a_profundidad_por_defecto_la_letra_final_llega_al_minimo_legible(bosque):
-    """Con los 3 niveles por defecto la letra final, a 1402 px de contenedor, llega a TEXTO_MIN_PX.
+def test_la_profundidad_inicial_se_lee_en_una_ventana_de_portatil(bosque):
+    """El valor con que se abre el deslizador da letra >= TEXTO_MIN_PX en un contenedor de 862 px (ventana de 1366).
 
-    Era de 8,9 px (medido en la app). Es la cota que importa: por debajo, el texto del árbol no se lee.
+    Con 3 niveles la letra salía a 7,3 px en esa ventana (medido en la app): lo que se ve nada más abrir debe
+    leerse en cualquier ventana, y quien quiera más profundidad la pide y, si no cabe, descarga el PNG.
     """
-    _, info = pm._plot_tree_figure(bosque, NOMBRES, 3)
-    assert info["texto_en_contenedor"](1402) >= pm.TEXTO_MIN_PX
+    assert pm.PROFUNDIDAD_ARBOL_INICIAL == 2
+    _, info = pm._plot_tree_figure(bosque, NOMBRES, pm.PROFUNDIDAD_ARBOL_INICIAL)
+    assert info["texto_en_contenedor"](862) >= pm.TEXTO_MIN_PX
+
+
+def test_la_imagen_servida_es_la_que_dice_el_pie(bosque):
+    """El ancho que el pie da para la imagen es el servido (tope de st.image), no el de la figura a escala 1.
+
+    El pie decía 1.420 px y la imagen real medía 1.460: un número en pantalla que no era el entregado.
+    """
+    fig, info = pm._plot_tree_figure(bosque, NOMBRES, 3)
+    assert info["imagen_servida_px"] == min(info["png_ancho_px"], pm.ANCHO_MAX_IMAGEN_STREAMLIT)
+    texto = pm._texto_arbol(len(bosque.estimators_), bosque.max_depth, info, 3)
+    assert f"se sirve a {info['imagen_servida_px']:,.0f} px" in texto
+
+
+@pytest.mark.parametrize(
+    "valor, esperado",
+    [(0.9996, "0.9996"), (0.99999961, "0.9999996"), (0.9934, "0.993"), (1.0, "1.000"), (0.5, "0.500")],
+)
+def test_un_auc_no_exactamente_uno_nunca_se_muestra_como_1_000(valor, esperado):
+    """`_formatear_auc` añade decimales en vez de redondear a «1.000» un AUC que no es 1.
+
+    La tarjeta mostraba 1.000 para ≈0,9996: un AUC «perfecto» que invita a creer que el modelo lo es. Solo un 1 exacto
+    sale como 1.000.
+    """
+    assert pm._formatear_auc(valor) == esperado
 
 
 def test_la_letra_informada_coincide_con_la_imagen_que_sube_streamlit(bosque):
@@ -153,6 +179,7 @@ def test_el_pie_no_afirma_que_no_hay_limite_si_el_bosque_si_lo_tiene():
         "hojas_reales": 9,
         "imagen_px": 1420,
         "png_ancho_px": 2840,
+        "imagen_servida_px": 1460,
         "texto_px": 9.0,
         "contenedor_minimo_px": 1000,
     }
@@ -253,6 +280,7 @@ def test_la_pantalla_de_clasificacion_muestra_las_aclaraciones_y_el_auc_del_test
     tarjeta = [m for m in at.metric if m.label.startswith("AUC — RF")][0]
     assert f"CV temporal {pm.N_PLIEGUES_CV} pliegues" in tarjeta.label
     assert "no usa el test" in tarjeta.help
+    assert at.slider(key="pm_tree_depth").value == pm.PROFUNDIDAD_ARBOL_INICIAL
 
 
 # --------------------------------------------------------------------------
@@ -260,11 +288,20 @@ def test_la_pantalla_de_clasificacion_muestra_las_aclaraciones_y_el_auc_del_test
 # --------------------------------------------------------------------------
 
 
+@pytest.fixture
+def sin_estadistica(monkeypatch):
+    """Vacía la pestaña de pruebas estadísticas: estos tests miran otra cosa y esa pestaña lanzaba ~10 avisos de
+    statsmodels (adfuller, kpss) que no vienen de lo que se prueba aquí."""
+    from streamlit_app.dashboards import analyst_dashboard as ad
+
+    monkeypatch.setattr(ad, "render_statistical_tests", lambda: None)
+
+
 def _textos(at):
     return " ".join([e.value for e in at.info] + [c.value for c in at.caption] + [m.value for m in at.markdown])
 
 
-def test_el_aviso_manda_a_train_ensemble_models_y_no_a_train_models(entorno):  # noqa: F811
+def test_el_aviso_manda_a_train_ensemble_models_y_no_a_train_models(entorno, sin_estadistica):  # noqa: F811
     """Con `models/` vacío el aviso nombra `train_ensemble_models.py`, no `train_models.py`.
 
     `train_models.py` entrena el TravelTimePredictor (src/models/trained/), no los `*_ensemble.pkl` que esta tabla
@@ -279,7 +316,7 @@ def test_el_aviso_manda_a_train_ensemble_models_y_no_a_train_models(entorno):  #
     assert not re.search(r"(?<!ensemble_)train_models\.py", _textos(at))
 
 
-def test_la_pantalla_distingue_modelos_guardados_de_modelos_en_vivo(entorno):  # noqa: F811
+def test_la_pantalla_distingue_modelos_guardados_de_modelos_en_vivo(entorno, sin_estadistica):  # noqa: F811
     """La pantalla separa los `*_ensemble.pkl` del disco de los modelos en vivo (cache_resource, no se guardan).
 
     Antes «no hay modelos» y «❌ Not Trained» seguían igual tras entrenar los modelos de abajo: hablaban de cosas
