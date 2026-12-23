@@ -39,6 +39,7 @@ from sklearn.metrics import (
     r2_score,
     roc_auc_score,
     roc_curve,
+    silhouette_score,
 )
 from sklearn.model_selection import GridSearchCV, TimeSeriesSplit
 from sklearn.preprocessing import StandardScaler
@@ -537,6 +538,57 @@ def render_temporal(d: pd.DataFrame) -> None:
 # --------------------------------------------------------------------------
 
 
+CLUSTER_FEATS = ["distancia_media", "duracion_media", "velocidad_media", "pct_alta_demora"]
+# Nombre legible de cada variable, para rotular gráficas y construir las frases de interpretación.
+CLUSTER_ETIQUETAS = {
+    "distancia_media": "distancia media",
+    "duracion_media": "duración media",
+    "velocidad_media": "velocidad media",
+    "pct_alta_demora": "% de alta demora",
+}
+# Una carga es «relevante» si pesa al menos esto en el eje. Las cargas de una componente tienen
+# norma 1, así que con cuatro variables un reparto igual daría 0,5 a cada una; 0,3 es algo más de la
+# mitad de ese reparto: por debajo, la variable apenas mueve el eje y nombrarla confundiría.
+CARGA_RELEVANTE = 0.3
+# Dos cargas relevantes son de «magnitud parecida» si la mayor no pasa de 1,5 veces la menor.
+RAZON_PARECIDA = 1.5
+# Rango máximo de k que se evalúa en el codo y la silueta.
+MAX_K_EVALUADO = 10
+PALETA_CLUSTER = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b", "#e377c2", "#17becf"]
+
+
+def _silueta_por_k(Xs: np.ndarray, max_k: int) -> dict[int, float]:
+    """Silueta media para cada k en [2, max_k], con el mismo k-means (misma semilla y n_init) que
+    produce las etiquetas que se muestran, para que la curva y los grupos hablen de la misma partición.
+
+    La silueta no está definida para k=1 ni para k >= n (exige 2 <= etiquetas distintas <= n-1), así
+    que el rango válido es 2 <= k <= n-1. Si k-means colapsa a menos de dos grupos distintos (filas
+    idénticas) tampoco hay silueta: ese k se omite en lugar de fallar.
+    """
+    n = len(Xs)
+    siluetas: dict[int, float] = {}
+    for kk in range(2, min(max_k, n - 1) + 1):
+        etiquetas = KMeans(n_clusters=kk, n_init=25, random_state=42).fit(Xs).labels_
+        if 2 <= len(np.unique(etiquetas)) <= n - 1:
+            siluetas[kk] = float(silhouette_score(Xs, etiquetas))
+    return siluetas
+
+
+def _ajustar_pca(Xs: np.ndarray, feats: list[str]):
+    """Ajusta el PCA de dos componentes y devuelve (coords, varianza, cargas), o None si no se puede.
+
+    Se guarda el objeto ajustado (antes se tiraba tras transform) porque la varianza explicada y las
+    cargas son lo que permite decir qué significan PC1 y PC2. Hace falta al menos 2 muestras y 2
+    variables, y que los datos varíen: con todas las filas idénticas la varianza total es 0 y el
+    cociente por componente no existe.
+    """
+    if Xs.shape[0] < 2 or Xs.shape[1] < 2 or float(Xs.var(axis=0).sum()) <= 1e-12:
+        return None
+    pca = PCA(n_components=2, random_state=42).fit(Xs)
+    cargas = pd.DataFrame(pca.components_.T, index=feats, columns=["PC1", "PC2"])
+    return pca.transform(Xs), np.asarray(pca.explained_variance_ratio_), cargas
+
+
 @st.cache_data(show_spinner="Ejecutando k-means sobre corredores...")
 def _fit_clustering(d: pd.DataFrame, k: int):
     agg = (
@@ -553,21 +605,117 @@ def _fit_clustering(d: pd.DataFrame, k: int):
     )
     agg["ruta"] = agg["origin"] + " → " + agg["destination"]
 
-    feats = ["distancia_media", "duracion_media", "velocidad_media", "pct_alta_demora"]
+    feats = list(CLUSTER_FEATS)
+    vacio = {
+        "agg": agg,
+        "feats": feats,
+        "wss": [],
+        "max_k": 0,
+        "siluetas": {},
+        "varianza": None,
+        "cargas": None,
+        "agrupado": False,
+        "perfil_z": None,
+        "perfil_real": None,
+        "tamanos": None,
+        "motivo": None,
+    }
+    if len(agg) < 2:
+        return {**vacio, "motivo": f"hay {len(agg)} corredor(es); el clustering necesita al menos 2."}
+
     Xs = StandardScaler().fit_transform(agg[feats])
 
     wss = []
-    max_k = min(10, len(agg) - 1)
+    max_k = min(MAX_K_EVALUADO, len(agg) - 1)
     for kk in range(1, max_k + 1):
         wss.append(KMeans(n_clusters=kk, n_init=10, random_state=42).fit(Xs).inertia_)
+    res = {**vacio, "wss": wss, "max_k": max_k, "siluetas": _silueta_por_k(Xs, max_k)}
+
+    pca = _ajustar_pca(Xs, feats)
+    if pca is not None:
+        coords, res["varianza"], res["cargas"] = pca
+        agg["pc1"], agg["pc2"] = coords[:, 0], coords[:, 1]
+
+    if k > len(agg):
+        res["motivo"] = f"k={k} supera los {len(agg)} corredores disponibles: no se puede agrupar."
+        return res
 
     km = KMeans(n_clusters=k, n_init=25, random_state=42).fit(Xs)
     agg["cluster"] = km.labels_.astype(str)
+    z = pd.DataFrame(Xs, columns=feats).assign(cluster=agg["cluster"].to_numpy())
+    res["perfil_z"] = z.groupby("cluster")[feats].mean()
+    res["perfil_real"] = agg.groupby("cluster")[feats].mean()
+    res["tamanos"] = agg.groupby("cluster").size()
+    res["agrupado"] = True
+    return res
 
-    coords = PCA(n_components=2, random_state=42).fit_transform(Xs)
-    agg["pc1"], agg["pc2"] = coords[:, 0], coords[:, 1]
 
-    return {"agg": agg, "wss": wss, "max_k": max_k}
+def _interpretar_componente(nombre: str, cargas: pd.Series, varianza: float) -> str:
+    """Frase que describe un eje PCA, derivada de los signos y magnitudes de sus cargas.
+
+    No hay texto fijo sobre el significado del eje: con otros datos las cargas cambian y una frase
+    escrita a mano mentiría. Reglas, sobre las variables con |carga| >= CARGA_RELEVANTE:
+    todas del mismo signo -> el eje crece (o decrece) con todas a la vez; signos mezclados -> el eje
+    opone un grupo al otro. El signo global de un eje es arbitrario en PCA, por eso la frase habla de
+    qué va junto y qué se opone, nunca de «alto» o «bajo» en sentido absoluto.
+    """
+    relevantes = cargas[cargas.abs() >= CARGA_RELEVANTE]
+    etiqueta = lambda v: f"{CLUSTER_ETIQUETAS.get(v, v)} ({cargas[v]:+.2f})"  # noqa: E731
+    cabecera = f"**{nombre}** ({varianza:.1%} de la varianza): "
+    if relevantes.empty:
+        return cabecera + "ninguna variable pesa lo bastante como para nombrarla; el eje reparte su peso entre todas."
+    pos = [etiqueta(v) for v in relevantes.index if cargas[v] > 0]
+    neg = [etiqueta(v) for v in relevantes.index if cargas[v] < 0]
+    if pos and neg:
+        texto = f"opone {', '.join(pos)} a {', '.join(neg)}: cuando unas suben, las otras bajan."
+    else:
+        grupo = pos or neg
+        if len(relevantes) == len(cargas):
+            cuales = "las " + ("cuatro" if len(cargas) == 4 else str(len(cargas))) + " variables a la vez"
+        else:
+            cuales = "estas variables a la vez: " + ", ".join(grupo)
+        razon = relevantes.abs().max() / relevantes.abs().min()
+        peso = "con pesos parecidos" if razon <= RAZON_PARECIDA else "con pesos desiguales"
+        texto = f"crece con {cuales}, {peso}."
+        if len(relevantes) == len(cargas):
+            texto += " Cargas: " + ", ".join(etiqueta(v) for v in cargas.index) + "."
+    resto = [CLUSTER_ETIQUETAS.get(v, v) for v in cargas.index if v not in relevantes.index]
+    if resto:
+        texto += f" Apenas interviene: {', '.join(resto)}."
+    return cabecera + texto
+
+
+def _texto_varianza(varianza: np.ndarray) -> str:
+    """Cuánto de la dispersión de los corredores conserva el plano PC1-PC2, calculado."""
+    total = float(np.sum(varianza))
+    perdido = 1 - total
+    if total >= 0.9:
+        valor = "el plano 2D apenas pierde información"
+    elif total >= 0.7:
+        valor = "el plano 2D pierde una parte moderada de la información"
+    else:
+        valor = "el plano 2D pierde buena parte de la información: las distancias del gráfico engañan más"
+    return f"PC1 + PC2 explican el **{total:.1%}** de la varianza (se pierde un {perdido:.1%}): {valor}."
+
+
+def _texto_silueta(siluetas: dict[int, float], k: int) -> str:
+    """Compara el k elegido con el que maximiza la silueta, sin fingir que coinciden."""
+    if not siluetas:
+        return "La silueta no se puede calcular con tan pocos corredores (exige 2 ≤ k ≤ n−1)."
+    mejor = max(siluetas, key=siluetas.get)
+    base = f"La silueta es máxima en **k={mejor}** ({siluetas[mejor]:.3f})."
+    if k not in siluetas:
+        return base + f" Para el k elegido ({k}) la silueta no está definida (exige 2 ≤ k ≤ n−1)."
+    if k == mejor:
+        return base + " Coincide con el k elegido."
+    return (
+        base + f" El k elegido ({k}) tiene {siluetas[k]:.3f}. No coinciden: el codo y la silueta son dos criterios "
+        "distintos (compacidad frente a separación) y pueden discrepar; k se elige con ambos y con el sentido de los grupos."
+    )
+
+
+def _color_cluster(c: str) -> str:
+    return PALETA_CLUSTER[int(c) % len(PALETA_CLUSTER)]
 
 
 def render_clustering(d: pd.DataFrame) -> None:
@@ -576,21 +724,45 @@ def render_clustering(d: pd.DataFrame) -> None:
     k = st.slider("Número de clusters (k)", 2, 6, 3, key="pm_cluster_k")
     res = _fit_clustering(d, k)
     agg = res["agg"]
+    if res["motivo"]:
+        st.warning(f"No se puede agrupar: {res['motivo']}")
+    if res["max_k"] < 1:
+        return
 
-    col_elbow, col_scatter = st.columns(2)
-
+    # Fila 1: los dos criterios para elegir k, lado a lado.
+    col_elbow, col_sil = st.columns(2)
     with col_elbow:
         fig = go.Figure(go.Scatter(x=list(range(1, res["max_k"] + 1)), y=res["wss"], mode="lines+markers"))
         fig.add_vline(x=k, line_dash="dash", line_color="#d95f02")
         fig.update_layout(
-            title="Método del codo", xaxis_title="k", yaxis_title="WSS", template="plotly_dark", height=380
+            title="Método del codo", xaxis_title="k", yaxis_title="WSS", template="plotly_dark", height=340
         )
         st.plotly_chart(fig, width="stretch")
+    with col_sil:
+        if res["siluetas"]:
+            fig = go.Figure(go.Scatter(x=list(res["siluetas"]), y=list(res["siluetas"].values()), mode="lines+markers"))
+            fig.add_vline(x=k, line_dash="dash", line_color="#d95f02")
+            fig.update_layout(
+                title="Silueta media por k",
+                xaxis_title="k",
+                yaxis_title="Silueta (más alta = grupos más separados)",
+                template="plotly_dark",
+                height=340,
+            )
+            st.plotly_chart(fig, width="stretch")
+        else:
+            st.info("La silueta no se puede calcular con tan pocos corredores (exige 2 ≤ k ≤ n−1).")
+    st.caption(_texto_silueta(res["siluetas"], k))
 
-    with col_scatter:
+    # Fila 2: el plano PCA a todo el ancho y más alto, para que quepan las etiquetas.
+    if res["varianza"] is None:
+        st.info("El plano PCA no se puede calcular: hacen falta al menos 2 corredores con valores distintos.")
+    else:
+        var = res["varianza"]
         fig = go.Figure()
-        for c in sorted(agg["cluster"].unique()):
-            sub = agg[agg["cluster"] == c]
+        grupos = sorted(agg["cluster"].unique()) if res["agrupado"] else [None]
+        for c in grupos:
+            sub = agg if c is None else agg[agg["cluster"] == c]
             fig.add_trace(
                 go.Scatter(
                     x=sub["pc1"],
@@ -598,24 +770,100 @@ def render_clustering(d: pd.DataFrame) -> None:
                     mode="markers+text",
                     text=sub["ruta"],
                     textposition="top center",
-                    marker=dict(size=14),
-                    name=f"Cluster {c}",
+                    marker=dict(size=14, color="#9aa0a6" if c is None else _color_cluster(c)),
+                    name="Corredores" if c is None else f"Cluster {c}",
                 )
             )
         fig.update_layout(
             title="Corredores en espacio PCA (2D)",
-            xaxis_title="PC1",
-            yaxis_title="PC2",
+            xaxis_title=f"PC1 ({var[0]:.1%} de la varianza)",
+            yaxis_title=f"PC2 ({var[1]:.1%} de la varianza)",
+            template="plotly_dark",
+            height=640,
+        )
+        st.plotly_chart(fig, width="stretch")
+        st.caption(_texto_varianza(var))
+        st.markdown(
+            "**Qué son PC1 y PC2** (frases derivadas de las cargas de la tabla; el signo de un eje es arbitrario):"
+        )
+        for nombre, v in zip(["PC1", "PC2"], var):
+            st.markdown("- " + _interpretar_componente(nombre, res["cargas"][nombre], float(v)))
+        st.dataframe(res["cargas"].rename(index=CLUSTER_ETIQUETAS).style.format("{:+.3f}"), width="stretch")
+
+    if not res["agrupado"]:
+        return
+
+    # Fila 3: qué es cada cluster. El perfil estandarizado es lo que explica los grupos.
+    st.markdown("#### Perfil de cada cluster")
+    col_perfil, col_tam = st.columns([3, 2])
+    with col_perfil:
+        z = res["perfil_z"]
+        fig = go.Figure()
+        for c in z.index:
+            fig.add_trace(
+                go.Bar(
+                    x=[CLUSTER_ETIQUETAS[f] for f in res["feats"]],
+                    y=z.loc[c, res["feats"]],
+                    name=f"Cluster {c}",
+                    marker_color=_color_cluster(c),
+                )
+            )
+        fig.add_hline(y=0, line_color="#cccccc", line_width=1)
+        fig.update_layout(
+            title="Media estandarizada (z) por cluster",
+            yaxis_title="z (0 = media de todos los corredores)",
+            barmode="group",
             template="plotly_dark",
             height=380,
         )
         st.plotly_chart(fig, width="stretch")
+    with col_tam:
+        tam = res["tamanos"]
+        fig = go.Figure(
+            go.Bar(
+                x=[f"Cluster {c}" for c in tam.index],
+                y=tam.values,
+                marker_color=[_color_cluster(c) for c in tam.index],
+            )
+        )
+        fig.update_layout(
+            title="Corredores por cluster",
+            yaxis_title="Corredores",
+            template="plotly_dark",
+            height=380,
+        )
+        st.plotly_chart(fig, width="stretch")
+    st.caption(
+        "z mide cuántas desviaciones típicas se aleja el cluster de la media de todos los corredores: "
+        "positivo = por encima, negativo = por debajo."
+    )
 
-    display_cols = ["ruta", "distancia_media", "duracion_media", "pct_alta_demora", "n", "cluster"]
+    st.markdown("**Medias por cluster, en unidades reales**")
+    real = res["perfil_real"].assign(corredores=res["tamanos"]).rename(columns=CLUSTER_ETIQUETAS)
+    st.dataframe(
+        real.style.format(
+            {
+                "distancia media": "{:.2f} km",
+                "duración media": "{:.1f} min",
+                "velocidad media": "{:.1f} km/h",
+                "% de alta demora": "{:.1%}",
+            }
+        ),
+        width="stretch",
+    )
+
+    display_cols = ["ruta", *res["feats"], "n", "cluster"]
     st.dataframe(
         agg[display_cols]
         .sort_values("cluster")
-        .style.format({"distancia_media": "{:.2f}", "duracion_media": "{:.1f}", "pct_alta_demora": "{:.1%}"}),
+        .style.format(
+            {
+                "distancia_media": "{:.2f}",
+                "duracion_media": "{:.1f}",
+                "velocidad_media": "{:.1f}",
+                "pct_alta_demora": "{:.1%}",
+            }
+        ),
         width="stretch",
         hide_index=True,
     )
