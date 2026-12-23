@@ -225,8 +225,10 @@ def _fit_classification(d: pd.DataFrame):
 # depende de cuánto hay que separar los nodos, no de las pulgadas de la figura (si se agranda la figura se agranda
 # la letra para llegar al mismo píxel final), así que lo que de verdad la decide es la anchura que necesitan las
 # cajas de la fila más apretada. Esa anchura se MIDE dibujando una vez el árbol real y se usa para dimensionarlo.
-FONDO_ARBOL = "#0e1117"  # el fondo del tema oscuro de Streamlit (rgb(14,17,23)): sin bloque blanco
-TRAZO_ARBOL = "#fafafa"  # flechas y etiquetas Verdadero/Falso: el negro por defecto desaparece sobre ese fondo
+# Colores del tema oscuro de Streamlit 1.69, medidos en el navegador (1.67 cambió los de 1.57, rgb(14,17,23) y
+# rgb(250,250,250)). El tema no se puede leer desde Python, así que al subir Streamlit hay que volver a medirlos.
+FONDO_ARBOL = "#171614"  # el fondo de la página, rgb(23,22,20): sin bloque de otro color
+TRAZO_ARBOL = "#edebe8"  # flechas y etiquetas Verdadero/Falso: el negro por defecto desaparece sobre ese fondo
 DPI_ARBOL = 100
 # Ancho al que se dibuja la figura: el del contenedor con la ventana ancha medida en la app (1402 px con una
 # ventana de 1906 px). A ese ancho el navegador casi no reescala; en uno más estrecho reduce imagen y letra juntas.

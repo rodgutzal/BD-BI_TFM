@@ -3,24 +3,13 @@ pandas==3.0.3
 requests==2.34.2
 urllib3>=2.0          # usado directamente (Retry) en ors_client/tomtom_client/weather_client
 python-dotenv==1.0.1
-streamlit==1.57.0
-# Streamlit 1.57 declara starlette>=0.40 sin tope, y starlette >= 1.8 cambió GZipMiddleware (envía http.response.start
-# sin esperar): el middleware de Streamlit 1.57 sobrescribe esa rama y no lo envía, así que el endpoint
-# /media/<hash>.png (imágenes, audio, vídeo: lo que excluye de la compresión) devuelve 500. Por él pasa la imagen de
-# st.image (el árbol del Random Forest en predictive_modeling_dashboard.py), que se veía rota.
-# El tope real es < 1.8: 1.7.0 tampoco está afectado (medido en un contenedor desechable: los seis tipos de contenido
-# probados devolvieron 200, y su IdentityResponder.send_with_compression sigue difiriendo el http.response.start). Se
-# ancla la versión exacta 1.6.0 por reproducibilidad: es la que se verificó de punta a punta en el navegador.
-# Quitar el anclaje al subir Streamlit a una versión con el middleware reescrito (>= 1.69); lo vigila
-# tests/test_streamlit_media_gzip.py.
-# AVISO DE SEGURIDAD: esta versión NO está parcheada. starlette < 1.11.0 está afectada por CVE-2026-155725 (CVSS 7.5):
-# el parámetro charset del Content-Type en multipart/form-data permite una denegación de servicio. No hay backport (el
-# arreglo entra en 1.11.0 y las versiones publicadas saltan de 1.10.0 a 1.11.0), así que ni 1.6.0 ni 1.7.0 lo tienen.
-# Con streamlit 1.57 NO hay ninguna combinación parcheada y funcionando a la vez: >= 1.8 rompe /media y < 1.11 es
-# vulnerable. Atenuantes medidos: la app no declara ningún st.file_uploader y se sirve en local. El arreglo real es
-# subir streamlit a 1.69.0, que reescribió el middleware y admite starlette < 2 (la 1.11.2 ya parcheada); con él este
-# anclaje desaparece entero. Antes de este anclaje la imagen traía starlette 1.10.0, igual de afectada.
-starlette==1.6.0
+streamlit==1.69.0
+# Suelo de seguridad, no anclaje: starlette < 1.11.0 está afectada por CVE-2026-155725 (CVSS 7.5, denegación de servicio
+# por el charset de un multipart/form-data), sin backport. El suelo hace falta porque Streamlit 1.69 solo exige
+# starlette>=0.46.0,<2: SIN esta línea, pip daría por buena una starlette vieja ya instalada (p. ej. la 1.6.0 que se
+# anclaba con Streamlit 1.57, cuyo middleware devolvía 500 en /media con starlette >= 1.8) y el CVE sobreviviría sin
+# avisar. CON esta línea sí la actualiza. Lo vigila tests/test_streamlit_media_gzip.py.
+starlette>=1.11.0
 streamlit-autorefresh==1.0.1  # solo lo usa streamlit_app/legacy_reference/ (opcional)
 plotly==6.7.0
 numpy==2.4.6

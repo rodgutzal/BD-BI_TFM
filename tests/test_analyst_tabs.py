@@ -213,12 +213,25 @@ def test_la_exportacion_ligera_omite_la_polyline(entorno, monkeypatch, con_fecha
 def test_la_exportacion_con_rango_de_fechas_filtra(entorno):
     """Con el rango de fechas activado y un día de historial, la exportación trae menos filas que sin filtro."""
     at = _abrir()
-    at.checkbox[[c.label for c in at.checkbox].index("Limitar por rango de fechas")].set_value(True)
+    # Se ejecuta antes de mover el slider porque nace deshabilitado, y AppTest (como el navegador) ya no deja tocarlo así.
+    at.checkbox[[c.label for c in at.checkbox].index("Limitar por rango de fechas")].set_value(True).run()
     at.slider[[s.label for s in at.slider].index("Días de historial a incluir")].set_value(1).run()
     _generar(at)
     assert not at.exception
     exito = [s.value for s in at.success if "filas de" in s.value]
     assert exito and int(exito[0].split()[0].replace(",", "")) < 100  # solo ~24 h de las 60/40 horas
+
+
+def test_la_casilla_de_fechas_en_columna_lleva_wrap(entorno):
+    """La casilla que vive en una columna lleva `wrap=True`, como todo multiselect, checkbox o toggle en columna.
+
+    Es prevención, no una regresión vista: hoy la etiqueta cabe (159 px en una columna de 205 como mínimo), pero desde
+    Streamlit 1.63 una etiqueta más larga o una barra lateral ensanchada la recortarían sin este parámetro.
+    """
+    at = _abrir()
+    assert not at.exception
+    casilla = at.checkbox[[c.label for c in at.checkbox].index("Limitar por rango de fechas")]
+    assert casilla.proto.HasField("wrap") and casilla.proto.wrap
 
 
 def test_la_exportacion_sin_datos_avisa(entorno):

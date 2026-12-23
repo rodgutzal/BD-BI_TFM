@@ -901,6 +901,7 @@ def render_score_map(out, panorama=None, zona: Optional[str] = None, categoria: 
         st.caption(f"Las {len(out)} zonas que estás comparando, coloreadas por su puntaje.")
         return
     c1, c_modo, c2 = st.columns([3, 2, 1])
+    # Solo el interruptor lleva wrap=True: `st.radio` no tiene ese parámetro en la 1.69.
     # Las claves llevan la categoría, como el resto de controles: buscar otro negocio no debe arrastrar la lente elegida.
     capa = c1.radio(
         "Color de las celdas",
@@ -913,7 +914,7 @@ def render_score_map(out, panorama=None, zona: Optional[str] = None, categoria: 
         c_modo.radio("Color por", ps.MODOS_COLOR, horizontal=True, key=f"reco_modo_celdas_{categoria}")
         == ps.MODO_PERCENTIL
     )
-    isla = c2.toggle("Ver toda la isla", value=False, key=f"reco_mapa_isla_{categoria}")
+    isla = c2.toggle("Ver toda la isla", value=False, key=f"reco_mapa_isla_{categoria}", wrap=True)
     st.plotly_chart(build_score_map(out, panorama, zona, capa, isla, por_percentil), width="stretch")
     valores, _ = pv.layer_values(panorama.vista[pv.zone_cells(panorama.vista, zona)], capa)
     n, sin_dato = int(valores.notna().sum()), int(valores.isna().sum())

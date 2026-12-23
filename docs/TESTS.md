@@ -6,12 +6,12 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**68 archivos · 1490 funciones de test · 1771 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**68 archivos · 1495 funciones de test · 1775 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
 | [`tests/test_analyst_quality.py`](#teststest_analyst_qualitypy) | 6 | 6 |
-| [`tests/test_analyst_tabs.py`](#teststest_analyst_tabspy) | 22 | 30+ |
+| [`tests/test_analyst_tabs.py`](#teststest_analyst_tabspy) | 23 | 31+ |
 | [`tests/test_analytics.py`](#teststest_analyticspy) | 3 | 3 |
 | [`tests/test_analyze_weather_effect.py`](#teststest_analyze_weather_effectpy) | 4 | 4 |
 | [`tests/test_api.py`](#teststest_apipy) | 14 | 20 |
@@ -27,7 +27,7 @@
 | [`tests/test_coast_filter.py`](#teststest_coast_filterpy) | 12 | 13 |
 | [`tests/test_collector.py`](#teststest_collectorpy) | 38 | 38+ |
 | [`tests/test_config.py`](#teststest_configpy) | 4 | 4 |
-| [`tests/test_dashboards_executive_maps.py`](#teststest_dashboards_executive_mapspy) | 40 | 51+ |
+| [`tests/test_dashboards_executive_maps.py`](#teststest_dashboards_executive_mapspy) | 41 | 52+ |
 | [`tests/test_data_profile.py`](#teststest_data_profilepy) | 15 | 15 |
 | [`tests/test_database.py`](#teststest_databasepy) | 5 | 5 |
 | [`tests/test_database_windows.py`](#teststest_database_windowspy) | 12 | 12 |
@@ -67,9 +67,9 @@
 | [`tests/test_query_measurements_polyline.py`](#teststest_query_measurements_polylinepy) | 8 | 8 |
 | [`tests/test_recommendation_dashboard.py`](#teststest_recommendation_dashboardpy) | 51 | 51 |
 | [`tests/test_recommendation_interpretacion_ui.py`](#teststest_recommendation_interpretacion_uipy) | 8 | 8 |
-| [`tests/test_recommendation_panorama_ui.py`](#teststest_recommendation_panorama_uipy) | 88 | 89+ |
+| [`tests/test_recommendation_panorama_ui.py`](#teststest_recommendation_panorama_uipy) | 89 | 90+ |
 | [`tests/test_sectores.py`](#teststest_sectorespy) | 17 | 21+ |
-| [`tests/test_streamlit_media_gzip.py`](#teststest_streamlit_media_gzippy) | 3 | 4 |
+| [`tests/test_streamlit_media_gzip.py`](#teststest_streamlit_media_gzippy) | 5 | 5+ |
 | [`tests/test_strip_panorama_gap.py`](#teststest_strip_panorama_gappy) | 16 | 16 |
 | [`tests/test_tests_documentation.py`](#teststest_tests_documentationpy) | 9 | 9 |
 | [`tests/test_text_hibrido.py`](#teststest_text_hibridopy) | 13 | 13 |
@@ -118,6 +118,7 @@
 - `test_la_exportacion_incluye_todas_las_rutas_y_la_polyline_por_defecto` — La exportación por defecto incluye las filas de todas las rutas e informa de cuántas son.
 - `test_la_exportacion_ligera_omite_la_polyline` ×2 — La casilla de la polyline debe respetarse tanto en la exportación total como en la limitada por fechas.
 - `test_la_exportacion_con_rango_de_fechas_filtra` — Con el rango de fechas activado y un día de historial, la exportación trae menos filas que sin filtro.
+- `test_la_casilla_de_fechas_en_columna_lleva_wrap` — La casilla que vive en una columna lleva `wrap=True`, como todo multiselect, checkbox o toggle en columna.
 - `test_la_exportacion_sin_datos_avisa` — Si la tabla está vacía, la exportación avisa «No hay datos disponibles» en vez de fallar.
 - `test_el_explorador_muestra_los_datos_de_la_ruta_elegida` — El Data Explorer muestra una tabla con las 60 filas de la ruta elegida.
 - `test_las_pruebas_estadisticas_corren_con_datos_suficientes` — Con datos suficientes, la pestaña de pruebas estadísticas muestra las pruebas de estacionariedad y sus resultados.
@@ -638,6 +639,7 @@
 - `test_maps_sin_fallos_no_aparece_ningun_aviso_de_seccion` — Si ninguna sección falla, no aparece ningún aviso «No se pudo mostrar».
 - `test_maps_el_fallo_de_una_seccion_queda_en_el_registro` — El mensaje en pantalla es corto; el traceback completo va al registro de la aplicación.
 - `test_maps_st_stop_dentro_de_una_seccion_no_se_trata_como_un_error` — Solo se captura Exception: `st.stop()` usa una excepción de control y debe seguir deteniendo el script. Si se capturara, se registraría como un fallo de la sección que no lo es; y la parada se nota en que las secciones siguientes (el resumen y la tabla de estado) no se dibujan.
+- `test_maps_los_selectores_y_casillas_en_columnas_saltan_de_linea` — Regresión de la subida a Streamlit 1.69: desde la 1.63, lo que cuelga directamente de una columna se queda en una fila.
 
 ## `tests/test_data_profile.py`
 
@@ -1865,6 +1867,7 @@
 - `test_los_ajustes_siguen_visibles_cuando_no_se_puede_analizar` — La pantalla no se queda coja: los controles siguen ahi para probar con otra cosa.
 - `test_un_negocio_reconocido_dice_su_sector`
 - `test_los_plurales_se_entienden_en_la_pantalla` — El fallo de fondo que se arreglo: antes «varias farmacias» no se reconocia.
+- `test_los_controles_en_columnas_del_panorama_saltan_de_linea` — Regresión de la subida a Streamlit 1.69: sin `wrap=True`, los multiselect y el interruptor puestos en una columna se quedan en una fila (opciones escondidas y «Ver toda la isla» cortado en ventanas estrechas).
 
 ## `tests/test_sectores.py`
 
@@ -1894,31 +1897,31 @@
 
 ## `tests/test_streamlit_media_gzip.py`
 
-> Regresión: el middleware de gzip de Streamlit debe emitir `http.response.start` también para imágenes.
+> Regresión: el middleware de gzip de Streamlit debe servir `/media` sin romper el protocolo ASGI.
 >
-> Qué demuestra: con `streamlit==1.57.0` y `starlette>=1.8`, las respuestas de los tipos que Streamlit excluye de la
-> compresión a propósito (imágenes, audio, vídeo) nunca envían `http.response.start` y uvicorn aborta con
-> `RuntimeError: Expected ASGI message 'http.response.start', but got 'http.response.body'`. En la app eso es un HTTP 500
-> en `/media/<hash>.png`: la imagen del árbol del Random Forest (hoy un `st.image`) se veía rota. Starlette 1.8
-> cambió `GZipMiddleware` para enviar el arranque de inmediato, y `_handle_response_start` de Streamlit 1.57 sobrescribe esa
-> rama sin enviar nada. `requirements.txt` ancla `starlette==1.6.0` por esto.
+> Qué demuestra: cada tipo que pasa por `/media/...` (imágenes, audio, vídeo, descargas) sale con UN
+> `http.response.start` antes del primer cuerpo, estado 200 y el contenido intacto. Con `streamlit==1.57.0` y
+> `starlette>=1.8` no se cumplía: el middleware de Streamlit sobrescribía una rama de `GZipMiddleware` y no enviaba el
+> arranque, así que `/media/<hash>.png` devolvía 500 y la imagen del árbol del Random Forest se veía rota. Streamlit 1.69
+> reescribió el middleware: ya no hereda los responders de Starlette, delega en su `GZipMiddleware` de serie y es este
+> quien decide por tipo de contenido y código de estado qué se comprime (con starlette >= 1.5).
 >
 > Por qué importa: `AppTest` no levanta el servidor HTTP, así que el resto de la suite pasa en verde con la imagen rota.
 > Este test habla ASGI directamente con el middleware real, sin navegador y sin `starlette.testclient`. `TestClient`
-> también serviría: con starlette 1.6.0 falla si llega un cuerpo sin `http.response.start` previo. Pero exige `httpx2` o,
-> como opción obsoleta que avisa, `httpx`, y `httpx` solo está en `requirements-dev.txt` (>=0.27, por `tests/test_api.py`),
-> no en `requirements.txt`. Hablando ASGI, esta regresión de una dependencia de producción se comprueba sin añadir nada a
-> ella salvo pytest, y la aserción que importa (el ORDEN de los mensajes: el arranque antes del primer cuerpo) queda
-> escrita aquí, en `_arranque`, en vez de depender de un `assert` interno del cliente.
+> exigiría `httpx2` o `httpx`, que solo está en `requirements-dev.txt`, no en `requirements.txt`. Hablando ASGI, una
+> regresión de una dependencia de producción se comprueba sin añadir nada a ella salvo pytest, y la aserción que importa
+> (el ORDEN de los mensajes: el arranque antes del primer cuerpo) queda escrita aquí, en `_arranque`.
 >
 > Importa un módulo PRIVADO de Streamlit (`streamlit.web.server.starlette.starlette_gzip_middleware`). Si Streamlit lo
-> mueve o lo renombra, este test romperá con un `ImportError`, y romper ahí es DESEABLE: es la señal de que hay que revisar
-> esta incompatibilidad (quizá ya se puede quitar el anclaje de starlette). Por eso NO lleva `skipif` ni `importorskip`:
-> un salto silencioso nos dejaría otra vez ciegos, que es justo el problema que este test evita.
+> mueve o lo renombra, este test romperá con un `ImportError`, y romper ahí es DESEABLE: es la señal de que hay que volver
+> a mirar cómo se sirve `/media`. Por eso NO lleva `skipif` ni `importorskip`: un salto silencioso nos dejaría otra vez
+> ciegos, que es justo el problema que este test evita.
 
-- `test_una_imagen_png_emite_http_response_start` ×2 — Un `image/png` (excluido de la compresión) sale intacto y con su arranque, con gzip y con identity.
-- `test_un_video_tambien_emite_http_response_start` — Audio y vídeo son los otros tipos excluidos que Streamlit añade a la lista de Starlette; fallaban igual.
+- `test_un_medio_ya_comprimido_sale_con_arranque_e_intacto` — Imagen, audio y vídeo salen con 200, con su arranque y sin recomprimir, acepte o no gzip el cliente.
+- `test_una_descarga_por_media_llega_entera` — Una descarga por `/media` (CSV, SVG) sale con su arranque e íntegra, se comprima o no.
+- `test_una_respuesta_parcial_no_se_comprime` — Un 206 (saltar dentro de un vídeo o audio) no se comprime: `Content-Range` describe los bytes sin comprimir.
 - `test_control_un_html_comprimible_sigue_saliendo_comprimido` — Control: `text/html` va bien en cualquier versión; confirma que el montaje del test es válido.
+- `test_el_starlette_instalado_esta_parcheado` — starlette < 1.11.0 tiene CVE-2026-155725 (denegación de servicio por el charset de un multipart), sin backport.
 
 ## `tests/test_strip_panorama_gap.py`
 

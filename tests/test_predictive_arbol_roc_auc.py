@@ -210,18 +210,21 @@ def test_la_letra_informada_coincide_con_la_imagen_que_sube_streamlit(bosque):
 def test_el_arbol_usa_el_fondo_oscuro_de_la_app_y_trazos_claros(bosque):
     """Fondo de figura y de ejes oscuros (el del tema de Streamlit) y flechas y True/False claros.
 
-    Era blanco puro (#ffffff) sobre rgb(14,17,23): un bloque deslumbrante a 18,9:1. Y las flechas salían en negro
-    (`text.color` de matplotlib), invisibles sobre el fondo nuevo, así que se pintan claras.
+    Era blanco puro (#ffffff) sobre el fondo oscuro: un bloque deslumbrante a 18,9:1. Y las flechas salían en negro
+    (`text.color` de matplotlib), invisibles sobre el fondo nuevo, así que se pintan claras. Los valores son los del
+    tema oscuro de Streamlit 1.69, medidos en el navegador: fondo rgb(23,22,20) y texto rgb(237,235,232).
     """
     fig, _ = pm._plot_tree_figure(bosque, NOMBRES, 3)
-    assert fig.get_facecolor()[:3] == pytest.approx((14 / 255, 17 / 255, 23 / 255), abs=0.01)
-    assert fig.axes[0].get_facecolor()[:3] == pytest.approx((14 / 255, 17 / 255, 23 / 255), abs=0.01)
+    assert fig.get_facecolor()[:3] == pytest.approx((23 / 255, 22 / 255, 20 / 255), abs=0.01)
+    assert fig.axes[0].get_facecolor()[:3] == pytest.approx((23 / 255, 22 / 255, 20 / 255), abs=0.01)
     buf = io.BytesIO()
     fig.savefig(buf, bbox_inches="tight", dpi=200, format="png")
     buf.seek(0)
-    assert mpimg.imread(buf)[0, 0, :3] == pytest.approx((14 / 255, 17 / 255, 23 / 255), abs=0.01)
+    assert mpimg.imread(buf)[0, 0, :3] == pytest.approx((23 / 255, 22 / 255, 20 / 255), abs=0.01)
     flechas = [a.arrow_patch for a in fig.axes[0].texts if a.arrow_patch is not None]
-    assert flechas and all(f.get_edgecolor()[:3] == pytest.approx((250 / 255,) * 3, abs=0.01) for f in flechas)
+    assert flechas and all(
+        f.get_edgecolor()[:3] == pytest.approx((237 / 255, 235 / 255, 232 / 255), abs=0.01) for f in flechas
+    )
     etiquetas = [a for a in fig.axes[0].texts if a.get_bbox_patch() is None]  # «True» / «False» de la raíz
     assert etiquetas and all(a.get_color() == pm.TRAZO_ARBOL for a in etiquetas)
 
@@ -301,7 +304,7 @@ def test_la_pantalla_ofrece_la_descarga_del_png_del_arbol(llamadas):  # noqa: F8
     botones = at.get("download_button")
     assert botones, "falta el botón de descarga del árbol"
     assert "Descargar el árbol en PNG" in botones[0].proto.label
-    assert at.get("imgs"), "falta la imagen del árbol"
+    assert at.get("image"), "falta la imagen del árbol"
 
 
 # --------------------------------------------------------------------------

@@ -437,7 +437,7 @@ def test_una_categoria_sin_brecha_no_habla_del_modelo_aunque_otras_categorias_lo
 # ---- celdas de la zona, lentes por zona y exportación a CSV ------------------------------------------------------
 def clave_tabla(at, categoria="food_drink"):
     """La clave de la tabla de celdas lleva la huella de sus filas (ver firma_tabla): se busca la vigente."""
-    (clave,) = [k for k in at.session_state.filtered_state if k.startswith(f"pano_top_{categoria}_")]
+    (clave,) = [k for k in at.session_state.keys() if k.startswith(f"pano_top_{categoria}_")]
     return clave
 
 
@@ -1317,3 +1317,16 @@ def test_los_plurales_se_entienden_en_la_pantalla(pagina):
     assert not pagina.exception, [e.value for e in pagina.exception]
     assert any("Interpretado como" in s.value for s in pagina.success)
     assert any("Zona recomendada" in m.label for m in pagina.metric)
+
+
+def test_los_controles_en_columnas_del_panorama_saltan_de_linea(pagina):
+    """Regresión de la subida a Streamlit 1.69: sin `wrap=True`, los multiselect y el interruptor puestos en una columna se
+    quedan en una fila (opciones escondidas y «Ver toda la isla» cortado en ventanas estrechas)."""
+    pagina.run()
+    pagina.text_input[0].set_value("un restaurante")
+    next(b for b in pagina.button if "Buscar" in b.label).click().run()
+    assert not pagina.exception, [e.value for e in pagina.exception]
+    en_columnas = [w for w in pagina.multiselect if w.label.startswith("Competencia")]
+    en_columnas += [w for w in pagina.toggle if w.label == "Ver toda la isla"]
+    assert len(en_columnas) == 3
+    assert all(w.proto.HasField("wrap") and w.proto.wrap for w in en_columnas), [w.label for w in en_columnas]

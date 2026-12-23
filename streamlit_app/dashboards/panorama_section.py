@@ -123,10 +123,14 @@ def render_profile_controls(categoria: str, base, counts, con_brecha: bool = Fal
         )
         c1, c2 = st.columns(2)
         directa = c1.multiselect(
-            "Competencia directa", list(opciones), default=def_directa, key=f"pano_dir_{categoria}"
+            "Competencia directa", list(opciones), default=def_directa, key=f"pano_dir_{categoria}", wrap=True
         )
         indirecta = c2.multiselect(
-            "Competencia indirecta (sustitutos)", list(opciones), default=def_indirecta, key=f"pano_ind_{categoria}"
+            "Competencia indirecta (sustitutos)",
+            list(opciones),
+            default=def_indirecta,
+            key=f"pano_ind_{categoria}",
+            wrap=True,
         )
         proveedores = st.multiselect(
             "Proveedores que te importan",
