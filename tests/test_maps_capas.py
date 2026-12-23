@@ -231,9 +231,37 @@ def test_si_se_piden_pois_sin_fuente_o_sin_categorias_la_pantalla_dice_por_que_n
     assert any(esperado in a for a in avisos), avisos
 
 
+def test_la_pantalla_arranca_con_overpass_y_los_pines_dibujan_sin_tocar_nada(db, monkeypatch):
+    """Visibilidad (#104): con «Ninguna» por defecto las casillas de pines y de calor no dibujaban nada y el mapa de calor
+    era invisible. Sin tocar ningún control, la fuente es Overpass y los pines de sus categorías por defecto están."""
+    figuras = []
+    monkeypatch.setattr(mp.st, "plotly_chart", lambda fig, **_kw: figuras.append(fig))
+    at = AppTest.from_string(APP_MAPS, default_timeout=120)
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    fuente = next(r for r in at.radio if r.label == "Fuente de infraestructura")
+    assert fuente.value == "Overpass (OSM)" and fuente.value != "Ninguna"
+    nombres = [t.name for t in figuras[-1].data]
+    assert mp.POI_CATEGORY_STYLE["school"]["label"] in nombres
+    assert mp.POI_CATEGORY_STYLE["hospital"]["label"] in nombres
+
+
+def test_con_la_fuente_por_defecto_el_calor_dibuja_al_encenderlo_y_no_salta_ningun_aviso(db, monkeypatch):
+    """Con el arranque nuevo basta marcar el calor para verlo (antes pedía elegir fuente), y el aviso de «fuente sin
+    categorías» no sale: las categorías por defecto vienen marcadas."""
+    figuras = []
+    monkeypatch.setattr(mp.st, "plotly_chart", lambda fig, **_kw: figuras.append(fig))
+    at = AppTest.from_string(APP_MAPS, default_timeout=120)
+    at.run()
+    next(c for c in at.checkbox if c.label.startswith("Mapa de calor")).check().run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert "densitymap" in [t.type for t in figuras[-1].data]
+    assert not [i for i in at.info if "categor" in i.value or "fuente" in i.value]
+
+
 def test_el_estado_por_defecto_no_anade_avisos_nuevos(db, monkeypatch):
-    """Los pines nacen encendidos con la fuente en «Ninguna»: avisar ahí cambiaría la pantalla por defecto, y nadie
-    debe encontrarla distinta sin tocarla."""
+    """Sin fuente ni categorías (quien elige «Ninguna» a mano) los pines no avisan: es el contrato de #102, y no se
+    cambia aquí. Lo que cambió en #104 es que «Ninguna» ya no es el arranque."""
     avisos = []
     monkeypatch.setattr(mp.st, "info", lambda texto, *a, **k: avisos.append(texto))
     _figura(monkeypatch, db, fuente=None, cats=[])

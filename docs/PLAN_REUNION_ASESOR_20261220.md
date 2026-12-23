@@ -22,12 +22,43 @@ Las estimaciones son eso, estimaciones; no están probadas. El estado del códig
 | 6 | **Filtro de costa aplicado.** Quedan **1.107** celdas activas; las **77** de borde se conservan y lo dicen en el *hover*, en los dos mapas. Único efecto medido sobre lo que ya se mostraba: 2 celdas de 11.070 pierden su ★, porque la ★ es un percentil y la población de referencia encogió | #99 |
 | 7 | **Bloque 3, paso 5.** Las celdas se dibujan como **el cuadrado de 250 m que son** (`go.Choroplethmap`). Cierra el contraste pendiente del #97: el rótulo de zona pasa de 1,8:1 a **4,70:1** con la opacidad medida en 0,50 | #100 |
 | 8 | **Bloque 3, paso 6.** Tres capas con interruptor en Maps: rutas, pines y un **mapa de calor** nuevo. Estuvo a punto de retirarse porque la escala saturaba y la capa no decía *cuántos* POIs hay, solo dónde; se arregló fijando la escala a un recuento legible (**satura a 25 POIs coincidentes**), derivado del shader de MapLibre | #102 |
+| 9 | **Bloque 3, paso 7 — último punto del asesor.** Color por **percentil** además de por valor: las celdas con color apreciable pasan de 221 a **831**, y aparecen zonas enteras que el valor bruto dejaba en blanco. Con él **se cierra el bloque 3 entero** | #103 |
+| 10 | **Visibilidad**, tras recorrer la app con la lista del asesor: la justificación pasa del píxel 6.007 al ~1.205, Maps arranca con fuente de POIs (sin ella, dos capas no hacían nada) y la portada se recorta de cuatro frases a dos | #104 |
 
-**Lo siguiente: Bloque 3, paso 7** — el **mapa por percentil de ajuste**, que es el **último punto que pidió el asesor** y hoy no existe: los mapas pintan el valor bruto y los percentiles solo se usan en el filtro de oportunidad (`panorama_view.py:194-196`). Con él se cierra el bloque 3 entero.
+**El Bloque 3 está cerrado entero** (pasos 1 a 7). Los tres puntos que el asesor pidió sobre mapas —resolver los puntos en el mar, mapas con capas, y colorear por porcentaje de ajuste— están los tres entregados **y medidos**.
+
+**Lo siguiente**, con dos candidatos y el recorrido como criterio:
+
+- **Lo barato que el recorrido dejó señalado**: definir PC1 y PC2 (una línea de texto, la petición más barata de la lista), sacar «Modelado Predictivo» de dentro de una pestaña que dice «No trained models yet», y los defectos visuales de Analyst (el árbol del Random Forest ilegible en tema oscuro, la ROC aplastada, las etiquetas del PCA solapadas).
+- **Bloque 5, puntos 1-3**: PCA y clusters explicados, que es lo siguiente del orden propuesto y se solapa con lo anterior.
+
+Hacerlos juntos tiene sentido: **los dos caen en la pantalla de Analyst** y el recorrido ya dijo qué falla en ella.
 
 **Lo que conviene mirar antes de empezar el paso 7.** Pintar por percentil es más legible porque los extremos dejan de comprimir la escala, pero **cambia lo que el color significa**, y eso toca explicarlo en pantalla: un percentil dice «de las 1.107 celdas, esta está por encima del 80 %», no «aquí hay 80 locales». Hay precedente en este mismo bloque de que cambiar la población de referencia mueve cosas (las 2 celdas que perdieron la ★ en el #99).
 
-**Lo que hay que hacer antes de tocar código**, y no es código: ver la app con la lista del asesor delante, pantalla por pantalla, para separar «no existe» de «existe pero no se encuentra». El bloque 1 enseñó que esa distinción es la que más trabajo ahorra: su punto de mayor retorno resultó ser un `expanded=True`, no una funcionalidad nueva.
+## El recorrido con la lista del asesor (22-dic-2026)
+
+Se hizo lo que este plan pedía desde el principio: **recorrer la app haciendo de asesor**, con sus 16 peticiones en la mano, **sin mirar el código**, y clasificar cada una en *se encuentra* / *está pero no se encuentra* / *no está*. El resultado justificó el ejercicio.
+
+| Categoría | Puntos de la lista |
+|---|---|
+| **Se encuentra** | puntos en el mar (8), capas de mapa (9, parcial), más plots (16) |
+| **Está pero no se encuentra** | **desglose (1), justificación (2), cómo decide (3)**, compensa (6), entradas/salidas (7), % de ajuste (10), correlaciones (12), explicar modelos (13), clusters (14) |
+| **No está** | red neuronal (4), red contra árbol (5), precálculo (11), definir PC1/PC2 (15) |
+
+**El hallazgo principal: la justificación estaba en el píxel 6.007 de una página de 7.458** — unas seis pantallas hacia abajo. Lo que se veía al buscar era «Birkirkara, puntaje 0.735» **y ningún porqué**. Se dedicaron tres PR (#90, #91, #92) a construir esa justificación y el asesor no la habría visto.
+
+Corregido en el **PR #104**: pasa al píxel ~1.205, a unos 130 px del nombre de la zona, y el orden de la pantalla queda **qué → por qué → explorar**.
+
+**Lo que el recorrido dejó pendiente, por orden de coste:**
+
+1. **Una línea de texto:** el PCA solo rotula «PC1» y «PC2» sin definirlos (punto 15). Es la petición más barata de toda la lista.
+2. **Reubicar, no construir:** «Modelado Predictivo» vive dentro de «Model Performance», cuya primera mitad dice *«No trained models yet»*: la pantalla **desmiente lo que contiene**. Un nombre propio lo haría visible (puntos 6, 7, 13).
+3. **Defectos visuales del mismo tipo que ya corregimos:** el árbol del Random Forest es una **imagen de fondo blanco sobre tema oscuro con texto ilegible**; la curva ROC sale aplastada en pantalla estrecha; las etiquetas del PCA se solapan; un título se corta.
+4. **Una incoherencia de cifras sin explicar:** la tarjeta dice AUC **0.999** y la curva ROC **0.994** para el mismo modelo. Son validación cruzada y test, pero la pantalla no lo aclara.
+5. **Duplicación:** Executive y Operations repiten bloques casi idénticos.
+
+**Y una lección que el recorrido confirmó por segunda vez:** lo caro no es construir, es que se encuentre. De los 16 puntos, **nueve estaban construidos y escondidos**.
 
 **Lecciones de método de esta tanda, que conviene no perder:**
 

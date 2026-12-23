@@ -390,8 +390,9 @@ def render_map_section(
     elif mostrar_calor and not poi_labels:
         st.info("El mapa de calor necesita al menos una categoría: marca alguna en «Categorías a mostrar».")
     elif mostrar_pines and poi_source_key in ("overpass", "foursquare") and not poi_labels:
-        # Los pines nacen encendidos con la fuente en «Ninguna»: avisar ahí cambiaría la pantalla por defecto. Solo se
-        # avisa cuando el usuario ya eligió fuente y se quedó sin categorías.
+        # Solo se avisa cuando hay fuente y se quedó sin categorías. Con «Ninguna» los pines siguen sin avisar: antes era
+        # el estado por defecto y avisar habría cambiado la pantalla; ahora hay que elegirlo a mano y quizá convenga
+        # avisar también ahí (queda fuera de este cambio).
         st.info("Has elegido una fuente pero ninguna categoría: marca alguna para ver los pines.")
     if mostrar_pines and mostrar_calor:
         # Los pines van encima del calor a propósito (son la información precisa; el calor encima los lavaría), así que
@@ -481,6 +482,9 @@ def main():
         poi_source = st.radio(
             "Fuente de infraestructura",
             ["Ninguna", "Overpass (OSM)", "Foursquare"],
+            # Arranca en Overpass: con «Ninguna» las casillas de pines y de calor no dibujaban nada y el mapa de calor
+            # era invisible por defecto. Overpass no pide clave, así que es la fuente que siempre se puede ofrecer.
+            index=1,
             horizontal=True,
         )
 

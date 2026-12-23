@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**65 archivos · 1442 funciones de test · 1709 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**65 archivos · 1449 funciones de test · 1716 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -41,7 +41,7 @@
 | [`tests/test_location_scoring.py`](#teststest_location_scoringpy) | 47 | 47 |
 | [`tests/test_locations.py`](#teststest_locationspy) | 5 | 5 |
 | [`tests/test_mapa_por_percentil.py`](#teststest_mapa_por_percentilpy) | 16 | 18 |
-| [`tests/test_maps_capas.py`](#teststest_maps_capaspy) | 17 | 23+ |
+| [`tests/test_maps_capas.py`](#teststest_maps_capaspy) | 19 | 25+ |
 | [`tests/test_medallion.py`](#teststest_medallionpy) | 20 | 20 |
 | [`tests/test_merge_legacy_data.py`](#teststest_merge_legacy_datapy) | 1 | 1 |
 | [`tests/test_migrations.py`](#teststest_migrationspy) | 18 | 18 |
@@ -65,7 +65,7 @@
 | [`tests/test_query_measurements_polyline.py`](#teststest_query_measurements_polylinepy) | 8 | 8 |
 | [`tests/test_recommendation_dashboard.py`](#teststest_recommendation_dashboardpy) | 51 | 51 |
 | [`tests/test_recommendation_interpretacion_ui.py`](#teststest_recommendation_interpretacion_uipy) | 8 | 8 |
-| [`tests/test_recommendation_panorama_ui.py`](#teststest_recommendation_panorama_uipy) | 83 | 84+ |
+| [`tests/test_recommendation_panorama_ui.py`](#teststest_recommendation_panorama_uipy) | 88 | 89+ |
 | [`tests/test_sectores.py`](#teststest_sectorespy) | 17 | 21+ |
 | [`tests/test_strip_panorama_gap.py`](#teststest_strip_panorama_gappy) | 16 | 16 |
 | [`tests/test_tests_documentation.py`](#teststest_tests_documentationpy) | 9 | 9 |
@@ -1018,7 +1018,9 @@
 - `test_apagar_rutas_conserva_los_nombres_de_las_siete_zonas_y_quita_las_lineas` — Las ubicaciones son el marco de referencia del proyecto, no un dato de tráfico: el interruptor de rutas quita las líneas, no los rótulos de las zonas. Sin ellas quedaría un mapa de Malta sin un solo punto de referencia.
 - `test_apagar_todas_las_capas_no_revienta_y_avisa_aunque_las_ubicaciones_sigan` — Con las tres apagadas no hay excepción y se avisa. El aviso depende de los interruptores, no de que la figura esté vacía: las ubicaciones siempre están, así que la figura nunca queda sin trazas.
 - `test_si_se_piden_pois_sin_fuente_o_sin_categorias_la_pantalla_dice_por_que_no_pinta` — Una pantalla que no muestra algo tiene que decir por qué: calor sin fuente o sin categorías, y pines con fuente pero sin categorías, avisan en vez de quedarse callados.
-- `test_el_estado_por_defecto_no_anade_avisos_nuevos` — Los pines nacen encendidos con la fuente en «Ninguna»: avisar ahí cambiaría la pantalla por defecto, y nadie debe encontrarla distinta sin tocarla.
+- `test_la_pantalla_arranca_con_overpass_y_los_pines_dibujan_sin_tocar_nada` — Visibilidad (#104): con «Ninguna» por defecto las casillas de pines y de calor no dibujaban nada y el mapa de calor era invisible. Sin tocar ningún control, la fuente es Overpass y los pines de sus categorías por defecto están.
+- `test_con_la_fuente_por_defecto_el_calor_dibuja_al_encenderlo_y_no_salta_ningun_aviso` — Con el arranque nuevo basta marcar el calor para verlo (antes pedía elegir fuente), y el aviso de «fuente sin categorías» no sale: las categorías por defecto vienen marcadas.
+- `test_el_estado_por_defecto_no_anade_avisos_nuevos` — Sin fuente ni categorías (quien elige «Ninguna» a mano) los pines no avisan: es el contrato de #102, y no se cambia aquí. Lo que cambió en #104 es que «Ninguna» ya no es el arranque.
 - `test_el_calor_usa_los_mismos_pois_que_los_pines` ×2 — Misma fuente y mismas categorías (parametrizado por fuente): los puntos del calor son exactamente los de los pines. Si el calor leyera de otra fuente, las capas no se compondrían y el selector único sería mentira.
 - `test_el_calor_respeta_las_categorias_elegidas` — Si se elige solo `hospital`, el calor lleva un único punto: no mezcla las categorías no elegidas.
 - `test_si_la_capa_de_calor_falla_el_mapa_de_rutas_y_los_pines_se_dibujan` — Aislamiento: una capa de calor que añade algo y luego falla no deja restos, no tumba el mapa y se avisa.
@@ -1788,7 +1790,12 @@
 - `test_los_textos_hablan_de_los_factores_que_se_puntuaron` — Code-review: el pie decía «en las 6» mientras la tabla mostraba 4 columnas y «Datos completos (de 4)».
 - `test_al_filtrar_zonas_el_mapa_no_dice_que_enseña_siete` — Code-review: con el filtro nuevo el mapa dibuja menos zonas, pero el texto seguía afirmando «las 7 zonas».
 - `test_el_resumen_final_cierra_el_circulo_de_la_ciudad_a_la_calle` — Lo que el usuario pidió: al final, la zona ganadora con lo que la hizo ganar y las calles donde mirar.
-- `test_el_resumen_va_al_final_despues_del_panorama` — «Al final»: el resumen cierra la pantalla, después de la ficha de celda del panorama.
+- `test_el_resumen_va_pegado_a_la_ganadora_y_antes_del_panorama` — Sustituye al antiguo «el resumen va al final». El porqué (frase, sensibilidad) vive junto a la zona recomendada, antes de la ficha de celda del panorama: el asesor lo veía a seis pantallas de la ganadora.
+- `test_el_porque_aparece_antes_que_las_tablas_y_mapas_de_celdas_y_con_todo_su_contenido` — Visibilidad (#104): la justificación estaba a 6.000 px de la ganadora. Debe ir entre «Zona recomendada» y el desglose/mapas/panorama (qué -> por qué -> explorar) SIN perder su frase, su gráfico de factores ni su sensibilidad: moverla no puede vaciarla, que es lo que pasaría si dependiera de algo calculado más abajo.
+- `test_la_portada_conserva_la_declaracion_metodologica_y_no_enumera_tres_criterios` — Para que el botón «Buscar» quepa con el panel abierto se acortó la portada. La declaración de que no es machine learning NO se toca, y ya no enumera «demanda, competencia y accesibilidad» como si fueran todos los factores (son seis).
+- `test_el_aviso_del_clasificador_sale_donde_se_interpreta_la_categoria_y_no_en_la_portada` — La advertencia sobre el clasificador importa tras escribir, no antes: aparece con la interpretación.
+- `test_el_panel_de_pesos_sale_plegado_y_su_titulo_dice_que_explica_el_calculo` — Plegado a propósito: abierto, el botón «Buscar» quedaba 110 px bajo el pliegue en un portátil de 1366x768 (178 px a 700 de alto), y una pantalla donde no se ve el botón parece rota. Como plegado no se descubre, el título dice qué hay dentro: cómo se calcula el puntaje, y no solo que se pueden ajustar pesos.
+- `test_mover_el_porque_no_quita_el_selector_de_percentil_ni_el_aviso_de_borde_en_tierra` — Nada de lo anterior se pierde: el selector «Color por» (valor/percentil), el pie del filtro de costa y el aviso «Borde en tierra» del hover siguen en la pantalla de Recomendación.
 - `test_el_resumen_sigue_a_la_zona_cuando_se_filtra` — Si filtras zonas, el resumen habla de la que gana entre esas, no de la que ganaba antes.
 - `test_el_resumen_no_corona_a_una_zona_que_no_gano` — Code-review: el texto decía «es la mejor» por el número de filas, sin mirar la posición real.
 - `test_el_resumen_dice_cuantos_factores_muestra_de_los_que_hay` — Code-review: nombraba 3 de hasta 6 sin decir que eran solo 3.
