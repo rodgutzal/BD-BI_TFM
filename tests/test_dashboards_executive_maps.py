@@ -694,3 +694,15 @@ def test_maps_st_stop_dentro_de_una_seccion_no_se_trata_como_un_error(base, monk
     assert not at.exception and not any("No se pudo mostrar" in e.value for e in at.error)
     assert not [r for r in caplog.records if r.name == mp.logger.name]
     assert at.multiselect and not at.dataframe and "📊 Estado actual por ruta" not in [s.value for s in at.subheader]
+
+
+def test_maps_los_selectores_y_casillas_en_columnas_saltan_de_linea(base):
+    """Regresión de la subida a Streamlit 1.69: desde la 1.63, lo que cuelga directamente de una columna se queda en una fila.
+
+    En la pantalla se veían 3 de las 12 rutas elegidas y las etiquetas cortadas («Pines de infraestr...»). `wrap=True`
+    devuelve el comportamiento anterior; `AppTest` no maqueta, así que se comprueba lo que se envía al navegador.
+    """
+    at = _abrir(APP_MAPS)
+    widgets = [*at.multiselect, *at.checkbox]
+    assert len(widgets) == 5
+    assert all(w.proto.HasField("wrap") and w.proto.wrap for w in widgets), [w.label for w in widgets]

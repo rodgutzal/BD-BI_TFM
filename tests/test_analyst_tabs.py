@@ -213,7 +213,8 @@ def test_la_exportacion_ligera_omite_la_polyline(entorno, monkeypatch, con_fecha
 def test_la_exportacion_con_rango_de_fechas_filtra(entorno):
     """Con el rango de fechas activado y un día de historial, la exportación trae menos filas que sin filtro."""
     at = _abrir()
-    at.checkbox[[c.label for c in at.checkbox].index("Limitar por rango de fechas")].set_value(True)
+    # Se ejecuta antes de mover el slider porque nace deshabilitado, y AppTest (como el navegador) ya no deja tocarlo así.
+    at.checkbox[[c.label for c in at.checkbox].index("Limitar por rango de fechas")].set_value(True).run()
     at.slider[[s.label for s in at.slider].index("Días de historial a incluir")].set_value(1).run()
     _generar(at)
     assert not at.exception

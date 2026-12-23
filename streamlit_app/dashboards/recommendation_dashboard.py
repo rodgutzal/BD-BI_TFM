@@ -913,7 +913,7 @@ def render_score_map(out, panorama=None, zona: Optional[str] = None, categoria: 
         c_modo.radio("Color por", ps.MODOS_COLOR, horizontal=True, key=f"reco_modo_celdas_{categoria}")
         == ps.MODO_PERCENTIL
     )
-    isla = c2.toggle("Ver toda la isla", value=False, key=f"reco_mapa_isla_{categoria}")
+    isla = c2.toggle("Ver toda la isla", value=False, key=f"reco_mapa_isla_{categoria}", wrap=True)
     st.plotly_chart(build_score_map(out, panorama, zona, capa, isla, por_percentil), width="stretch")
     valores, _ = pv.layer_values(panorama.vista[pv.zone_cells(panorama.vista, zona)], capa)
     n, sin_dato = int(valores.notna().sum()), int(valores.isna().sum())

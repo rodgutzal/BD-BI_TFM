@@ -1,44 +1,49 @@
-"""Regresión: el middleware de gzip de Streamlit debe emitir `http.response.start` también para imágenes.
+"""Regresión: el middleware de gzip de Streamlit debe servir `/media` sin romper el protocolo ASGI.
 
-Qué demuestra: con `streamlit==1.57.0` y `starlette>=1.8`, las respuestas de los tipos que Streamlit excluye de la
-compresión a propósito (imágenes, audio, vídeo) nunca envían `http.response.start` y uvicorn aborta con
-`RuntimeError: Expected ASGI message 'http.response.start', but got 'http.response.body'`. En la app eso es un HTTP 500
-en `/media/<hash>.png`: la imagen del árbol del Random Forest (hoy un `st.image`) se veía rota. Starlette 1.8
-cambió `GZipMiddleware` para enviar el arranque de inmediato, y `_handle_response_start` de Streamlit 1.57 sobrescribe esa
-rama sin enviar nada. `requirements.txt` ancla `starlette==1.6.0` por esto.
+Qué demuestra: cada tipo que pasa por `/media/...` (imágenes, audio, vídeo, descargas) sale con UN
+`http.response.start` antes del primer cuerpo, estado 200 y el contenido intacto. Con `streamlit==1.57.0` y
+`starlette>=1.8` no se cumplía: el middleware de Streamlit sobrescribía una rama de `GZipMiddleware` y no enviaba el
+arranque, así que `/media/<hash>.png` devolvía 500 y la imagen del árbol del Random Forest se veía rota. Streamlit 1.69
+reescribió el middleware: ya no hereda los responders de Starlette, delega en su `GZipMiddleware` de serie y es este
+quien decide por tipo de contenido y código de estado qué se comprime (con starlette >= 1.5).
 
 Por qué importa: `AppTest` no levanta el servidor HTTP, así que el resto de la suite pasa en verde con la imagen rota.
 Este test habla ASGI directamente con el middleware real, sin navegador y sin `starlette.testclient`. `TestClient`
-también serviría: con starlette 1.6.0 falla si llega un cuerpo sin `http.response.start` previo. Pero exige `httpx2` o,
-como opción obsoleta que avisa, `httpx`, y `httpx` solo está en `requirements-dev.txt` (>=0.27, por `tests/test_api.py`),
-no en `requirements.txt`. Hablando ASGI, esta regresión de una dependencia de producción se comprueba sin añadir nada a
-ella salvo pytest, y la aserción que importa (el ORDEN de los mensajes: el arranque antes del primer cuerpo) queda
-escrita aquí, en `_arranque`, en vez de depender de un `assert` interno del cliente.
+exigiría `httpx2` o `httpx`, que solo está en `requirements-dev.txt`, no en `requirements.txt`. Hablando ASGI, una
+regresión de una dependencia de producción se comprueba sin añadir nada a ella salvo pytest, y la aserción que importa
+(el ORDEN de los mensajes: el arranque antes del primer cuerpo) queda escrita aquí, en `_arranque`.
 
 Importa un módulo PRIVADO de Streamlit (`streamlit.web.server.starlette.starlette_gzip_middleware`). Si Streamlit lo
-mueve o lo renombra, este test romperá con un `ImportError`, y romper ahí es DESEABLE: es la señal de que hay que revisar
-esta incompatibilidad (quizá ya se puede quitar el anclaje de starlette). Por eso NO lleva `skipif` ni `importorskip`:
-un salto silencioso nos dejaría otra vez ciegos, que es justo el problema que este test evita.
+mueve o lo renombra, este test romperá con un `ImportError`, y romper ahí es DESEABLE: es la señal de que hay que volver
+a mirar cómo se sirve `/media`. Por eso NO lleva `skipif` ni `importorskip`: un salto silencioso nos dejaría otra vez
+ciegos, que es justo el problema que este test evita.
 """
 
 import asyncio
 import gzip
 
 import pytest
+import starlette
+from packaging.version import Version
 from streamlit.web.server.starlette import starlette_gzip_middleware as mod
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 4000
 HTML = b"<p>hola</p>" * 500
 
+# Los binarios ya comprimidos deben salir tal cual; los textuales (un CSV de st.download_button, un SVG) Streamlit 1.69
+# los deja comprimir aunque vayan por /media, cosa que la 1.57 también hacía.
+SIN_COMPRIMIR = ["image/png", "image/jpeg", "image/gif", "audio/wav", "audio/mpeg", "video/mp4", "video/webm"]
+COMPRIMIBLES = ["image/svg+xml", "text/csv", "application/octet-stream"]
 
-def _app_trivial(content_type: bytes, body: bytes):
-    """App ASGI mínima que responde 200 con el cuerpo dado, en dos mensajes como cualquier respuesta real."""
+
+def _app_trivial(content_type: bytes, body: bytes, status: int = 200):
+    """App ASGI mínima que responde con el cuerpo dado, en dos mensajes como cualquier respuesta real."""
 
     async def app(scope, receive, send):
         await send(
             {
                 "type": "http.response.start",
-                "status": 200,
+                "status": status,
                 "headers": [(b"content-type", content_type), (b"content-length", str(len(body)).encode())],
             }
         )
@@ -47,9 +52,16 @@ def _app_trivial(content_type: bytes, body: bytes):
     return app
 
 
-def _pedir(path: str, content_type: bytes, body: bytes, accept_encoding: bytes) -> list[dict]:
+def _pedir(
+    path: str,
+    content_type: bytes,
+    body: bytes,
+    accept_encoding: bytes,
+    status: int = 200,
+    extra_headers: tuple = (),
+) -> list[dict]:
     """Envía un GET al middleware real envolviendo `_app_trivial` y devuelve los mensajes ASGI que emitió."""
-    app = mod.SelectiveGZipMiddleware(_app_trivial(content_type, body))
+    app = mod.SelectiveGZipMiddleware(_app_trivial(content_type, body, status))
     scope = {
         "type": "http",
         "http_version": "1.1",
@@ -57,7 +69,7 @@ def _pedir(path: str, content_type: bytes, body: bytes, accept_encoding: bytes) 
         "path": path,
         "raw_path": path.encode(),
         "query_string": b"",
-        "headers": [(b"accept-encoding", accept_encoding), (b"host", b"localhost")],
+        "headers": [(b"accept-encoding", accept_encoding), (b"host", b"localhost"), *extra_headers],
         "scheme": "http",
         "server": ("localhost", 8501),
         "client": ("127.0.0.1", 1234),
@@ -86,26 +98,47 @@ def _cuerpo(mensajes: list[dict]) -> bytes:
 
 
 @pytest.mark.parametrize("accept_encoding", [b"gzip", b"identity"])
-def test_una_imagen_png_emite_http_response_start(accept_encoding):
-    """Un `image/png` (excluido de la compresión) sale intacto y con su arranque, con gzip y con identity.
+@pytest.mark.parametrize("content_type", SIN_COMPRIMIR)
+def test_un_medio_ya_comprimido_sale_con_arranque_e_intacto(content_type, accept_encoding):
+    """Imagen, audio y vídeo salen con 200, con su arranque y sin recomprimir, acepte o no gzip el cliente.
 
-    Son dos responders distintos (`_MediaAwareGZipResponder` si el cliente acepta gzip, `_MediaAwareIdentityResponder`
-    si no) y los dos pasan por `_handle_response_start`. Con starlette >= 1.8 ninguno enviaba el arranque.
+    Son los tipos que daban 500 con Streamlit 1.57 y starlette >= 1.8, por las dos ramas (gzip e identity).
     """
-    mensajes = _pedir("/media/fake.png", b"image/png", PNG, accept_encoding)
+    mensajes = _pedir("/media/fake", content_type.encode(), PNG, accept_encoding)
     arranque = _arranque(mensajes)
     cabeceras = dict(arranque["headers"])
     assert arranque["status"] == 200
-    assert cabeceras[b"content-type"] == b"image/png"
-    assert b"content-encoding" not in cabeceras  # no se comprime
+    assert cabeceras[b"content-type"] == content_type.encode()
+    assert b"content-encoding" not in cabeceras
     assert _cuerpo(mensajes) == PNG
 
 
-def test_un_video_tambien_emite_http_response_start():
-    """Audio y vídeo son los otros tipos excluidos que Streamlit añade a la lista de Starlette; fallaban igual."""
-    mensajes = _pedir("/media/fake.mp4", b"video/mp4", PNG, b"gzip")
-    assert _arranque(mensajes)["status"] == 200
-    assert _cuerpo(mensajes) == PNG
+@pytest.mark.parametrize("accept_encoding", [b"gzip", b"identity"])
+@pytest.mark.parametrize("content_type", COMPRIMIBLES)
+def test_una_descarga_comprimible_por_media_llega_entera(content_type, accept_encoding):
+    """Lo que Streamlit 1.69 sí comprime en `/media` (CSV de descarga, SVG) llega entero al deshacer el gzip."""
+    mensajes = _pedir("/media/fake", content_type.encode(), HTML, accept_encoding)
+    arranque = _arranque(mensajes)
+    cabeceras = dict(arranque["headers"])
+    assert arranque["status"] == 200
+    comprimido = cabeceras.get(b"content-encoding") == b"gzip"
+    assert comprimido == (accept_encoding == b"gzip")
+    cuerpo = _cuerpo(mensajes)
+    assert (gzip.decompress(cuerpo) if comprimido else cuerpo) == HTML
+
+
+def test_una_respuesta_parcial_no_se_comprime():
+    """Un 206 (saltar dentro de un vídeo o audio) no se comprime: `Content-Range` describe los bytes sin comprimir.
+
+    Streamlit 1.57 esquivaba la compresión por la ruta `/media`; 1.69 confía en que starlette >= 1.5 salte los 206.
+    """
+    mensajes = _pedir(
+        "/media/fake.bin", b"text/plain", HTML, b"gzip", status=206, extra_headers=((b"range", b"bytes=0-99"),)
+    )
+    arranque = _arranque(mensajes)
+    assert arranque["status"] == 206
+    assert b"content-encoding" not in dict(arranque["headers"])
+    assert _cuerpo(mensajes) == HTML
 
 
 def test_control_un_html_comprimible_sigue_saliendo_comprimido():
@@ -119,3 +152,11 @@ def test_control_un_html_comprimible_sigue_saliendo_comprimido():
     assert arranque["status"] == 200
     assert cabeceras[b"content-encoding"] == b"gzip"
     assert gzip.decompress(_cuerpo(mensajes)) == HTML
+
+
+def test_el_starlette_instalado_esta_parcheado():
+    """starlette < 1.11.0 tiene CVE-2026-155725 (denegación de servicio por el charset de un multipart), sin backport.
+
+    Streamlit admite desde la 0.46, así que un entorno ya montado puede conservar una versión vulnerable sin avisar.
+    """
+    assert Version(starlette.__version__) >= Version("1.11.0")

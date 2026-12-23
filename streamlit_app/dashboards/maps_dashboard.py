@@ -468,6 +468,8 @@ def main():
 
     db = get_database()
 
+    # wrap=True: desde Streamlit 1.63, un multiselect o una casilla puestos directamente en una columna no saltan de línea
+    # (se veían 3 de las 12 rutas y «Pines de infraestr...»).
     col1, col2 = st.columns(2)
     with col1:
         route_labels = [f"{origin} → {destination}" for origin, destination in ROUTES]
@@ -475,6 +477,7 @@ def main():
             "Rutas a mostrar",
             route_labels,
             default=route_labels,
+            wrap=True,
         )
         selected_routes = [ROUTES[route_labels.index(label)] for label in selected_labels]
 
@@ -494,6 +497,7 @@ def main():
                 list(POI_CATEGORY_STYLE.keys()),
                 default=OVERPASS_DEFAULT_CATEGORIES,
                 format_func=lambda c: POI_CATEGORY_STYLE[c]["label"],
+                wrap=True,
             )
         elif poi_source == "Foursquare":
             poi_labels = st.multiselect(
@@ -501,6 +505,7 @@ def main():
                 list(POI_CATEGORY_STYLE_FOURSQUARE.keys()),
                 default=list(POI_CATEGORY_STYLE_FOURSQUARE.keys()),
                 format_func=lambda c: POI_CATEGORY_STYLE_FOURSQUARE[c]["label"],
+                wrap=True,
             )
         else:
             poi_labels = []
@@ -509,11 +514,12 @@ def main():
 
     # Interruptores de capa: casillas independientes (no un radio) para poder combinarlas. El calor nace apagado.
     capa1, capa2, capa3 = st.columns(3)
-    mostrar_rutas = capa1.checkbox("Rutas por retraso", value=True)
-    mostrar_pines = capa2.checkbox("Pines de infraestructura", value=True)
+    mostrar_rutas = capa1.checkbox("Rutas por retraso", value=True, wrap=True)
+    mostrar_pines = capa2.checkbox("Pines de infraestructura", value=True, wrap=True)
     mostrar_calor = capa3.checkbox(
         "Mapa de calor de infraestructura",
         value=False,
+        wrap=True,
         help="Densidad de los mismos POIs que los pines (misma fuente y categorías). Útil donde los pines se solapan.",
     )
 
