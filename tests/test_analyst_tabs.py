@@ -222,6 +222,18 @@ def test_la_exportacion_con_rango_de_fechas_filtra(entorno):
     assert exito and int(exito[0].split()[0].replace(",", "")) < 100  # solo ~24 h de las 60/40 horas
 
 
+def test_la_casilla_de_fechas_en_columna_lleva_wrap(entorno):
+    """La casilla que vive en una columna lleva `wrap=True`, como todo multiselect, checkbox o toggle en columna.
+
+    Es prevención, no una regresión vista: hoy la etiqueta cabe (159 px en una columna de 205 como mínimo), pero desde
+    Streamlit 1.63 una etiqueta más larga o una barra lateral ensanchada la recortarían sin este parámetro.
+    """
+    at = _abrir()
+    assert not at.exception
+    casilla = at.checkbox[[c.label for c in at.checkbox].index("Limitar por rango de fechas")]
+    assert casilla.proto.HasField("wrap") and casilla.proto.wrap
+
+
 def test_la_exportacion_sin_datos_avisa(entorno):
     """Si la tabla está vacía, la exportación avisa «No hay datos disponibles» en vez de fallar."""
     db, tmp = entorno

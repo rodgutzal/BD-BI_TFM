@@ -469,7 +469,8 @@ def main():
     db = get_database()
 
     # wrap=True: desde Streamlit 1.63, un multiselect o una casilla puestos directamente en una columna no saltan de línea
-    # (se veían 3 de las 12 rutas y «Pines de infraestr...»).
+    # (se veían 3 de las 12 rutas y «Pines de infraestr...»). El `st.radio` de la segunda columna no lleva el parámetro
+    # porque en la 1.69 no lo tiene.
     col1, col2 = st.columns(2)
     with col1:
         route_labels = [f"{origin} → {destination}" for origin, destination in ROUTES]

@@ -1325,6 +1325,7 @@ def test_los_controles_en_columnas_del_panorama_saltan_de_linea(pagina):
     pagina.run()
     pagina.text_input[0].set_value("un restaurante")
     next(b for b in pagina.button if "Buscar" in b.label).click().run()
+    assert not pagina.exception, [e.value for e in pagina.exception]
     en_columnas = [w for w in pagina.multiselect if w.label.startswith("Competencia")]
     en_columnas += [w for w in pagina.toggle if w.label == "Ver toda la isla"]
     assert len(en_columnas) == 3

@@ -30,13 +30,13 @@ from streamlit.web.server.starlette import starlette_gzip_middleware as mod
 PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 4000
 HTML = b"<p>hola</p>" * 500
 
-# Los binarios ya comprimidos deben salir tal cual; los textuales (un CSV de st.download_button, un SVG) Streamlit 1.69
-# los deja comprimir aunque vayan por /media, cosa que la 1.57 también hacía.
+# Los binarios ya comprimidos deben salir tal cual. De las descargas (un CSV de st.download_button, un SVG) no se fija
+# si se comprimen: lo decide la lista de exclusiones de starlette, que puede crecer sin que el producto cambie.
 SIN_COMPRIMIR = ["image/png", "image/jpeg", "image/gif", "audio/wav", "audio/mpeg", "video/mp4", "video/webm"]
-COMPRIMIBLES = ["image/svg+xml", "text/csv", "application/octet-stream"]
+DESCARGAS = ["image/svg+xml", "text/csv", "application/octet-stream"]
 
 
-def _app_trivial(content_type: bytes, body: bytes, status: int = 200):
+def _app_trivial(content_type: bytes, body: bytes, status: int = 200, cabeceras: tuple = ()):
     """App ASGI mínima que responde con el cuerpo dado, en dos mensajes como cualquier respuesta real."""
 
     async def app(scope, receive, send):
@@ -44,7 +44,7 @@ def _app_trivial(content_type: bytes, body: bytes, status: int = 200):
             {
                 "type": "http.response.start",
                 "status": status,
-                "headers": [(b"content-type", content_type), (b"content-length", str(len(body)).encode())],
+                "headers": [(b"content-type", content_type), (b"content-length", str(len(body)).encode()), *cabeceras],
             }
         )
         await send({"type": "http.response.body", "body": body, "more_body": False})
@@ -59,9 +59,10 @@ def _pedir(
     accept_encoding: bytes,
     status: int = 200,
     extra_headers: tuple = (),
+    cabeceras_respuesta: tuple = (),
 ) -> list[dict]:
     """Envía un GET al middleware real envolviendo `_app_trivial` y devuelve los mensajes ASGI que emitió."""
-    app = mod.SelectiveGZipMiddleware(_app_trivial(content_type, body, status))
+    app = mod.SelectiveGZipMiddleware(_app_trivial(content_type, body, status, cabeceras_respuesta))
     scope = {
         "type": "http",
         "http_version": "1.1",
@@ -114,15 +115,18 @@ def test_un_medio_ya_comprimido_sale_con_arranque_e_intacto(content_type, accept
 
 
 @pytest.mark.parametrize("accept_encoding", [b"gzip", b"identity"])
-@pytest.mark.parametrize("content_type", COMPRIMIBLES)
-def test_una_descarga_comprimible_por_media_llega_entera(content_type, accept_encoding):
-    """Lo que Streamlit 1.69 sí comprime en `/media` (CSV de descarga, SVG) llega entero al deshacer el gzip."""
+@pytest.mark.parametrize("content_type", DESCARGAS)
+def test_una_descarga_por_media_llega_entera(content_type, accept_encoding):
+    """Una descarga por `/media` (CSV, SVG) sale con su arranque e íntegra, se comprima o no.
+
+    Lo único tajante sobre la compresión: a un cliente que no acepta gzip no se le manda gzip.
+    """
     mensajes = _pedir("/media/fake", content_type.encode(), HTML, accept_encoding)
     arranque = _arranque(mensajes)
     cabeceras = dict(arranque["headers"])
     assert arranque["status"] == 200
     comprimido = cabeceras.get(b"content-encoding") == b"gzip"
-    assert comprimido == (accept_encoding == b"gzip")
+    assert not (comprimido and accept_encoding == b"identity")
     cuerpo = _cuerpo(mensajes)
     assert (gzip.decompress(cuerpo) if comprimido else cuerpo) == HTML
 
@@ -131,14 +135,28 @@ def test_una_respuesta_parcial_no_se_comprime():
     """Un 206 (saltar dentro de un vídeo o audio) no se comprime: `Content-Range` describe los bytes sin comprimir.
 
     Streamlit 1.57 esquivaba la compresión por la ruta `/media`; 1.69 confía en que starlette >= 1.5 salte los 206.
+    La respuesta imita la de la ruta `/media` de Streamlit: solo los bytes pedidos, con `Content-Range` y
+    `Accept-Ranges`. El tramo pasa de 500 bytes, el mínimo que comprime el middleware: con uno menor saldría sin
+    comprimir aunque los 206 no se respetaran.
     """
+    tramo = HTML[:1000]
+    rango = f"bytes 0-999/{len(HTML)}".encode()
     mensajes = _pedir(
-        "/media/fake.bin", b"text/plain", HTML, b"gzip", status=206, extra_headers=((b"range", b"bytes=0-99"),)
+        "/media/fake.txt",
+        b"text/plain",
+        tramo,
+        b"gzip",
+        status=206,
+        extra_headers=((b"range", b"bytes=0-999"),),
+        cabeceras_respuesta=((b"accept-ranges", b"bytes"), (b"content-range", rango)),
     )
     arranque = _arranque(mensajes)
+    cabeceras = dict(arranque["headers"])
     assert arranque["status"] == 206
-    assert b"content-encoding" not in dict(arranque["headers"])
-    assert _cuerpo(mensajes) == HTML
+    assert b"content-encoding" not in cabeceras
+    assert cabeceras[b"content-range"] == rango
+    assert cabeceras[b"content-length"] == b"1000"
+    assert _cuerpo(mensajes) == tramo
 
 
 def test_control_un_html_comprimible_sigue_saliendo_comprimido():

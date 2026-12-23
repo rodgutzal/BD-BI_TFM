@@ -901,6 +901,7 @@ def render_score_map(out, panorama=None, zona: Optional[str] = None, categoria: 
         st.caption(f"Las {len(out)} zonas que estás comparando, coloreadas por su puntaje.")
         return
     c1, c_modo, c2 = st.columns([3, 2, 1])
+    # Solo el interruptor lleva wrap=True: `st.radio` no tiene ese parámetro en la 1.69.
     # Las claves llevan la categoría, como el resto de controles: buscar otro negocio no debe arrastrar la lente elegida.
     capa = c1.radio(
         "Color de las celdas",

@@ -442,7 +442,11 @@ def render_full_export():
 
     col1, col2 = st.columns(2)
     with col1:
-        limit_dates = st.checkbox("Limitar por rango de fechas", value=False)
+        # wrap=True es prevención, no arregla nada visible: desde Streamlit 1.63 una casilla puesta directamente en una
+        # columna no salta de línea. Medido en el navegador, la etiqueta ocupa 159 px, solo se recortaría con la columna
+        # por debajo de unos 183 px y la más estrecha encontrada (entre 641 y 1400 px de ventana) fue de 205.
+        # Regla del proyecto: todo multiselect, checkbox o toggle directamente en una columna lleva wrap=True.
+        limit_dates = st.checkbox("Limitar por rango de fechas", value=False, wrap=True)
     with col2:
         export_days = st.slider("Días de historial a incluir", 1, 365, 90, disabled=not limit_dates)
 

@@ -6,12 +6,12 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**68 archivos · 1494 funciones de test · 1774 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**68 archivos · 1495 funciones de test · 1775 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
 | [`tests/test_analyst_quality.py`](#teststest_analyst_qualitypy) | 6 | 6 |
-| [`tests/test_analyst_tabs.py`](#teststest_analyst_tabspy) | 22 | 30+ |
+| [`tests/test_analyst_tabs.py`](#teststest_analyst_tabspy) | 23 | 31+ |
 | [`tests/test_analytics.py`](#teststest_analyticspy) | 3 | 3 |
 | [`tests/test_analyze_weather_effect.py`](#teststest_analyze_weather_effectpy) | 4 | 4 |
 | [`tests/test_api.py`](#teststest_apipy) | 14 | 20 |
@@ -118,6 +118,7 @@
 - `test_la_exportacion_incluye_todas_las_rutas_y_la_polyline_por_defecto` — La exportación por defecto incluye las filas de todas las rutas e informa de cuántas son.
 - `test_la_exportacion_ligera_omite_la_polyline` ×2 — La casilla de la polyline debe respetarse tanto en la exportación total como en la limitada por fechas.
 - `test_la_exportacion_con_rango_de_fechas_filtra` — Con el rango de fechas activado y un día de historial, la exportación trae menos filas que sin filtro.
+- `test_la_casilla_de_fechas_en_columna_lleva_wrap` — La casilla que vive en una columna lleva `wrap=True`, como todo multiselect, checkbox o toggle en columna.
 - `test_la_exportacion_sin_datos_avisa` — Si la tabla está vacía, la exportación avisa «No hay datos disponibles» en vez de fallar.
 - `test_el_explorador_muestra_los_datos_de_la_ruta_elegida` — El Data Explorer muestra una tabla con las 60 filas de la ruta elegida.
 - `test_las_pruebas_estadisticas_corren_con_datos_suficientes` — Con datos suficientes, la pestaña de pruebas estadísticas muestra las pruebas de estacionariedad y sus resultados.
@@ -1917,7 +1918,7 @@
 > ciegos, que es justo el problema que este test evita.
 
 - `test_un_medio_ya_comprimido_sale_con_arranque_e_intacto` — Imagen, audio y vídeo salen con 200, con su arranque y sin recomprimir, acepte o no gzip el cliente.
-- `test_una_descarga_comprimible_por_media_llega_entera` — Lo que Streamlit 1.69 sí comprime en `/media` (CSV de descarga, SVG) llega entero al deshacer el gzip.
+- `test_una_descarga_por_media_llega_entera` — Una descarga por `/media` (CSV, SVG) sale con su arranque e íntegra, se comprima o no.
 - `test_una_respuesta_parcial_no_se_comprime` — Un 206 (saltar dentro de un vídeo o audio) no se comprime: `Content-Range` describe los bytes sin comprimir.
 - `test_control_un_html_comprimible_sigue_saliendo_comprimido` — Control: `text/html` va bien en cualquier versión; confirma que el montaje del test es válido.
 - `test_el_starlette_instalado_esta_parcheado` — starlette < 1.11.0 tiene CVE-2026-155725 (denegación de servicio por el charset de un multipart), sin backport.
