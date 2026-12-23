@@ -19,6 +19,7 @@ sobrestima la calidad con datos futuros.
 
 from __future__ import annotations
 
+import io
 import sys
 from pathlib import Path
 
@@ -239,6 +240,7 @@ CLASES_ARBOL = ["Normal", "Alta demora"]
 _FUENTE_PRUEBA_ARBOL = 10.0
 # st.pyplot guarda con dpi 200 y recorte al contenido (bbox_inches="tight", pad 0,1 pulgadas por lado).
 _PAD_PYPLOT_IN = 0.2
+PNG_DPI_ARBOL = 200
 
 
 def _envolver_nombre(nombre: str, ancho: int = ANCHO_NOMBRE_ARBOL) -> str:
@@ -348,6 +350,7 @@ def _plot_tree_figure(rf_model, feature_names: list[str], max_depth_view: int):
         "fontsize": fontsize,
         "imagen_px": imagen_px,  # ancho de la imagen que se muestra, a escala 1
         "texto_px": texto_nativo_px,  # letra a escala 1
+        "png_ancho_px": imagen_px * PNG_DPI_ARBOL / DPI_ARBOL,  # ancho del PNG a tamaño natural (dpi de st.pyplot)
         "texto_en_contenedor": lambda contenedor_px: texto_nativo_px * contenedor_px / imagen_px,
         "contenedor_minimo_px": TEXTO_MIN_PX * imagen_px / texto_nativo_px,
         "profundidad_real": int(arbol.get_depth()),
@@ -416,13 +419,22 @@ def _texto_arbol(n_arboles: int, max_depth_rf, info: dict, max_depth_view: int) 
         "mayoritaria (`Normal` = «Movilidad normal»). El color es la clase y su intensidad, la pureza.\n\n"
         f"**Tamaño de la letra (medido):** la imagen se dibuja a {info['imagen_px']:,.0f} px de ancho y el navegador la "
         f"ajusta al contenedor. Con {max_depth_view} niveles la letra mide ≈{info['texto_en_contenedor'](1400):.0f} px a "
-        f"1400 px de contenedor y llega a {TEXTO_MIN_PX} px desde ≈{info['contenedor_minimo_px']:,.0f} px de ancho. "
-        + (
-            "En un contenedor más estrecho se lee la forma del árbol, no el texto."
-            if info["contenedor_minimo_px"] > 1400
-            else "En un contenedor más estrecho el texto baja de ese tamaño."
-        )
+        f"1400 px de contenedor. **Con {max_depth_view} niveles el texto se lee (≥{TEXTO_MIN_PX} px) si el contenedor "
+        f"mide al menos ≈{info['contenedor_minimo_px']:,.0f} px de ancho.** En uno más estrecho el navegador reduce la "
+        "imagen y la letra con ella: ensancha la ventana o descarga el PNG, que va a tamaño completo "
+        f"({info['png_ancho_px']:,.0f} px de ancho)."
     )
+
+
+def _png_arbol(fig) -> bytes:
+    """PNG del árbol tal como lo genera `st.pyplot` (dpi 200, recorte al contenido), a tamaño natural.
+
+    Es la MISMA imagen que se muestra, sin reescalar: se genera una sola vez y sirve para la pantalla y para la
+    descarga (antes `st.pyplot` la generaba por su cuenta), así que la descarga no cuesta un dibujo más.
+    """
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=PNG_DPI_ARBOL, bbox_inches="tight", facecolor=fig.get_facecolor())
+    return buf.getvalue()
 
 
 def render_classification(d: pd.DataFrame) -> None:
@@ -512,7 +524,21 @@ def render_classification(d: pd.DataFrame) -> None:
             help="Solo limita lo que se dibuja; el árbol entrenado internamente es más profundo.",
         )
         fig_tree, info_arbol = _plot_tree_figure(res["model"], res["feature_names"], max_depth_view)
-        st.pyplot(fig_tree)
+        png = _png_arbol(fig_tree)
+        st.image(png, width="stretch")
+        st.download_button(
+            f"⬇️ Descargar el árbol en PNG a tamaño completo ({info_arbol['png_ancho_px']:,.0f} px de ancho)",
+            png,
+            file_name=f"arbol_rf_{max_depth_view}_niveles.png",
+            mime="image/png",
+            key="pm_tree_png",
+            on_click="ignore",
+            help=(
+                f"En pantalla la imagen se ajusta al ancho de la ventana; con {max_depth_view} niveles el texto llega a "
+                f"{TEXTO_MIN_PX} px desde ≈{info_arbol['contenedor_minimo_px']:,.0f} px de contenedor. El archivo no se "
+                "reescala."
+            ),
+        )
         st.caption(_texto_arbol(len(res["model"].estimators_), res["model"].max_depth, info_arbol, max_depth_view))
 
 

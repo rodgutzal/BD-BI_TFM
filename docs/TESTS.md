@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**68 archivos · 1481 funciones de test · 1754 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**68 archivos · 1484 funciones de test · 1757 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -61,7 +61,7 @@
 | [`tests/test_operations_status.py`](#teststest_operations_statuspy) | 11 | 16 |
 | [`tests/test_ors_null_fields.py`](#teststest_ors_null_fieldspy) | 2 | 2 |
 | [`tests/test_poi_extraction.py`](#teststest_poi_extractionpy) | 23 | 23 |
-| [`tests/test_predictive_arbol_roc_auc.py`](#teststest_predictive_arbol_roc_aucpy) | 12 | 15 |
+| [`tests/test_predictive_arbol_roc_auc.py`](#teststest_predictive_arbol_roc_aucpy) | 15 | 18 |
 | [`tests/test_predictive_modeling_dashboard.py`](#teststest_predictive_modeling_dashboardpy) | 13 | 13 |
 | [`tests/test_predictive_modeling_ondemand.py`](#teststest_predictive_modeling_ondemandpy) | 6 | 6 |
 | [`tests/test_query_measurements_polyline.py`](#teststest_query_measurements_polylinepy) | 8 | 8 |
@@ -1625,6 +1625,9 @@
 - `test_el_arbol_usa_el_fondo_oscuro_de_la_app_y_trazos_claros` — Fondo de figura y de ejes oscuros (el del tema de Streamlit) y flechas y True/False claros.
 - `test_el_pie_dice_que_es_uno_de_n_y_que_la_vista_esta_recortada` — El pie dice que es el primero de los N árboles, que el RF no tiene max_depth y que la vista está recortada.
 - `test_el_pie_no_afirma_que_no_hay_limite_si_el_bosque_si_lo_tiene` — Si el bosque tuviera max_depth, el pie no dice que no lo tiene: la frase depende del modelo.
+- `test_el_pie_dice_desde_que_ancho_de_contenedor_se_lee_la_profundidad_elegida` — El pie da el ancho mínimo de contenedor calculado para la profundidad elegida y ofrece la descarga.
+- `test_el_png_descargable_es_un_png_a_tamano_natural` — `_png_arbol` entrega bytes de un PNG real, con el ancho natural (dpi 200) y no el reescalado a 1400 px.
+- `test_la_pantalla_ofrece_la_descarga_del_png_del_arbol` — En la app hay un botón de descarga PNG con el nombre que lleva la profundidad, y la imagen del árbol.
 - `test_la_roc_es_cuadrada_y_la_leyenda_queda_fuera_del_area_de_dibujo` — La ROC ancla el eje Y al X en proporción 1:1 (diagonal de azar a 45°) y la leyenda va debajo, sin AUC.
 - `test_el_texto_de_los_dos_auc_explica_que_miden_cosas_distintas_sin_numeros_a_fuego` — El texto distingue CV dentro del entrenamiento de AUC sobre el test, y no escribe ningún AUC concreto.
 - `test_la_pantalla_de_clasificacion_muestra_las_aclaraciones_y_el_auc_del_test` — En la app: el aviso de los dos AUC, el AUC del test bajo la ROC y el pie del árbol con N derivado del modelo.

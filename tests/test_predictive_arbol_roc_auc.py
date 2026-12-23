@@ -148,10 +148,54 @@ def test_el_pie_dice_que_es_uno_de_n_y_que_la_vista_esta_recortada(bosque):
 
 def test_el_pie_no_afirma_que_no_hay_limite_si_el_bosque_si_lo_tiene():
     """Si el bosque tuviera max_depth, el pie no dice que no lo tiene: la frase depende del modelo."""
-    info = {"profundidad_real": 4, "hojas_reales": 9, "imagen_px": 1420, "texto_px": 9.0, "contenedor_minimo_px": 1000}
+    info = {
+        "profundidad_real": 4,
+        "hojas_reales": 9,
+        "imagen_px": 1420,
+        "png_ancho_px": 2840,
+        "texto_px": 9.0,
+        "contenedor_minimo_px": 1000,
+    }
     info["texto_en_contenedor"] = lambda c: 9.0 * c / 1420
     texto = pm._texto_arbol(50, 4, info, 3)
     assert "no tiene límite" not in texto and "como máximo 4 niveles" in texto
+
+
+def test_el_pie_dice_desde_que_ancho_de_contenedor_se_lee_la_profundidad_elegida(bosque):
+    """El pie da el ancho mínimo de contenedor calculado para la profundidad elegida y ofrece la descarga.
+
+    Es lo accionable para el lector (ensanchar la ventana o descargar): dice desde cuántos px se lee, no solo
+    cuánto mide la letra. El número sale de `info`, no está escrito a fuego.
+    """
+    _, info = pm._plot_tree_figure(bosque, NOMBRES, 4)
+    texto = pm._texto_arbol(len(bosque.estimators_), bosque.max_depth, info, 4)
+    assert f"{info['contenedor_minimo_px']:,.0f} px de ancho" in texto
+    assert "descarga el PNG" in texto and f"{info['png_ancho_px']:,.0f} px" in texto
+
+
+def test_el_png_descargable_es_un_png_a_tamano_natural(bosque):
+    """`_png_arbol` entrega bytes de un PNG real, con el ancho natural (dpi 200) y no el reescalado a 1400 px.
+
+    Es el archivo que se descarga para leer el árbol en pantallas donde el navegador lo reduce.
+    """
+    fig, info = pm._plot_tree_figure(bosque, NOMBRES, 3)
+    png = pm._png_arbol(fig)
+    assert png[:8] == b"\x89PNG\r\n\x1a\n"
+    ancho = mpimg.imread(io.BytesIO(png)).shape[1]
+    assert ancho == pytest.approx(info["png_ancho_px"], rel=0.01)
+    assert ancho > pm.ANCHO_ARBOL_PX  # natural, no reducido al ancho de contenedor
+
+
+def test_la_pantalla_ofrece_la_descarga_del_png_del_arbol(llamadas):  # noqa: F811
+    """En la app hay un botón de descarga PNG con el nombre que lleva la profundidad, y la imagen del árbol."""
+    at = AppTest.from_string(APP, default_timeout=300)
+    at.run()
+    at.button(key="pm_btn_clf").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    botones = at.get("download_button")
+    assert botones, "falta el botón de descarga del árbol"
+    assert "Descargar el árbol en PNG" in botones[0].proto.label
+    assert at.get("imgs"), "falta la imagen del árbol"
 
 
 # --------------------------------------------------------------------------
