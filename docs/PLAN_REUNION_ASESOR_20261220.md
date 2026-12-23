@@ -24,17 +24,16 @@ Las estimaciones son eso, estimaciones; no están probadas. El estado del códig
 | 8 | **Bloque 3, paso 6.** Tres capas con interruptor en Maps: rutas, pines y un **mapa de calor** nuevo. Estuvo a punto de retirarse porque la escala saturaba y la capa no decía *cuántos* POIs hay, solo dónde; se arregló fijando la escala a un recuento legible (**satura a 25 POIs coincidentes**), derivado del shader de MapLibre | #102 |
 | 9 | **Bloque 3, paso 7 — último punto del asesor.** Color por **percentil** además de por valor: las celdas con color apreciable pasan de 221 a **831**, y aparecen zonas enteras que el valor bruto dejaba en blanco. Con él **se cierra el bloque 3 entero** | #103 |
 | 10 | **Visibilidad**, tras recorrer la app con la lista del asesor: la justificación pasa del píxel 6.007 al ~1.205, Maps arranca con fuente de POIs (sin ella, dos capas no hacían nada) y la portada se recorta de cuatro frases a dos | #104 |
+| 11 | **Bloque 5, puntos 1-3.** PC1 y PC2 definidos con su varianza y sus cargas, silueta junto al codo y perfil por cluster. La suposición de este plan sobre PC1 resultó **falsa** (§5) | #105 |
+| 12 | **El árbol del Random Forest no era ilegible: no existía.** `/media/*.png` devolvía HTTP 500 por una dependencia sin tope superior. Se ancla `starlette==1.6.0` | #106 (borrador) |
 
 **El Bloque 3 está cerrado entero** (pasos 1 a 7). Los tres puntos que el asesor pidió sobre mapas —resolver los puntos en el mar, mapas con capas, y colorear por porcentaje de ajuste— están los tres entregados **y medidos**.
 
-**Lo siguiente**, con dos candidatos y el recorrido como criterio:
+**La pantalla de Analyst se atacó entera** (#105 y #106), que es lo que el recorrido había señalado como barato y de mayor retorno. Quedó hecho todo lo que estaba en esa lista salvo dos cosas, anotadas abajo: la duplicación entre Executive y Operations, y el título que se corta (no reverificado).
 
-- **Lo barato que el recorrido dejó señalado**: definir PC1 y PC2 (una línea de texto, la petición más barata de la lista), sacar «Modelado Predictivo» de dentro de una pestaña que dice «No trained models yet», y los defectos visuales de Analyst (el árbol del Random Forest ilegible en tema oscuro, la ROC aplastada, las etiquetas del PCA solapadas).
-- **Bloque 5, puntos 1-3**: PCA y clusters explicados, que es lo siguiente del orden propuesto y se solapa con lo anterior.
+**Lo siguiente, por orden del plan:** **Bloque 2** (árbol contra red, preregistrado), que es el de más fondo metodológico y necesita su protocolo antes de tocar código. Después el **Bloque 4** (precálculo, midiendo antes de optimizar) y el **Bloque 5 punto 4** (velocidad / tiempo / geografía), que es **el puente entre las dos mitades del TFM** y lo más interesante que queda.
 
-Hacerlos juntos tiene sentido: **los dos caen en la pantalla de Analyst** y el recorrido ya dijo qué falla en ella.
-
-**Lo que conviene mirar antes de empezar el paso 7.** Pintar por percentil es más legible porque los extremos dejan de comprimir la escala, pero **cambia lo que el color significa**, y eso toca explicarlo en pantalla: un percentil dice «de las 1.107 celdas, esta está por encima del 80 %», no «aquí hay 80 locales». Hay precedente en este mismo bloque de que cambiar la población de referencia mueve cosas (las 2 celdas que perdieron la ★ en el #99).
+**Lo que #106 deja pendiente de cerrar:** sacar el PR de borrador tras la batería y la revisión en el navegador, y **reconstruir la imagen de Docker** — el anclaje de starlette no surte efecto hasta `docker compose build`, así que el árbol sigue roto en el 8501 hasta entonces.
 
 ## El recorrido con la lista del asesor (22-dic-2026)
 
@@ -52,11 +51,13 @@ Corregido en el **PR #104**: pasa al píxel ~1.205, a unos 130 px del nombre de 
 
 **Lo que el recorrido dejó pendiente, por orden de coste:**
 
-1. **Una línea de texto:** el PCA solo rotula «PC1» y «PC2» sin definirlos (punto 15). Es la petición más barata de toda la lista.
-2. **Reubicar, no construir:** «Modelado Predictivo» vive dentro de «Model Performance», cuya primera mitad dice *«No trained models yet»*: la pantalla **desmiente lo que contiene**. Un nombre propio lo haría visible (puntos 6, 7, 13).
-3. **Defectos visuales del mismo tipo que ya corregimos:** el árbol del Random Forest es una **imagen de fondo blanco sobre tema oscuro con texto ilegible**; la curva ROC sale aplastada en pantalla estrecha; las etiquetas del PCA se solapan; un título se corta.
-4. **Una incoherencia de cifras sin explicar:** la tarjeta dice AUC **0.999** y la curva ROC **0.994** para el mismo modelo. Son validación cruzada y test, pero la pantalla no lo aclara.
-5. **Duplicación:** Executive y Operations repiten bloques casi idénticos.
+1. ~~**Una línea de texto:** el PCA solo rotula «PC1» y «PC2» sin definirlos (punto 15).~~ ✅ **Hecho en el #105**, y salió más que una línea: hacían falta la varianza y las cargas, que el código calculaba y tiraba.
+2. ~~**Reubicar, no construir:** «Modelado Predictivo» vive dentro de «Model Performance», cuya primera mitad dice *«No trained models yet»*.~~ ✅ **Resuelto en el #106, pero no como aquí se decía.** No era cuestión de reubicar: los dos bloques hablan de **cosas distintas** —los `*_ensemble.pkl` del disco frente a los modelos en vivo de `st.cache_resource`, que no se guardan— y por eso el aviso seguía diciendo «no hay modelos» después de entrenarlos. Se separó con dos encabezados. De paso: el aviso mandaba ejecutar **`train_models.py`**, que entrena otra cosa.
+3. **Defectos visuales.** ✅ El árbol y la ROC, en el #106; las etiquetas del PCA, en el #105 (de 4 pares solapados a 1906 px y 6 a 1366 px, resueltas por geometría). ⬜ Queda «un título se corta», **no reverificado desde el recorrido**.
+   - ⚠️ **Lo que este plan decía del árbol era falso.** No era «una imagen de fondo blanco con texto ilegible»: **no cargaba en absoluto** (`naturalWidth = 0`, HTTP 500 en `/media/*.png`). La causa no era el tema oscuro sino `starlette>=0.40.0` sin tope superior. Lección: **un defecto descrito de oído se describe mal**; hizo falta mirar la app para verlo.
+   - ⚠️ Y «la ROC sale aplastada en pantalla estrecha» también era falso **en la dirección**: salía aplastada en la **ancha** (440×240 y diagonal a 26,1° a 1906 px) y estrecha y alta en la angosta (175×240, 51,0° a 1366 px). Nunca cuadrada.
+4. ~~**Una incoherencia de cifras sin explicar:** la tarjeta dice AUC 0.999 y la curva ROC 0.994.~~ ✅ **Hecho en el #106.** La cifra de este plan ya había caducado: hoy la ROC da **0.993** en el contenedor y 0.994 en local, porque los datos siguen creciendo. Por eso el texto nuevo **no lleva ningún AUC escrito a mano** y hay un test que lo comprueba.
+5. ⬜ **Duplicación:** Executive y Operations repiten bloques casi idénticos. **Sigue pendiente.**
 
 **Y una lección que el recorrido confirmó por segunda vez:** lo caro no es construir, es que se encuentre. De los 16 puntos, **nueve estaban construidos y escondidos**.
 
@@ -69,6 +70,11 @@ Corregido en el **PR #104**: pasa al píxel ~1.205, a unos 130 px del nombre de 
 5. **No se verifica un árbol que se está editando.** En el #99 se lanzó la batería a la vez que los arreglos y midió una instantánea intermedia; desde entonces el verificador comprueba los MD5 antes y después.
 6. **Al encargar una medición, decir QUÉ se mide.** Dos revisiones midieron «el rótulo de Birkirkara» y dieron 4,7:1 y 2,9:1, y ninguna se equivocó: había dos rótulos con el mismo texto, uno encima del relleno y otro debajo.
 7. **Lo que se ve solo se comprueba mirando.** Los defectos de color del #97, el artefacto de antialias del #100 y la incoherencia del *hover* del #99 no los podía cazar ni `AppTest` (devuelve el objeto sin estilo) ni `/code-review` (comprueba que el CSS es válido, no de qué color es).
+8. **Una suite verde no dice que la app funcione, y el #106 es la prueba.** El árbol del Random Forest llevaba quién sabe cuánto sin cargar —HTTP 500— con **1.795 tests en verde**: `AppTest` no levanta el servidor HTTP, así que ninguna prueba podía verlo. Y en local hay starlette 1.6.0, de modo que la app **solo estaba rota en Docker**, que es justo la que se mira. Donde la suite no puede llegar, hay que escribir la prueba que sí llega: la de regresión habla **ASGI directamente** con el middleware, sin navegador.
+9. **Una dependencia sin tope superior es una bomba de relojería.** `streamlit==1.57.0` declara `starlette>=0.40.0`; starlette llegó a 1.8.0, cambió el contrato de `GZipMiddleware` y rompió una función que Streamlit sobrescribe. Nada de esto aparece en el repositorio: la versión que rompe entró **al reconstruir la imagen**, sin que ningún archivo cambiara.
+10. **Un defecto descrito de oído se describe mal.** Este plan afirmaba que el árbol era «una imagen de fondo blanco con texto ilegible» (no cargaba) y que la ROC salía «aplastada en pantalla estrecha» (lo estaba en la ancha). Las dos descripciones venían de informes, no de mirar.
+11. **Comprobar el caso límite, no solo el caso real.** La frase que interpreta PC1 se derivaba de los signos de las cargas y parecía correcta; con las cargas invertidas —que en PCA es un resultado igual de válido— decía «crece con las cuatro» mientras imprimía las cuatro en negativo. Salió de probar la inversión a propósito, no de leer el código.
+12. **Medir antes de prometer, y aceptar el resultado.** El reescalado del navegador impone `letra_px = fontsize/72 × contenedor / ancho_imagen`: **agrandar la figura no mejora nada**. Eso cerró la solución obvia y obligó a acortar el texto de las cajas y a decir en pantalla a partir de qué ancho se lee cada profundidad, en vez de prometer legibilidad.
 
 ---
 
@@ -346,9 +352,10 @@ El único sitio donde la comparación tiene sentido es el **modelo de oferta esp
 
 ### Pasos
 
-1. **Nombrar PC1 y PC2, que es lo que pidió.** Mostrar las **cargas** (cuánto pesa cada variable original en cada componente) y la **varianza explicada** de cada eje. Con cuatro variables la interpretación suele salir sola: lo normal es que PC1 sea un eje «corredor largo y lento contra corto y rápido» y PC2 separe la congestión. **Hay que mirarlo, no suponerlo**, y luego rotular los ejes con el nombre interpretado además de «PC1».
-2. **Gráficas por cluster:** perfil de cada grupo (barras de las medias estandarizadas por variable, que es lo que de verdad explica qué es cada cluster), tamaño de cada grupo, y la lista de corredores que caen en cada uno. Esto responde mejor que el plano PCA a «qué son estos grupos».
-3. **Silueta junto al codo**, para que la elección de k tenga un argumento y no solo un deslizador.
+1. ~~**Nombrar PC1 y PC2.**~~ ✅ **Hecho (#105), y la suposición de este plan era falsa.** Aquí se aventuraba que PC1 sería «corredor largo y lento contra corto y rápido» con el aviso de que **había que mirarlo, no suponerlo**. Se miró, y es lo contrario: **las cuatro cargas de PC1 son positivas y de magnitud parecida** (distancia +0,53, duración +0,52, velocidad **+0,45**, % alta demora +0,50), o sea que la velocidad sube *junto* con la distancia. PC1 no opone nada: es el **tamaño del trayecto** (88,6 % de la varianza). PC2 sí es la fluidez (velocidad +0,85 contra demora −0,49, 10,2 %). Entre las dos, **98,7 %**.
+   - **Hallazgo de fondo**: que `% de alta demora` cargue +0,50 en el mismo eje que la distancia convierte esa etiqueta en **un proxy de la longitud del viaje** (86 % en los corredores de 12,5 km, **0 %** en los de 2,5 km). Es una confirmación independiente del aviso que ya había sobre el AUC casi perfecto en la pestaña de Clasificación.
+2. ~~**Gráficas por cluster.**~~ ✅ **Hecho (#105):** perfil de medias estandarizadas por grupo, tamaño de cada uno, y las medias también en **unidades reales**. Con k=3 salen 3 / 5 / 4: los tres corredores de Marsaskala, cinco intermedios y cuatro cortos.
+3. ~~**Silueta junto al codo.**~~ ✅ **Hecho (#105), y discrepa del k que trae la app:** la silueta es máxima en **k=2** (0,663) y el k por defecto es 3 (0,586). La pantalla **no finge que coincidan**, y hay un test con un caso donde discrepan para que nadie «arregle» el texto haciéndolos coincidir siempre. Nótese que la silueta **no es monótona**: k=5 (0,555) supera a k=4 (0,519).
 4. **Velocidad / tiempo / geografía, que es un bloque nuevo:**
    - Mapa de las rutas coloreadas por **velocidad media** (hoy es por retraso de la última hora).
    - Mapa de calor **hora × día** de velocidad, por corredor.
@@ -445,9 +452,9 @@ No es el orden de la lista del asesor: es el orden que maximiza lo que se puede 
 | ~~1~~ | ~~**Aclarar el malentendido de la red neuronal** (§0.1)~~ | ✅ **Hecho.** No hay ninguna red en el recomendador; es un MCDA |
 | ~~2~~ | ~~**Bloque 1: lo que falta del desglose**~~ | ✅ **Hecho** (PR #90, #91, #92) |
 | ~~3~~ | ~~**Bloque 6 paso 1: sección de replicabilidad**~~ | ✅ **Hecho** (PR #93) |
-| **4** | **Bloque 3** ← **AQUÍ.** Pasos 1-5 ✅ (#96, #97, #98, #99, #100): migración a `*map`, colores sobre el mapa, filtro de costa y coroplético. **Quedan los pasos 6 y 7**: mapa por capas y mapa por percentil de ajuste | Lo hecho era la base: migrar una vez, saber qué celdas son tierra y pintarlas como cuadrados. Lo que queda son las dos capas que el asesor pidió encima |
-| 5 | **Bloque 5 puntos 1-3: PCA y clusters explicados** | Barato y visible |
-| 6 | **Bloque 2: árbol contra red, preregistrado** | El de más fondo metodológico; necesita su protocolo |
+| ~~4~~ | ~~**Bloque 3 entero**, pasos 1-7~~ | ✅ **Hecho** (#96, #97, #98, #99, #100, #102, #103) |
+| ~~5~~ | ~~**Bloque 5 puntos 1-3: PCA y clusters explicados**~~ | ✅ **Hecho** (#105). Y con él la pantalla de Analyst entera (#106) |
+| **6** | **Bloque 2: árbol contra red, preregistrado** ← **AQUÍ** | El de más fondo metodológico; necesita su protocolo |
 | 7 | **Bloque 4: precálculo** | Después de medir, y después de saber qué se va a mostrar |
 | 8 | **Bloque 5 punto 4: velocidad/tiempo/geo** | El puente entre las dos mitades del TFM |
 | 9 | **Bloque 7: alquiler** | Empezar por los términos de uso, no por el código |
@@ -462,5 +469,9 @@ Un PR por bloque, como hasta ahora: rama `b#NN_Nombre` desde `develop`, `/code-r
 1. **OneDrive y el repositorio. Resuelto lo urgente, queda lo de fondo** (remedido el 21-dic-2026).
    - **Resuelto:** los cuatro archivos que el PR #89 borró y OneDrive había resucitado —`src/api_extraction.py`, `src/cleaning.py`, `src/scheduler.py` y `data/raw/traffic_weather_data.csv`— **ya no están en el disco**, y con ellos se fue el riesgo de que un `git add -A` descuidado reintrodujera la clave de ORS en claro. Se borraron 51 archivos sin rastrear solo después de comprobar que el contenido de cada uno existía ya en la base de objetos de git.
    - **Quedan 17 copias de conflicto `-D3ceiver00`**, y lo preocupante es dónde: 11 son `.pyc` de `tests/__pycache__/` (basura inocua), pero **las otras 6 están dentro de `.git/`** (`config`, `index`, `FETCH_HEAD`, `ORIG_HEAD` y dos `logs/`). Git no las lee, así que no corrompen nada hoy, pero son la prueba de que **OneDrive está sincronizando el directorio `.git`**. Eso sí puede corromper el repositorio si sincroniza a medias durante una operación de git.
-   - **Lo que habría que hacer**, y es una decisión del usuario porque afecta a su copia de seguridad: excluir `.git` de la sincronización de OneDrive, o mover el repositorio fuera de la carpeta sincronizada. **Nunca usar `git add -A` ni `git add .`** en este repositorio, siempre rutas explícitas.
+   - **Lo que habría que hacer, ya resuelto en el cómo (22-dic-2026).** Se midió, y **mover el repositorio entero fuera de OneDrive sería un error**: `data/` ocupa **951,9 MB** y `data/mobility.db` está en `.gitignore:27`, o sea que **no está en git**. Sacarlo de OneDrive dejaría los 95.924 registros recogidos durante meses **sin ningún respaldo**.
+   - La vía correcta es sacar **solo `.git`** (35,9 MB, lo que git reescribe sin parar y OneDrive corrompe) y dejar el árbol de trabajo donde está, con `git init --separate-git-dir` —mecanismo nativo, confirmado en git 2.39.2—, que convierte `.git` en un **archivo de texto de una línea**. Destino acordado: `C:\Users\rodgu\Documents\Proyects\BD-BI_TFM.git`, comprobado que **no está redirigido a la nube** (el registro apunta al `Documents` local). Hay un guion con siete comprobaciones previas, que no toca nada sin `-Confirmar`.
+   - **Lo que NO funciona, y una es destructiva:** «Elegir carpetas» de OneDrive va en dirección contraria y, según el propio soporte de Microsoft, *«de-selected folders are removed from your computer»* — aplicado a `.git`, **borra el repositorio local**. «Administrar copia de seguridad» solo lista carpetas de primer nivel. Y se reporta que OneDrive **atraviesa los enlaces simbólicos** y sincroniza el destino.
+   - Asimetría que decide el reparto: `.git` se recupera clonando de GitHub; `data/mobility.db` no se recupera de ningún sitio.
+   - **Nunca usar `git add -A` ni `git add .`** en este repositorio, siempre rutas explícitas.
 2. **La clave de ORS sigue sin rotar. Es lo único de esta lista que no puede hacer nadie más que el usuario.** Está en el historial de un repositorio **público**: borrar el archivo no la saca de ahí, y reescribir el historial tampoco garantiza que no se haya clonado ya. **Hay que invalidarla en OpenRouteService y emitir una nueva.**
