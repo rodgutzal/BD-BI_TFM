@@ -1,0 +1,253 @@
+"""Pruebas de lo que la pantalla de clasificación dice y dibuja: árbol del Random Forest, curva ROC y los dos AUC.
+
+Contexto: el árbol del RF llevaba una figura fija de 20x10 pulgadas, fondo blanco y letra de 9 pt que el navegador
+reducía hasta 2,8 px (a ventana estrecha); la ROC no era cuadrada en ningún ancho (la diagonal de azar salía a 26° y a
+51°, nunca a 45°); y la tarjeta «AUC — RF (CV temporal)» y el AUC de la leyenda de la ROC, que miden cosas distintas,
+se mostraban sin aclaración. Aquí se comprueba, sin navegador, lo que se puede medir desde Python.
+"""
+
+import io
+import re
+import sys
+from pathlib import Path
+
+import matplotlib.image as mpimg
+import numpy as np
+import pandas as pd
+import pytest
+
+pytest.importorskip("streamlit")
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from sklearn.ensemble import RandomForestClassifier
+from streamlit.testing.v1 import AppTest
+
+from streamlit_app.dashboards import predictive_modeling_dashboard as pm
+from tests.test_analyst_tabs import _abrir, entorno  # noqa: F401  (entorno es un fixture)
+from tests.test_predictive_modeling_ondemand import APP, llamadas  # noqa: F401  (llamadas es un fixture)
+
+NOMBRES = (
+    ["distance_km", "origin_temperature", "origin_humidity", "destination_temperature", "hora_sin", "hora_cos"]
+    + [f"origin_{x}" for x in ("Msida", "Valletta", "Sliema", "St Julians", "Mosta")]
+    + [f"destination_{x}" for x in ("Gzira", "Sliema", "Naxxar", "Marsa")]
+    + ["data_source_tomtom", "origin_weather_grp_parcialmente_nublado", "destination_weather_grp_lluvia"]
+)
+
+
+@pytest.fixture(scope="module")
+def bosque():
+    """Un Random Forest pequeño, sin límite de profundidad, con nombres de variable como los del dashboard."""
+    rng = np.random.default_rng(0)
+    X = pd.DataFrame(rng.normal(size=(3000, len(NOMBRES))), columns=NOMBRES)
+    y = ((X.iloc[:, 0] + X.iloc[:, 8] + 0.7 * X.iloc[:, 16] + rng.normal(size=3000) * 0.8) > 0).astype(int)
+    return RandomForestClassifier(n_estimators=7, random_state=1).fit(X, y)
+
+
+def _cajas_por_fila(fig):
+    """Rectángulos en píxeles de las cajas del árbol dibujado, agrupados por fila."""
+    renderer = fig.canvas.get_renderer()
+    filas: dict[float, list] = {}
+    for a in fig.axes[0].texts:
+        caja = a.get_bbox_patch()
+        if caja is not None:
+            e = caja.get_window_extent(renderer)
+            filas.setdefault(round(((e.y0 + e.y1) / 2) / fig.bbox.height, 3), []).append(e)
+    return filas
+
+
+# --------------------------------------------------------------------------
+# Árbol: tamaño medido y legible
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("profundidad", [2, 3, 4, 5])
+def test_las_cajas_del_arbol_no_se_tocan(bosque, profundidad):
+    """En ninguna fila del árbol se solapan dos cajas, a ninguna de las profundidades del deslizador.
+
+    Con la figura fija de 20x10 y letra de 9 pt las cajas de un árbol de 5 niveles se pisaban; el tamaño sale ahora
+    de medir cuánto ocupan las cajas, y este test comprueba el resultado sobre la figura final, no sobre el cálculo.
+    """
+    fig, _ = pm._plot_tree_figure(bosque, NOMBRES, profundidad)
+    fig.canvas.draw()
+    for fila in _cajas_por_fila(fig).values():
+        fila = sorted(fila, key=lambda e: e.x0)
+        for izq, der in zip(fila, fila[1:]):
+            assert izq.x1 < der.x0, f"cajas solapadas a profundidad {profundidad}: {izq.x1:.0f} >= {der.x0:.0f}"
+
+
+def test_el_tamano_se_deriva_de_la_profundidad_y_no_es_el_fijo_de_antes(bosque):
+    """Ni la figura ni la letra son constantes: cambian con la profundidad que se muestra.
+
+    La figura fija de 20x10 pulgadas era la causa del desperdicio (20 pulgadas de ancho para 8 hojas). Más niveles
+    exigen más ancho por pulgada de letra, así que la letra, para un mismo ancho final, tiene que bajar.
+    """
+    info = {p: pm._plot_tree_figure(bosque, NOMBRES, p)[1] for p in (2, 3, 4, 5)}
+    assert all(i["figsize"] != (20, 10) for i in info.values())
+    assert len({round(i["figsize"][1], 1) for i in info.values()}) > 1
+    letras = [info[p]["fontsize"] for p in (2, 3, 4, 5)]
+    assert letras == sorted(letras, reverse=True) and len(set(letras)) == 4
+
+
+def test_a_profundidad_por_defecto_la_letra_final_llega_al_minimo_legible(bosque):
+    """Con los 3 niveles por defecto la letra final, a 1402 px de contenedor, llega a TEXTO_MIN_PX.
+
+    Era de 8,9 px (medido en la app). Es la cota que importa: por debajo, el texto del árbol no se lee.
+    """
+    _, info = pm._plot_tree_figure(bosque, NOMBRES, 3)
+    assert info["texto_en_contenedor"](1402) >= pm.TEXTO_MIN_PX
+
+
+def test_la_letra_informada_coincide_con_la_imagen_que_sube_streamlit(bosque):
+    """La letra final que se calcula coincide con la medida sobre el PNG que genera `st.pyplot` (dpi 200, recorte).
+
+    Si el cálculo no se contrastara con la imagen real, el pie de la pantalla podría decir un tamaño falso.
+    """
+    fig, info = pm._plot_tree_figure(bosque, NOMBRES, 3)
+    buf = io.BytesIO()
+    fig.savefig(buf, bbox_inches="tight", dpi=200, format="png")
+    buf.seek(0)
+    ancho_png = mpimg.imread(buf).shape[1]
+    contenedor = 1402
+    medido = info["fontsize"] * 200 / 72 * contenedor / ancho_png
+    assert medido == pytest.approx(info["texto_en_contenedor"](contenedor), rel=0.03)
+
+
+def test_el_arbol_usa_el_fondo_oscuro_de_la_app_y_trazos_claros(bosque):
+    """Fondo de figura y de ejes oscuros (el del tema de Streamlit) y flechas y True/False claros.
+
+    Era blanco puro (#ffffff) sobre rgb(14,17,23): un bloque deslumbrante a 18,9:1. Y las flechas salían en negro
+    (`text.color` de matplotlib), invisibles sobre el fondo nuevo, así que se pintan claras.
+    """
+    fig, _ = pm._plot_tree_figure(bosque, NOMBRES, 3)
+    assert fig.get_facecolor()[:3] == pytest.approx((14 / 255, 17 / 255, 23 / 255), abs=0.01)
+    assert fig.axes[0].get_facecolor()[:3] == pytest.approx((14 / 255, 17 / 255, 23 / 255), abs=0.01)
+    buf = io.BytesIO()
+    fig.savefig(buf, bbox_inches="tight", dpi=200, format="png")
+    buf.seek(0)
+    assert mpimg.imread(buf)[0, 0, :3] == pytest.approx((14 / 255, 17 / 255, 23 / 255), abs=0.01)
+    flechas = [a.arrow_patch for a in fig.axes[0].texts if a.arrow_patch is not None]
+    assert flechas and all(f.get_edgecolor()[:3] == pytest.approx((250 / 255,) * 3, abs=0.01) for f in flechas)
+    etiquetas = [a for a in fig.axes[0].texts if a.get_bbox_patch() is None]  # «True» / «False» de la raíz
+    assert etiquetas and all(a.get_color() == pm.TRAZO_ARBOL for a in etiquetas)
+
+
+def test_el_pie_dice_que_es_uno_de_n_y_que_la_vista_esta_recortada(bosque):
+    """El pie dice que es el primero de los N árboles, que el RF no tiene max_depth y que la vista está recortada.
+
+    Sin eso la imagen sugiere que el bosque ES ese árbol. N, la profundidad real y las hojas salen del modelo.
+    """
+    _, info = pm._plot_tree_figure(bosque, NOMBRES, 3)
+    texto = pm._texto_arbol(len(bosque.estimators_), bosque.max_depth, info, 3)
+    assert "primero de los 7" in texto and "estimators_[0]" in texto
+    assert "no tiene límite de profundidad" in texto
+    assert f"este tiene {info['profundidad_real']} niveles" in texto and "primeros 3" in texto
+    assert "300" not in texto  # el 300 estaba a fuego en el texto anterior
+
+
+def test_el_pie_no_afirma_que_no_hay_limite_si_el_bosque_si_lo_tiene():
+    """Si el bosque tuviera max_depth, el pie no dice que no lo tiene: la frase depende del modelo."""
+    info = {"profundidad_real": 4, "hojas_reales": 9, "imagen_px": 1420, "texto_px": 9.0, "contenedor_minimo_px": 1000}
+    info["texto_en_contenedor"] = lambda c: 9.0 * c / 1420
+    texto = pm._texto_arbol(50, 4, info, 3)
+    assert "no tiene límite" not in texto and "como máximo 4 niveles" in texto
+
+
+# --------------------------------------------------------------------------
+# ROC cuadrada
+# --------------------------------------------------------------------------
+
+
+def test_la_roc_es_cuadrada_y_la_leyenda_queda_fuera_del_area_de_dibujo():
+    """La ROC ancla el eje Y al X en proporción 1:1 (diagonal de azar a 45°) y la leyenda va debajo, sin AUC.
+
+    Medido en la app: el área era 440x240 (26,1°) y 175x240 (51,0°) porque la leyenda con el AUC se comía 265 de
+    440 px. Con `scaleanchor` el área es cuadrada a cualquier ancho; el AUC pasó a un pie bajo el gráfico.
+    """
+    rng = np.random.default_rng(0)
+    y = rng.integers(0, 2, 300)
+    fig = pm._figura_roc(y, [("Random Forest", rng.random(300)), ("Regresión logística", rng.random(300))])
+    assert fig.layout.yaxis.scaleanchor == "x" and fig.layout.yaxis.scaleratio == 1
+    assert fig.layout.xaxis.constrain == "domain" and fig.layout.yaxis.constrain == "domain"
+    assert list(fig.layout.xaxis.range) == [0, 1] and list(fig.layout.yaxis.range) == [0, 1]
+    assert fig.layout.legend.orientation == "h" and fig.layout.legend.y < 0  # debajo del área, no dentro
+    assert [t.name for t in fig.data] == ["Random Forest", "Regresión logística", "Azar"]
+    assert not any("AUC" in t.name for t in fig.data)
+
+
+# --------------------------------------------------------------------------
+# Dos AUC
+# --------------------------------------------------------------------------
+
+
+def test_el_texto_de_los_dos_auc_explica_que_miden_cosas_distintas_sin_numeros_a_fuego():
+    """El texto distingue CV dentro del entrenamiento de AUC sobre el test, y no escribe ningún AUC concreto.
+
+    Hoy salen 0.999 (tarjeta) y 0.993 (ROC) sin que nada diga que son medidas distintas. El texto debe seguir
+    siendo cierto si los números cambian, así que solo lleva lo que se deriva del ajuste: filas y pliegues.
+    """
+    texto = pm._texto_dos_auc(12_345, 3_087)
+    assert "validación cruzada temporal" in texto and "dentro del entrenamiento" in texto
+    assert "12,345" in texto and "3,087" in texto and f"{pm.N_PLIEGUES_CV} pliegues" in texto
+    assert "test" in texto and "sin validación cruzada" in texto and "No tienen por qué coincidir" in texto
+    assert not re.search(r"\d\.\d{3}", texto), "ningún AUC escrito a fuego"
+
+
+def test_la_pantalla_de_clasificacion_muestra_las_aclaraciones_y_el_auc_del_test(llamadas):  # noqa: F811
+    """En la app: el aviso de los dos AUC, el AUC del test bajo la ROC y el pie del árbol con N derivado del modelo."""
+    at = AppTest.from_string(APP, default_timeout=300)
+    at.run()
+    at.button(key="pm_btn_clf").click().run()
+    assert not at.exception, [e.value for e in at.exception]
+    captions = " ".join(c.value for c in at.caption)
+    assert "Hay dos AUC y no miden lo mismo" in captions
+    assert re.search(
+        r"AUC en el test \(\d[\d,]* filas, sin validación cruzada\): Random Forest \*\*0\.\d{3}\*\*", captions
+    )
+    assert "Qué es este árbol" in captions and "primero de los 300" in captions  # n_estimators del modelo real
+    tarjeta = [m for m in at.metric if m.label.startswith("AUC — RF")][0]
+    assert f"CV temporal {pm.N_PLIEGUES_CV} pliegues" in tarjeta.label
+    assert "no usa el test" in tarjeta.help
+
+
+# --------------------------------------------------------------------------
+# Analyst: modelos guardados frente a modelos en vivo
+# --------------------------------------------------------------------------
+
+
+def _textos(at):
+    return " ".join([e.value for e in at.info] + [c.value for c in at.caption] + [m.value for m in at.markdown])
+
+
+def test_el_aviso_manda_a_train_ensemble_models_y_no_a_train_models(entorno):  # noqa: F811
+    """Con `models/` vacío el aviso nombra `train_ensemble_models.py`, no `train_models.py`.
+
+    `train_models.py` entrena el TravelTimePredictor (src/models/trained/), no los `*_ensemble.pkl` que esta tabla
+    cuenta (README, «Entrenar»). El aviso de al lado ya decía `train_ensemble_models.py`: eran incoherentes.
+    """
+    _, tmp = entorno
+    (tmp / "models").mkdir()
+    at = _abrir()
+    assert not at.exception, [e.value for e in at.exception]
+    aviso = [i.value for i in at.info if "No saved ensemble models" in i.value]
+    assert aviso and "train_ensemble_models.py" in aviso[0]
+    assert not re.search(r"(?<!ensemble_)train_models\.py", _textos(at))
+
+
+def test_la_pantalla_distingue_modelos_guardados_de_modelos_en_vivo(entorno):  # noqa: F811
+    """La pantalla separa los `*_ensemble.pkl` del disco de los modelos en vivo (cache_resource, no se guardan).
+
+    Antes «no hay modelos» y «❌ Not Trained» seguían igual tras entrenar los modelos de abajo: hablaban de cosas
+    distintas y nada lo decía. Ahora cada bloque dice de qué habla, y el de abajo, que no se guarda.
+    """
+    at = _abrir()
+    assert not at.exception, [e.value for e in at.exception]
+    texto = _textos(at)
+    assert "Saved ensemble models (on disk)" in texto and "not saved to disk" in texto
+    assert "Live models (trained on request, not saved)" in texto
+    assert "Saved-model status by route" in texto
+    orden = [m.value for m in at.markdown]
+    assert orden.index("#### Saved ensemble models (on disk)") < orden.index(
+        "#### Live models (trained on request, not saved)"
+    )

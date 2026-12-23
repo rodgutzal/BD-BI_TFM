@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**66 archivos · 1466 funciones de test · 1735 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**68 archivos · 1481 funciones de test · 1754 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -61,6 +61,7 @@
 | [`tests/test_operations_status.py`](#teststest_operations_statuspy) | 11 | 16 |
 | [`tests/test_ors_null_fields.py`](#teststest_ors_null_fieldspy) | 2 | 2 |
 | [`tests/test_poi_extraction.py`](#teststest_poi_extractionpy) | 23 | 23 |
+| [`tests/test_predictive_arbol_roc_auc.py`](#teststest_predictive_arbol_roc_aucpy) | 12 | 15 |
 | [`tests/test_predictive_modeling_dashboard.py`](#teststest_predictive_modeling_dashboardpy) | 13 | 13 |
 | [`tests/test_predictive_modeling_ondemand.py`](#teststest_predictive_modeling_ondemandpy) | 6 | 6 |
 | [`tests/test_query_measurements_polyline.py`](#teststest_query_measurements_polylinepy) | 8 | 8 |
@@ -68,6 +69,7 @@
 | [`tests/test_recommendation_interpretacion_ui.py`](#teststest_recommendation_interpretacion_uipy) | 8 | 8 |
 | [`tests/test_recommendation_panorama_ui.py`](#teststest_recommendation_panorama_uipy) | 88 | 89+ |
 | [`tests/test_sectores.py`](#teststest_sectorespy) | 17 | 21+ |
+| [`tests/test_streamlit_media_gzip.py`](#teststest_streamlit_media_gzippy) | 3 | 4 |
 | [`tests/test_strip_panorama_gap.py`](#teststest_strip_panorama_gappy) | 16 | 16 |
 | [`tests/test_tests_documentation.py`](#teststest_tests_documentationpy) | 9 | 9 |
 | [`tests/test_text_hibrido.py`](#teststest_text_hibridopy) | 13 | 13 |
@@ -1607,6 +1609,28 @@
 - `test_foursquare_main_con_intervalo_repite_y_ctrl_c_sale_con_0` — `main` de Foursquare con intervalo repite los ciclos esperando el intervalo en horas, y Ctrl+C sale con código 0.
 - `test_foursquare_main_un_error_fatal_sale_con_1_y_cierra_el_cliente` — Un error fatal en `main` de Foursquare sale con código 1 y cierra el cliente.
 
+## `tests/test_predictive_arbol_roc_auc.py`
+
+> Pruebas de lo que la pantalla de clasificación dice y dibuja: árbol del Random Forest, curva ROC y los dos AUC.
+>
+> Contexto: el árbol del RF llevaba una figura fija de 20x10 pulgadas, fondo blanco y letra de 9 pt que el navegador
+> reducía hasta 2,8 px (a ventana estrecha); la ROC no era cuadrada en ningún ancho (la diagonal de azar salía a 26° y a
+> 51°, nunca a 45°); y la tarjeta «AUC — RF (CV temporal)» y el AUC de la leyenda de la ROC, que miden cosas distintas,
+> se mostraban sin aclaración. Aquí se comprueba, sin navegador, lo que se puede medir desde Python.
+
+- `test_las_cajas_del_arbol_no_se_tocan` ×4 — En ninguna fila del árbol se solapan dos cajas, a ninguna de las profundidades del deslizador.
+- `test_el_tamano_se_deriva_de_la_profundidad_y_no_es_el_fijo_de_antes` — Ni la figura ni la letra son constantes: cambian con la profundidad que se muestra.
+- `test_a_profundidad_por_defecto_la_letra_final_llega_al_minimo_legible` — Con los 3 niveles por defecto la letra final, a 1402 px de contenedor, llega a TEXTO_MIN_PX.
+- `test_la_letra_informada_coincide_con_la_imagen_que_sube_streamlit` — La letra final que se calcula coincide con la medida sobre el PNG que genera `st.pyplot` (dpi 200, recorte).
+- `test_el_arbol_usa_el_fondo_oscuro_de_la_app_y_trazos_claros` — Fondo de figura y de ejes oscuros (el del tema de Streamlit) y flechas y True/False claros.
+- `test_el_pie_dice_que_es_uno_de_n_y_que_la_vista_esta_recortada` — El pie dice que es el primero de los N árboles, que el RF no tiene max_depth y que la vista está recortada.
+- `test_el_pie_no_afirma_que_no_hay_limite_si_el_bosque_si_lo_tiene` — Si el bosque tuviera max_depth, el pie no dice que no lo tiene: la frase depende del modelo.
+- `test_la_roc_es_cuadrada_y_la_leyenda_queda_fuera_del_area_de_dibujo` — La ROC ancla el eje Y al X en proporción 1:1 (diagonal de azar a 45°) y la leyenda va debajo, sin AUC.
+- `test_el_texto_de_los_dos_auc_explica_que_miden_cosas_distintas_sin_numeros_a_fuego` — El texto distingue CV dentro del entrenamiento de AUC sobre el test, y no escribe ningún AUC concreto.
+- `test_la_pantalla_de_clasificacion_muestra_las_aclaraciones_y_el_auc_del_test` — En la app: el aviso de los dos AUC, el AUC del test bajo la ROC y el pie del árbol con N derivado del modelo.
+- `test_el_aviso_manda_a_train_ensemble_models_y_no_a_train_models` — Con `models/` vacío el aviso nombra `train_ensemble_models.py`, no `train_models.py`.
+- `test_la_pantalla_distingue_modelos_guardados_de_modelos_en_vivo` — La pantalla separa los `*_ensemble.pkl` del disco de los modelos en vivo (cache_resource, no se guardan).
+
 ## `tests/test_predictive_modeling_dashboard.py`
 
 > Pruebas de la preparación de datos del dashboard de modelado predictivo.
@@ -1858,6 +1882,30 @@
 - `test_a_igual_posicion_gana_la_actividad_mas_especifica` — El catálogo no puede taparse a sí mismo. «criadero» (ganadería) y «criadero de peces» (pesca) empiezan en la misma posición, y antes ganaba la ganadería por ir antes en el catálogo: a una piscifactoría se le explicaba la normativa de distancias y residuos en vez del mar. Lo señaló un code-review.
 - `test_recommend_locations_explica_la_actividad_en_vez_de_pedir_que_reformule` — Code-review: la otra entrada al sistema decía «sé más específico», mandando al usuario a reformular algo que nunca iba a funcionar. Ahora devuelve el porqué y qué haría falta.
 - `test_un_negocio_que_no_se_entiende_sigue_pidiendo_que_reformule` — Lo contrario también importa: si de verdad no se entiende, el mensaje de siempre.
+
+## `tests/test_streamlit_media_gzip.py`
+
+> Regresión: el middleware de gzip de Streamlit debe emitir `http.response.start` también para imágenes.
+>
+> Qué demuestra: con `streamlit==1.57.0` y `starlette>=1.8`, las respuestas de los tipos que Streamlit excluye de la
+> compresión a propósito (imágenes, audio, vídeo) nunca envían `http.response.start` y uvicorn aborta con
+> `RuntimeError: Expected ASGI message 'http.response.start', but got 'http.response.body'`. En la app eso es un HTTP 500
+> en `/media/<hash>.png`: el único `st.pyplot` del repo (el árbol del Random Forest) se veía como imagen rota. Starlette 1.8
+> cambió `GZipMiddleware` para enviar el arranque de inmediato, y `_handle_response_start` de Streamlit 1.57 sobrescribe esa
+> rama sin enviar nada. `requirements.txt` ancla `starlette==1.6.0` por esto.
+>
+> Por qué importa: `AppTest` no levanta el servidor HTTP, así que el resto de la suite pasa en verde con la imagen rota.
+> Este test habla ASGI directamente con el middleware real, sin navegador y sin `httpx` (que `starlette.testclient`
+> exigiría y no está instalado).
+>
+> Importa un módulo PRIVADO de Streamlit (`streamlit.web.server.starlette.starlette_gzip_middleware`). Si Streamlit lo
+> mueve o lo renombra, este test romperá con un `ImportError`, y romper ahí es DESEABLE: es la señal de que hay que revisar
+> esta incompatibilidad (quizá ya se puede quitar el anclaje de starlette). Por eso NO lleva `skipif` ni `importorskip`:
+> un salto silencioso nos dejaría otra vez ciegos, que es justo el problema que este test evita.
+
+- `test_una_imagen_png_emite_http_response_start` ×2 — Un `image/png` (excluido de la compresión) sale intacto y con su arranque, con gzip y con identity.
+- `test_un_video_tambien_emite_http_response_start` — Audio y vídeo son los otros tipos excluidos que Streamlit añade a la lista de Starlette; fallaban igual.
+- `test_control_un_html_comprimible_sigue_saliendo_comprimido` — Control: `text/html` va bien en cualquier versión; confirma que el montaje del test es válido.
 
 ## `tests/test_strip_panorama_gap.py`
 

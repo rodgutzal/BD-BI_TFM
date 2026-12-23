@@ -22,11 +22,12 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.figure import Figure
 from sklearn.cluster import KMeans
 from sklearn.decomposition import PCA
 from sklearn.ensemble import GradientBoostingRegressor, RandomForestClassifier
@@ -164,6 +165,8 @@ def _design_matrix(d: pd.DataFrame) -> pd.DataFrame:
 # nueva REEMPLAZA a la anterior en vez de acumularse. Las funciones _fit_* no modifican su
 # resultado y las render_* solo lo leen, así que compartir el objeto es seguro.
 _CACHE_MODELO = dict(max_entries=1)
+# Pliegues de la validación cruzada temporal con que se elige max_features del Random Forest.
+N_PLIEGUES_CV = 5
 
 
 @st.cache_resource(show_spinner="Entrenando clasificador (regresión logística + Random Forest)...", **_CACHE_MODELO)
@@ -190,7 +193,7 @@ def _fit_classification(d: pd.DataFrame):
         {"max_features": ["sqrt", "log2", 0.3, 0.5]},
         scoring="roc_auc",
         cv=TimeSeriesSplit(
-            5
+            N_PLIEGUES_CV
         ),  # pliegues en orden de filas: validan con filas posteriores (como mucho un ciclo compartido)
         n_jobs=-1,
     )
@@ -214,22 +217,212 @@ def _fit_classification(d: pd.DataFrame):
     }
 
 
-def _plot_tree_figure(rf_model, feature_names: list[str], max_depth_view: int):
-    """Dibuja el primer árbol del Random Forest, truncado a max_depth_view niveles."""
-    fig, ax = plt.subplots(figsize=(20, 10))
-    plot_tree(
-        rf_model.estimators_[0],
+# --- Dibujo del árbol: tamaño medido, no a ojo --------------------------------------------------------------------
+# Antes la figura era fija (20x10 pulgadas, letra de 9 pt, fondo blanco): para un árbol de 3 niveles era mucho
+# papel, y el navegador la reducía al ancho del contenedor (0,22 a ventana estrecha, 0,71 a 1906 px) con lo que la
+# letra quedaba en 2,8 y 8,9 px, sobre un bloque blanco en un tema oscuro. La letra de un árbol de sklearn solo
+# depende de cuánto hay que separar los nodos, no de las pulgadas de la figura (si se agranda la figura se agranda
+# la letra para llegar al mismo píxel final), así que lo que de verdad la decide es la anchura que necesitan las
+# cajas de la fila más apretada. Esa anchura se MIDE dibujando una vez el árbol real y se usa para dimensionarlo.
+FONDO_ARBOL = "#0e1117"  # el fondo del tema oscuro de Streamlit (rgb(14,17,23)): sin bloque blanco
+TRAZO_ARBOL = "#fafafa"  # flechas y etiquetas Verdadero/Falso: el negro por defecto desaparece sobre ese fondo
+DPI_ARBOL = 100
+# Ancho al que se dibuja la figura: el del contenedor con la ventana ancha medida en la app (1402 px con una
+# ventana de 1906 px). A ese ancho el navegador casi no reescala; en uno más estrecho reduce imagen y letra juntas.
+ANCHO_ARBOL_PX = 1400
+TEXTO_MIN_PX = 10  # tamaño de letra final por debajo del cual el árbol deja de leerse cómodamente
+MARGEN_ARBOL = 1.15  # holgura entre cajas contiguas, para que no se toquen
+ANCHO_NOMBRE_ARBOL = 10  # los nombres de variable se parten por «_» para que una caja no sea tan ancha como el nombre
+# «Movilidad normal» (16 caracteres) era la línea más ancha de las hojas; «Normal» la deja en la de «Alta demora»
+# (11) y a 3 niveles sube la letra final de ~9 a ~12 px a 1402 px de contenedor (medido). El pie lo aclara.
+CLASES_ARBOL = ["Normal", "Alta demora"]
+_FUENTE_PRUEBA_ARBOL = 10.0
+# st.pyplot guarda con dpi 200 y recorte al contenido (bbox_inches="tight", pad 0,1 pulgadas por lado).
+_PAD_PYPLOT_IN = 0.2
+
+
+def _envolver_nombre(nombre: str, ancho: int = ANCHO_NOMBRE_ARBOL) -> str:
+    """Parte un nombre de variable por sus «_» en líneas de hasta `ancho` caracteres (sin cortar palabras)."""
+    lineas: list[str] = []
+    actual = ""
+    for parte in nombre.split("_"):
+        if actual and len(actual) + 1 + len(parte) > ancho:
+            lineas.append(actual + "_")
+            actual = parte
+        else:
+            actual = parte if not actual else actual + "_" + parte
+    lineas.append(actual)
+    return "\n".join(lineas)
+
+
+def _dibujar_arbol(arbol, feature_names: list[str], max_depth_view: int, figsize: tuple[float, float], fontsize: float):
+    """Dibuja `arbol` en una figura nueva (sin pyplot, para no acumular figuras abiertas) y devuelve (fig, anotaciones).
+
+    `label="none"` e `impurity=False` quitan los «samples =», «value =», «class =» y el gini: cada caja pasa de
+    ~25 caracteres de ancho a ~12, que es lo que más devuelve en legibilidad (la leyenda va en el pie). Los
+    colores de relleno de los nodos son los de sklearn y no se tocan.
+    """
+    fig = Figure(figsize=figsize, dpi=DPI_ARBOL, facecolor=FONDO_ARBOL)
+    FigureCanvasAgg(fig)
+    ax = fig.add_axes([0, 0, 1, 1])
+    anotaciones = plot_tree(
+        arbol,
         max_depth=max_depth_view,
-        feature_names=feature_names,
-        class_names=["Movilidad normal", "Alta demora"],
+        feature_names=[_envolver_nombre(n) for n in feature_names],
+        class_names=CLASES_ARBOL,
         filled=True,
         rounded=True,
         proportion=True,
-        fontsize=9,
+        impurity=False,
+        precision=2,
+        label="none",
+        fontsize=10,  # plot_tree exige un entero (y con None ajusta la letra sola); el tamaño real se fija abajo
         ax=ax,
     )
-    fig.tight_layout()
+    ax.set_facecolor(FONDO_ARBOL)  # plot_tree hace ax.clear(), que restablece el color del tema claro
+    for a in anotaciones:
+        a.set_fontsize(fontsize)
+        if a.arrow_patch is not None:
+            a.arrow_patch.set_edgecolor(TRAZO_ARBOL)
+        if a.get_bbox_patch() is None:  # las etiquetas Verdadero/Falso no tienen caja: sin esto salen en negro
+            a.set_color(TRAZO_ARBOL)
+    fig.canvas.draw()
+    return fig, anotaciones
+
+
+def _escala_necesaria(fig, anotaciones) -> tuple[float, float]:
+    """Cuánto hay que agrandar (ancho, alto) la figura para que las cajas de una misma fila no se toquen.
+
+    Las posiciones de sklearn son fracciones del eje y las cajas tienen tamaño fijo en píxeles, así que la
+    separación entre dos cajas crece en proporción a la figura mientras que su tamaño no: la razón entre lo que
+    ocupan (con holgura) y lo que las separa es el factor que falta. También se exige que las cajas de los
+    extremos no se salgan, y que haya alto entre filas.
+    """
+    renderer = fig.canvas.get_renderer()
+    ancho_fig, alto_fig = fig.bbox.width, fig.bbox.height
+    filas: dict[float, list] = {}
+    for a in anotaciones:
+        caja = a.get_bbox_patch()
+        if caja is None:
+            continue
+        e = caja.get_window_extent(renderer)
+        filas.setdefault(round(((e.y0 + e.y1) / 2) / alto_fig, 3), []).append(e)
+
+    razon_x = 1e-3
+    for fila in filas.values():
+        fila = sorted(fila, key=lambda e: e.x0 + e.x1)
+        for izq, der in zip(fila, fila[1:]):
+            separacion = (der.x0 + der.x1) / 2 - (izq.x0 + izq.x1) / 2
+            razon_x = max(razon_x, MARGEN_ARBOL * (izq.width + der.width) / 2 / separacion)
+        razon_x = max(razon_x, MARGEN_ARBOL * fila[0].width / 2 / ((fila[0].x0 + fila[0].x1) / 2))
+        razon_x = max(razon_x, MARGEN_ARBOL * fila[-1].width / 2 / (ancho_fig - (fila[-1].x0 + fila[-1].x1) / 2))
+
+    alturas = sorted(filas, reverse=True)
+    alto_caja = max(e.height for fila in filas.values() for e in fila)
+    paso = min((a - b for a, b in zip(alturas, alturas[1:])), default=1.0) * alto_fig
+    razon_y = max(1e-3, MARGEN_ARBOL * alto_caja / paso)
+    return razon_x, razon_y
+
+
+def _plot_tree_figure(rf_model, feature_names: list[str], max_depth_view: int):
+    """Dibuja el primer árbol del Random Forest, truncado a `max_depth_view` niveles, y devuelve (figura, info).
+
+    El tamaño sale del árbol y de la profundidad pedida: se dibuja una vez en pequeño, se mide cuánto necesitan las
+    cajas para no tocarse y se rehace a ese tamaño con una letra proporcional, de modo que el ancho final sea
+    `ANCHO_ARBOL_PX`. `info` dice lo que de verdad se verá: píxeles de la imagen que sube st.pyplot y de la
+    letra, y desde qué ancho de contenedor la letra llega a `TEXTO_MIN_PX`.
+    """
+    arbol = rf_model.estimators_[0]
+    fig, anotaciones = _dibujar_arbol(arbol, feature_names, max_depth_view, (8.0, 4.0), _FUENTE_PRUEBA_ARBOL)
+    razon_x, razon_y = _escala_necesaria(fig, anotaciones)
+    ancho_in, alto_in = fig.get_figwidth() * razon_x, fig.get_figheight() * razon_y
+    k = ANCHO_ARBOL_PX / (ancho_in * DPI_ARBOL)  # figura Y letra crecen juntas: la disposición no cambia
+    fontsize = _FUENTE_PRUEBA_ARBOL * k
+    fig, _ = _dibujar_arbol(arbol, feature_names, max_depth_view, (ancho_in * k, alto_in * k), fontsize)
+
+    imagen_in = fig.get_tightbbox(fig.canvas.get_renderer()).width + _PAD_PYPLOT_IN
+    imagen_px = imagen_in * DPI_ARBOL
+    texto_nativo_px = fontsize * DPI_ARBOL / 72
+    info = {
+        "figsize": tuple(fig.get_size_inches()),
+        "fontsize": fontsize,
+        "imagen_px": imagen_px,  # ancho de la imagen que se muestra, a escala 1
+        "texto_px": texto_nativo_px,  # letra a escala 1
+        "texto_en_contenedor": lambda contenedor_px: texto_nativo_px * contenedor_px / imagen_px,
+        "contenedor_minimo_px": TEXTO_MIN_PX * imagen_px / texto_nativo_px,
+        "profundidad_real": int(arbol.get_depth()),
+        "hojas_reales": int(arbol.get_n_leaves()),
+    }
+    return fig, info
+
+
+def _figura_roc(y_test, curvas: list[tuple[str, np.ndarray]]) -> go.Figure:
+    """Curvas ROC en un área de dibujo CUADRADA y con la leyenda fuera de ella.
+
+    Una ROC solo se lee bien si la diagonal de azar sale a 45°, y eso exige ejes 1:1. Antes el área medía 440x240 a
+    1906 px de ventana (diagonal a 26°) y 175x240 a 1366 px (a 51°), porque la leyenda («Regresión logística
+    (AUC=0.974)») se comía 265 de los 440 px del gráfico. `scaleanchor` fija la proporción 1:1 y `constrain="domain"`
+    encoge el área (no estira los ejes) cuando el ancho no da. Los AUC ya no van en la leyenda: se dicen debajo, con
+    la aclaración de qué miden.
+    """
+    fig = go.Figure()
+    for nombre, prob in curvas:
+        fpr, tpr, _ = roc_curve(y_test, prob)
+        fig.add_trace(go.Scatter(x=fpr, y=tpr, mode="lines", name=nombre))
+    fig.add_trace(go.Scatter(x=[0, 1], y=[0, 1], mode="lines", line=dict(dash="dash", color="gray"), name="Azar"))
+    fig.update_xaxes(title="1 - Especificidad", range=[0, 1], constrain="domain")
+    fig.update_yaxes(title="Sensibilidad", range=[0, 1], scaleanchor="x", scaleratio=1, constrain="domain")
+    fig.update_layout(
+        title="Curva ROC (test)",
+        template="plotly_dark",
+        height=480,
+        margin=dict(b=120),
+        legend=dict(orientation="h", yanchor="top", y=-0.28, xanchor="center", x=0.5),
+    )
     return fig
+
+
+def _texto_dos_auc(n_train: int, n_test: int) -> str:
+    """Aclara que los dos AUC de la pantalla son medidas distintas del mismo modelo.
+
+    Sin números dentro: el texto sigue siendo cierto cuando los datos cambian. Lo que sí se deriva del ajuste son
+    las filas de cada parte y los pliegues.
+    """
+    return (
+        "**Hay dos AUC y no miden lo mismo.** El de la tarjeta es la media de la validación cruzada temporal "
+        f"({N_PLIEGUES_CV} pliegues) *dentro del entrenamiento* ({n_train:,} filas, el {FRACCION_ENTRENAMIENTO:.0%} más "
+        "antiguo): sirve para elegir `max_features` y no toca el test. El AUC de la curva ROC (justo bajo la gráfica) "
+        f"se calcula con el modelo ya elegido sobre el *test* ({n_test:,} filas, el {1 - FRACCION_ENTRENAMIENTO:.0%} "
+        "más reciente), sin validación cruzada. Accuracy y Balanced Accuracy también son del test. "
+        "No tienen por qué coincidir."
+    )
+
+
+def _texto_arbol(n_arboles: int, max_depth_rf, info: dict, max_depth_view: int) -> str:
+    """Pie del árbol: qué es (uno de N, el primero), qué no es y cómo leer una caja, todo derivado del modelo."""
+    limite = (
+        "El Random Forest no tiene límite de profundidad: cada árbol crece hasta separar sus muestras"
+        if max_depth_rf is None
+        else f"Los árboles del Random Forest tienen como máximo {max_depth_rf} niveles"
+    )
+    return (
+        f"**Qué es este árbol.** Es el primero de los {n_arboles} que forman el bosque (`estimators_[0]`), elegido por "
+        "ser el primero, no por ser el mejor ni el más representativo; la predicción del modelo es el voto de todos, no "
+        f"este árbol. {limite}: este tiene {info['profundidad_real']} niveles y {info['hojas_reales']:,} hojas, y el "
+        f"deslizador solo recorta lo que se **dibuja** a los primeros {max_depth_view}; las cajas grises «(...)» son "
+        "el resto del árbol, que no se ve.\n\n"
+        "**Cómo leer una caja:** la regla (cumple → izquierda, «True»; no cumple → derecha), el % de las muestras de "
+        "entrenamiento de este árbol que llegan a ella, la proporción `[Normal, Alta demora]` de esas muestras y la clase "
+        "mayoritaria (`Normal` = «Movilidad normal»). El color es la clase y su intensidad, la pureza.\n\n"
+        f"**Tamaño de la letra (medido):** la imagen se dibuja a {info['imagen_px']:,.0f} px de ancho y el navegador la "
+        f"ajusta al contenedor. Con {max_depth_view} niveles la letra mide ≈{info['texto_en_contenedor'](1400):.0f} px a "
+        f"1400 px de contenedor y llega a {TEXTO_MIN_PX} px desde ≈{info['contenedor_minimo_px']:,.0f} px de ancho. "
+        + (
+            "En un contenedor más estrecho se lee la forma del árbol, no el texto."
+            if info["contenedor_minimo_px"] > 1400
+            else "En un contenedor más estrecho el texto baja de ese tamaño."
+        )
+    )
 
 
 def render_classification(d: pd.DataFrame) -> None:
@@ -258,10 +451,14 @@ def render_classification(d: pd.DataFrame) -> None:
     c1.metric("Accuracy — Random Forest", f"{m_rf['Accuracy']:.1%}", f"vs {m_logit['Accuracy']:.1%} logística")
     c2.metric("Balanced Accuracy — RF", f"{m_rf['Balanced Accuracy']:.1%}")
     c3.metric(
-        "AUC — RF (CV temporal 5 pliegues)",
+        f"AUC — RF (CV temporal {N_PLIEGUES_CV} pliegues)",
         f"{res['cv_auc']:.3f}",
-        help=f"max_features óptimo: {res['best_max_features']}",
+        help=(
+            f"max_features óptimo: {res['best_max_features']}. Media del AUC en los {N_PLIEGUES_CV} pliegues de "
+            "TimeSeriesSplit dentro del entrenamiento; no usa el test (el AUC de la curva ROC sí)."
+        ),
     )
+    st.caption(_texto_dos_auc(res["n_train"], res["n_test"]))
 
     n_alta = int(y_test.sum())
     n_total = len(y_test)
@@ -274,20 +471,12 @@ def render_classification(d: pd.DataFrame) -> None:
     col_roc, col_imp = st.columns(2)
 
     with col_roc:
-        fig = go.Figure()
-        for name, prob in [("Random Forest", res["prob_rf"]), ("Regresión logística", res["prob_logit"])]:
-            fpr, tpr, _ = roc_curve(y_test, prob)
-            auc = roc_auc_score(y_test, prob)
-            fig.add_trace(go.Scatter(x=fpr, y=tpr, mode="lines", name=f"{name} (AUC={auc:.3f})"))
-        fig.add_trace(go.Scatter(x=[0, 1], y=[0, 1], mode="lines", line=dict(dash="dash", color="gray"), name="Azar"))
-        fig.update_layout(
-            title="Curva ROC",
-            xaxis_title="1 - Especificidad",
-            yaxis_title="Sensibilidad",
-            template="plotly_dark",
-            height=420,
-        )
+        fig = _figura_roc(y_test, [("Random Forest", res["prob_rf"]), ("Regresión logística", res["prob_logit"])])
         st.plotly_chart(fig, width="stretch")
+        st.caption(
+            f"AUC en el test ({res['n_test']:,} filas, sin validación cruzada): "
+            f"Random Forest **{m_rf['AUC']:.3f}** · Regresión logística **{m_logit['AUC']:.3f}**."
+        )
 
     with col_imp:
         top = res["importances"].head(12).sort_values()
@@ -314,11 +503,6 @@ def render_classification(d: pd.DataFrame) -> None:
         )
 
     with st.expander("🌳 Expresión gráfica del Random Forest (árbol de ejemplo)"):
-        st.caption(
-            "El bosque entrena 300 árboles; mostrar los 300 no aporta lectura. Aquí se dibuja "
-            "el primer árbol del ensemble, truncado a la profundidad elegida, solo para "
-            "ilustrar la forma de las reglas de decisión que aprende el modelo."
-        )
         max_depth_view = st.slider(
             "Profundidad a mostrar",
             2,
@@ -327,8 +511,9 @@ def render_classification(d: pd.DataFrame) -> None:
             key="pm_tree_depth",
             help="Solo limita lo que se dibuja; el árbol entrenado internamente es más profundo.",
         )
-        fig_tree = _plot_tree_figure(res["model"], res["feature_names"], max_depth_view)
+        fig_tree, info_arbol = _plot_tree_figure(res["model"], res["feature_names"], max_depth_view)
         st.pyplot(fig_tree)
+        st.caption(_texto_arbol(len(res["model"].estimators_), res["model"].max_depth, info_arbol, max_depth_view))
 
 
 # --------------------------------------------------------------------------
