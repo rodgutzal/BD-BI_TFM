@@ -18,6 +18,10 @@ from src.database import RouteDatabase
 from streamlit_app.dashboards import predictive_modeling_dashboard
 from streamlit_app.dashboards.aislado import render_aislado
 
+# Quien escribe los models/*_ensemble.pkl (README.md, «Entrenar»). train_models.py entrena OTRA cosa
+# (TravelTimePredictor, que va a src/models/trained/) y no genera estos archivos.
+ENSEMBLE_TRAIN_SCRIPT = "train_ensemble_models.py"
+
 # Ver nota en executive_dashboard.py: mismo TTL, misma razón. Especialmente
 # importante aquí: st.tabs() ejecuta el contenido de las 7 pestañas en CADA
 # rerun (Streamlit no salta el código de una pestaña solo porque no esté
@@ -174,7 +178,16 @@ def render_model_performance():
 
     db = get_database()
 
-    # Check available models
+    # Esta pantalla habla de dos cosas distintas y el usuario las confundía: los modelos GUARDADOS en disco
+    # (models/*_ensemble.pkl, por ruta) y los modelos EN VIVO de más abajo, que se entrenan al pedirlo, viven en
+    # st.cache_resource y no se guardan. Entrenar los segundos no cambia nada de lo primero, y antes el aviso de
+    # «no hay modelos» seguía igual con modelos entrenados justo debajo.
+    st.markdown("#### Saved ensemble models (on disk)")
+    st.caption(
+        f"Files `models/*_ensemble.pkl`, one per route, written by `{ENSEMBLE_TRAIN_SCRIPT}`. This is not the list of "
+        "models trained in the section below: those are fitted live when you ask for them and are not saved to disk."
+    )
+
     models_dir = ROOT_DIR / "models"
     model_files = []
     if models_dir.exists():
@@ -184,9 +197,9 @@ def render_model_performance():
             for model_file in model_files:
                 st.write(f"- {model_file.name}")
         else:
-            st.info("No trained models yet. Run train_models.py to train ensemble models.")
+            st.info(f"No saved ensemble models yet. Run `{ENSEMBLE_TRAIN_SCRIPT}` to train and save them.")
     else:
-        st.info("Models directory not found — run train_ensemble_models.py to create it.")
+        st.info(f"Models directory not found — run `{ENSEMBLE_TRAIN_SCRIPT}` to create it.")
 
     # Model comparison
     # Muestras por ruta: salen del perfil de la base (una sola pasada compartida con el
@@ -198,7 +211,7 @@ def render_model_performance():
 
     routes = _routes(db)
     if routes:
-        st.markdown("**Model Metrics by Route**")
+        st.markdown("**Saved-model status by route**")
         model_data = []
         for origin, destination in routes:
             model_data.append(
@@ -218,6 +231,7 @@ def render_model_performance():
             st.dataframe(model_df, width="stretch", hide_index=True)
 
     st.divider()
+    st.markdown("#### Live models (trained on request, not saved)")
     predictive_modeling_dashboard.render()
 
 
