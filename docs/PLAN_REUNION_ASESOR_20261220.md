@@ -8,7 +8,7 @@ Las estimaciones son eso, estimaciones; no están probadas. El estado del códig
 
 ## Estado al 21-dic-2026 — por dónde seguir
 
-**Hecho y fusionado en `develop`:**
+**Hecho** — todo fusionado en `develop` **salvo el #106**, que sigue en borrador (qué le falta, al final de esta sección):
 
 | # | Qué | PR |
 |---|---|---|
@@ -33,7 +33,20 @@ Las estimaciones son eso, estimaciones; no están probadas. El estado del códig
 
 **Lo siguiente, por orden del plan:** **Bloque 2** (árbol contra red, preregistrado), que es el de más fondo metodológico y necesita su protocolo antes de tocar código. Después el **Bloque 4** (precálculo, midiendo antes de optimizar) y el **Bloque 5 punto 4** (velocidad / tiempo / geografía), que es **el puente entre las dos mitades del TFM** y lo más interesante que queda.
 
-**Lo que #106 deja pendiente de cerrar:** sacar el PR de borrador tras la batería y la revisión en el navegador, y **reconstruir la imagen de Docker** — el anclaje de starlette no surte efecto hasta `docker compose build`, así que el árbol sigue roto en el 8501 hasta entonces.
+### Qué falta para cerrar el #106 (comprobado el 22-dic-2026)
+
+**Del lado de la máquina, nada.** El CI está **en verde** sobre `0ed6006` —`lint` (15 s), `docker-compose-lint` (7 s), `test (3.11)` (9 m 27 s) y `test (3.12)` (8 m 33 s) pasan— y GitHub lo da como `MERGEABLE` / `CLEAN`, sin conflictos. La batería independiente también salió limpia: `1823 passed, 1 skipped, 454 warnings`, idéntico en el árbol de trabajo y en un *worktree* desprendido.
+
+Faltan **tres pasos del proceso y uno mecánico**:
+
+| # | Qué falta | Quién |
+|---|---|---|
+| 1 | **El `/code-review`.** El PR no tiene **ni una revisión ni un comentario** (`reviews: []`, `comments: []`): salió como respaldo saltándose esa puerta a propósito | el usuario |
+| 2 | **El visto bueno de Codex como QA**, la otra mitad de la misma regla del proyecto | el usuario |
+| 3 | **Segunda revisión en el navegador.** Desde la primera cambiaron **tres cosas que se ven** y ninguna está comprobada en pantalla: la profundidad inicial (3 → **2**), el AUC de la tarjeta (ya no muestra `1.000`) y el pie (dice el ancho **realmente servido**). Exige `docker compose build dashboard` antes, porque la imagen hornea el código | agente |
+| 4 | `gh pr ready 106`, fusionar con `--delete-branch`, y **`docker compose build`** en local | — |
+
+**El paso 4 no es un trámite.** El anclaje de `starlette==1.6.0` **no surte efecto hasta reconstruir**: aunque se fusione, el árbol seguirá devolviendo **HTTP 500** en el 8501 hasta que se reconstruya la imagen. Es el mismo mecanismo que metió el fallo —una versión que entró al reconstruir, sin que ningún archivo cambiara (lección 9)— actuando ahora en la dirección contraria.
 
 ## El recorrido con la lista del asesor (22-dic-2026)
 
