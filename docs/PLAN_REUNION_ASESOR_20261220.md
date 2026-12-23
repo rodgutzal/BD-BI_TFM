@@ -8,7 +8,7 @@ Las estimaciones son eso, estimaciones; no están probadas. El estado del códig
 
 ## Estado al 21-dic-2026 — por dónde seguir
 
-**Hecho** — todo fusionado en `develop` **salvo el #106**, que sigue en borrador (qué le falta, al final de esta sección):
+**Hecho y fusionado en `develop`:**
 
 | # | Qué | PR |
 |---|---|---|
@@ -25,7 +25,8 @@ Las estimaciones son eso, estimaciones; no están probadas. El estado del códig
 | 9 | **Bloque 3, paso 7 — último punto del asesor.** Color por **percentil** además de por valor: las celdas con color apreciable pasan de 221 a **831**, y aparecen zonas enteras que el valor bruto dejaba en blanco. Con él **se cierra el bloque 3 entero** | #103 |
 | 10 | **Visibilidad**, tras recorrer la app con la lista del asesor: la justificación pasa del píxel 6.007 al ~1.205, Maps arranca con fuente de POIs (sin ella, dos capas no hacían nada) y la portada se recorta de cuatro frases a dos | #104 |
 | 11 | **Bloque 5, puntos 1-3.** PC1 y PC2 definidos con su varianza y sus cargas, silueta junto al codo y perfil por cluster. La suposición de este plan sobre PC1 resultó **falsa** (§5) | #105 |
-| 12 | **El árbol del Random Forest no era ilegible: no existía.** `/media/*.png` devolvía HTTP 500 por una dependencia sin tope superior. Se ancla `starlette==1.6.0` | #106 (borrador) |
+| 12 | **El árbol del Random Forest no era ilegible: no existía.** `/media/*.png` devolvía HTTP 500 por una dependencia sin tope superior. Se ancla `starlette==1.6.0`, el árbol se dimensiona midiendo, la ROC se hace cuadrada y ninguna caja finge ser pura | #106 |
+| 13 | **La dependencia, al día y parcheada.** El QA del #106 encontró que la versión anclada arrastra el **CVE-2026-155725** (CVSS 7.5) y que **con Streamlit 1.57 no había ninguna combinación parcheada y funcionando**. Se sube Streamlit a **1.69.0** y el anclaje pasa a ser un **suelo de seguridad**, `starlette>=1.11.0` | #107 |
 
 **El Bloque 3 está cerrado entero** (pasos 1 a 7). Los tres puntos que el asesor pidió sobre mapas —resolver los puntos en el mar, mapas con capas, y colorear por porcentaje de ajuste— están los tres entregados **y medidos**.
 
@@ -33,20 +34,25 @@ Las estimaciones son eso, estimaciones; no están probadas. El estado del códig
 
 **Lo siguiente, por orden del plan:** **Bloque 2** (árbol contra red, preregistrado), que es el de más fondo metodológico y necesita su protocolo antes de tocar código. Después el **Bloque 4** (precálculo, midiendo antes de optimizar) y el **Bloque 5 punto 4** (velocidad / tiempo / geografía), que es **el puente entre las dos mitades del TFM** y lo más interesante que queda.
 
-### Qué falta para cerrar el #106 (comprobado el 22-dic-2026)
+### La cadena del árbol roto, cerrada entera (23-dic-2026)
 
-**Del lado de la máquina, nada.** El CI está **en verde** sobre `0ed6006` —`lint` (15 s), `docker-compose-lint` (7 s), `test (3.11)` (9 m 27 s) y `test (3.12)` (8 m 33 s) pasan— y GitHub lo da como `MERGEABLE` / `CLEAN`, sin conflictos. La batería independiente también salió limpia: `1823 passed, 1 skipped, 454 warnings`, idéntico en el árbol de trabajo y en un *worktree* desprendido.
+Lo que empezó como «el árbol se ve mal» acabó en dos PR y un CVE. Conviene dejar la cadena escrita, porque **ningún eslabón se ve desde el anterior**:
 
-Faltan **tres pasos del proceso y uno mecánico**:
+1. El árbol **no cargaba**: `/media/*.png` devolvía 500 porque `streamlit==1.57.0` declara `starlette>=0.40.0` **sin tope** y starlette 1.8.0 cambió el contrato de `GZipMiddleware` (#106).
+2. El anclaje `starlette==1.6.0` lo arregló, pero el **QA independiente** encontró que esa versión arrastra el **CVE-2026-155725** (CVSS 7.5, denegación de servicio por el `charset` de un multipart) y que **no hay backport**: el arreglo entra en 1.11.0.
+3. Con Streamlit 1.57 **no existía salida**: por debajo de 1.8 el CVE vivo, de 1.11 para arriba el 500.
+4. Se sube Streamlit a **1.69.0**, que reescribió ese middleware, y el anclaje pasa a **`starlette>=1.11.0`** — un suelo, no un anclaje, porque Streamlit solo exige `>=0.46.0` y sin esa línea `pip install -r` **daría por buena una versión vulnerable ya instalada** (#107).
 
-| # | Qué falta | Quién |
-|---|---|---|
-| 1 | **El `/code-review`.** El PR no tiene **ni una revisión ni un comentario** (`reviews: []`, `comments: []`): salió como respaldo saltándose esa puerta a propósito | el usuario |
-| 2 | **El visto bueno de Codex como QA**, la otra mitad de la misma regla del proyecto | el usuario |
-| 3 | **Segunda revisión en el navegador.** Desde la primera cambiaron **tres cosas que se ven** y ninguna está comprobada en pantalla: la profundidad inicial (3 → **2**), el AUC de la tarjeta (ya no muestra `1.000`) y el pie (dice el ancho **realmente servido**). Exige `docker compose build dashboard` antes, porque la imagen hornea el código | agente |
-| 4 | `gh pr ready 106`, fusionar con `--delete-branch`, y **`docker compose build`** en local | — |
+**Estado hoy, verificado:** Python local y contenedor del 8501, los dos con **streamlit 1.69.0 y starlette 1.11.2**. Suite en **1875 pasados y 0 fallos** en contenedores limpios con Python 3.11 y 3.12.
 
-**El paso 4 no es un trámite.** El anclaje de `starlette==1.6.0` **no surte efecto hasta reconstruir**: aunque se fusione, el árbol seguirá devolviendo **HTTP 500** en el 8501 hasta que se reconstruya la imagen. Es el mismo mecanismo que metió el fallo —una versión que entró al reconstruir, sin que ningún archivo cambiara (lección 9)— actuando ahora en la dirección contraria.
+**Aviso para la próxima vez que se toque una dependencia:** el código nuevo **exige** Streamlit 1.69 (usa `wrap=`), así que en una máquina con la 1.57 la rama da **101 fallos**. Tras un cambio de versiones hacen falta **`docker compose build`** y **`pip install -r requirements.txt`**, y no basta con uno de los dos.
+
+**Lo que el #107 dejó anotado y no arregló**, por no mezclar:
+
+- ⬜ **Contraste del tema nuevo, pendiente de decisión.** La 1.67 cambió los colores por defecto y tres bajan del mínimo AA (4,5:1), medidos: pestaña activa en oscuro **3,92:1**, *captions* en claro **3,89:1**, números de `st.json` en claro **3,2:1**. Hoy no hay `.streamlit/config.toml` y se hereda el tema tal cual; se corregiría fijando uno propio.
+- ⬜ **Defectos preexistentes** que el barrido encontró de paso, ajenos a la subida: el bloque KPSS muestra `"is_stationary": "np.True_"` (un booleano de numpy escapándose al JSON), «Missing Values 14,8 %» sale **en verde y con flecha hacia arriba** como si fuera un buen resultado, y a 800 px dos tarjetas de métrica de Analyst se cortan.
+- ⬜ **Umbrales del árbol en unidades reales.** Hoy el pie avisa de que están en z porque el bosque comparte el escalado con la regresión logística; convertirlos es del **Bloque 2**.
+- ⬜ A profundidad 2, el borde inferior de la caja raíz **pisa** la parte de arriba de los rótulos «True» y «False»; se siguen leyendo, y de 3 a 5 no ocurre.
 
 ## El recorrido con la lista del asesor (22-dic-2026)
 
@@ -84,10 +90,13 @@ Corregido en el **PR #104**: pasa al píxel ~1.205, a unos 130 px del nombre de 
 6. **Al encargar una medición, decir QUÉ se mide.** Dos revisiones midieron «el rótulo de Birkirkara» y dieron 4,7:1 y 2,9:1, y ninguna se equivocó: había dos rótulos con el mismo texto, uno encima del relleno y otro debajo.
 7. **Lo que se ve solo se comprueba mirando.** Los defectos de color del #97, el artefacto de antialias del #100 y la incoherencia del *hover* del #99 no los podía cazar ni `AppTest` (devuelve el objeto sin estilo) ni `/code-review` (comprueba que el CSS es válido, no de qué color es).
 8. **Una suite verde no dice que la app funcione, y el #106 es la prueba.** El árbol del Random Forest llevaba quién sabe cuánto sin cargar —HTTP 500— con **1.795 tests en verde**: `AppTest` no levanta el servidor HTTP, así que ninguna prueba podía verlo. Y en local hay starlette 1.6.0, de modo que la app **solo estaba rota en Docker**, que es justo la que se mira. Donde la suite no puede llegar, hay que escribir la prueba que sí llega: la de regresión habla **ASGI directamente** con el middleware, sin navegador.
-9. **Una dependencia sin tope superior es una bomba de relojería.** `streamlit==1.57.0` declara `starlette>=0.40.0`; starlette llegó a 1.8.0, cambió el contrato de `GZipMiddleware` y rompió una función que Streamlit sobrescribe. Nada de esto aparece en el repositorio: la versión que rompe entró **al reconstruir la imagen**, sin que ningún archivo cambiara.
+9. **Una dependencia sin tope superior es una bomba de relojería.** `streamlit==1.57.0` declara `starlette>=0.40.0`; starlette llegó a 1.8.0, cambió el contrato de `GZipMiddleware` y rompió una función que Streamlit sobrescribe. Nada de esto aparece en el repositorio: la versión que rompe entró **al reconstruir la imagen**, sin que ningún archivo cambiara. **Y el anclaje tampoco es la respuesta**: fijar la versión congeló una con un CVE sin parchear (ver la cadena arriba). Lo que resolvió las dos cosas fue **subir la biblioteca que la arrastra** y dejar un **suelo** en vez de un anclaje.
 10. **Un defecto descrito de oído se describe mal.** Este plan afirmaba que el árbol era «una imagen de fondo blanco con texto ilegible» (no cargaba) y que la ROC salía «aplastada en pantalla estrecha» (lo estaba en la ancha). Las dos descripciones venían de informes, no de mirar.
 11. **Comprobar el caso límite, no solo el caso real.** La frase que interpreta PC1 se derivaba de los signos de las cargas y parecía correcta; con las cargas invertidas —que en PCA es un resultado igual de válido— decía «crece con las cuatro» mientras imprimía las cuatro en negativo. Salió de probar la inversión a propósito, no de leer el código.
 12. **Medir antes de prometer, y aceptar el resultado.** El reescalado del navegador impone `letra_px = fontsize/72 × contenedor / ancho_imagen`: **agrandar la figura no mejora nada**. Eso cerró la solución obvia y obligó a acortar el texto de las cajas y a decir en pantalla a partir de qué ancho se lee cada profundidad, en vez de prometer legibilidad.
+13. **Un test que vigila una constante no vigila la pantalla.** El fondo del árbol estaba fijado en `FONDO_ARBOL` y su test comprobaba que el PNG llevara **ese** color. Cuando Streamlit 1.67 cambió el tema oscuro de `rgb(14,17,23)` a `rgb(23,22,20)`, el test siguió en verde y el PNG habría quedado como un rectángulo de otro gris dentro de la página. Lo cazó **comparar las dos versiones en el navegador**. Y como el tema **no se puede leer desde Python**, no hay forma de automatizarlo: queda anotado en el código que en cada subida de Streamlit hay que volver a medirlo.
+14. **Una prueba que no puede fallar es peor que ninguna, porque da confianza.** Dos salieron en el #107: las peticiones con `Range` pedían **100 bytes** cuando el middleware no comprime por debajo de **500**, así que no podían detectar compresión; y el fixture del 206 fabricaba una respuesta que ningún servidor enviaría —cuerpo entero, `content-length` original, sin `Content-Range`— mientras su docstring afirmaba comprobar justo eso. Las dos *pasaban*. La pregunta que las destapa no es «¿pasa?» sino **«¿bajo qué condición fallaría?»**.
+15. **Los hallazgos de las herramientas también hay que medirlos.** En esta tanda, dos de ellos se cayeron al comprobarlos: el code-review predijo un recorte de etiqueta que **no ocurre a ningún ancho** entre 1400 y 641 px, y el QA independiente leyó un comentario al revés y lo denunció como falso siendo cierto. Aceptar el primero habría dejado un test afirmando que evita algo que no pasa —verde para siempre, vigilando nada—. Y sin embargo los dos dejaron algo útil: un parámetro de uniformidad y un comentario reescrito. **Ni se aceptan sin verificar ni se descartan sin mirar qué señalan**; y en el mismo QA que acertó con el CVE, el identificador GHSA que citó **no existía**.
 
 ---
 
