@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**66 archivos · 1465 funciones de test · 1734 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**66 archivos · 1466 funciones de test · 1735 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -23,7 +23,7 @@
 | [`tests/test_closure_features.py`](#teststest_closure_featurespy) | 22 | 23+ |
 | [`tests/test_closure_labels.py`](#teststest_closure_labelspy) | 93 | 175+ |
 | [`tests/test_closure_validation.py`](#teststest_closure_validationpy) | 32 | 37+ |
-| [`tests/test_clustering_pca.py`](#teststest_clustering_pcapy) | 16 | 18 |
+| [`tests/test_clustering_pca.py`](#teststest_clustering_pcapy) | 17 | 19 |
 | [`tests/test_coast_filter.py`](#teststest_coast_filterpy) | 12 | 13 |
 | [`tests/test_collector.py`](#teststest_collectorpy) | 38 | 38+ |
 | [`tests/test_config.py`](#teststest_configpy) | 4 | 4 |
@@ -503,6 +503,7 @@
 - `test_texto_silueta_con_k_fuera_de_rango_o_sin_silueta` — Si el k elegido no tiene silueta (k >= n) o no hay ninguna, el texto lo dice en vez de inventar un valor.
 - `test_el_perfil_por_cluster_usa_medias_estandarizadas` — El perfil es la media de z por cluster: ponderado por tamaño suma 0 en cada variable (propiedad de los datos estandarizados) y difiere de las medias en unidades reales, que se ofrecen aparte.
 - `test_interpretacion_todas_las_cargas_positivas_y_parecidas` — Cuatro cargas positivas de magnitud parecida: el eje «crece con las cuatro variables a la vez».
+- `test_interpretacion_con_las_cargas_invertidas_cambia_el_verbo` — Regresión de un fallo hallado en revisión: PCA puede devolver -v en vez de v, y la frase decía «crece» junto a cargas negativas, lo que invierte la lectura del gráfico. Con signo global invertido debe decir «decrece»; la rama de signos mezclados intercambia los lados (y no se toca).
 - `test_interpretacion_opone_velocidad_a_demora_y_es_funcion_de_las_cargas` — Velocidad positiva y demora negativa: el eje las opone. Cambiar los signos cambia la frase (mutación: si el texto fuera fijo, ambas coincidirían).
 - `test_interpretacion_con_pesos_desiguales_y_sin_variable_relevante` — Pesos muy distintos entre cargas relevantes se dicen desiguales; sin ninguna relevante no se nombra nada.
 - `test_texto_de_varianza_se_calcula_de_la_varianza` — El porcentaje acumulado y el perdido salen de las varianzas dadas; con poca varianza se avisa.

@@ -139,6 +139,22 @@ def test_interpretacion_todas_las_cargas_positivas_y_parecidas():
     assert "88.6%" in texto and "opone" not in texto
 
 
+def test_interpretacion_con_las_cargas_invertidas_cambia_el_verbo():
+    """Regresión de un fallo hallado en revisión: PCA puede devolver -v en vez de v, y la frase decía «crece»
+    junto a cargas negativas, lo que invierte la lectura del gráfico. Con signo global invertido debe decir
+    «decrece»; la rama de signos mezclados intercambia los lados (y no se toca)."""
+    cargas = pd.Series([0.53, 0.52, 0.45, 0.50], index=FEATS)
+    directa = pm._interpretar_componente("PC1", cargas, 0.886)
+    invertida = pm._interpretar_componente("PC1", -cargas, 0.886)
+    assert "crece con" in directa and "decrece" not in directa
+    assert "decrece con las cuatro variables a la vez" in invertida and "(-0.53)" in invertida
+    parcial = pm._interpretar_componente("PC1", pd.Series([-0.9, -0.4, 0.1, 0.1], index=FEATS), 0.7)
+    assert "decrece con estas variables a la vez" in parcial
+    mixta = pd.Series([-0.07, -0.18, 0.85, -0.49], index=FEATS)
+    assert "opone velocidad media (+0.85) a % de alta demora (-0.49)" in pm._interpretar_componente("PC2", mixta, 0.1)
+    assert "opone % de alta demora (+0.49) a velocidad media (-0.85)" in pm._interpretar_componente("PC2", -mixta, 0.1)
+
+
 def test_interpretacion_opone_velocidad_a_demora_y_es_funcion_de_las_cargas():
     """Velocidad positiva y demora negativa: el eje las opone. Cambiar los signos cambia la frase
     (mutación: si el texto fuera fijo, ambas coincidirían)."""

@@ -676,7 +676,10 @@ def _interpretar_componente(nombre: str, cargas: pd.Series, varianza: float) -> 
             cuales = "estas variables a la vez: " + ", ".join(grupo)
         razon = relevantes.abs().max() / relevantes.abs().min()
         peso = "con pesos parecidos" if razon <= RAZON_PARECIDA else "con pesos desiguales"
-        texto = f"crece con {cuales}, {peso}."
+        # El verbo sigue al signo real de las cargas: sklearn puede devolver -v en lugar de v y la frase
+        # sirve para leer el gráfico, así que «crece» con cargas negativas diría lo contrario de lo que se ve.
+        verbo = "crece" if pos else "decrece"
+        texto = f"{verbo} con {cuales}, {peso}."
         if len(relevantes) == len(cargas):
             texto += " Cargas: " + ", ".join(etiqueta(v) for v in cargas.index) + "."
     resto = [CLUSTER_ETIQUETAS.get(v, v) for v in cargas.index if v not in relevantes.index]
