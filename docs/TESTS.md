@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**65 archivos · 1449 funciones de test · 1716 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**66 archivos · 1466 funciones de test · 1735 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -23,6 +23,7 @@
 | [`tests/test_closure_features.py`](#teststest_closure_featurespy) | 22 | 23+ |
 | [`tests/test_closure_labels.py`](#teststest_closure_labelspy) | 93 | 175+ |
 | [`tests/test_closure_validation.py`](#teststest_closure_validationpy) | 32 | 37+ |
+| [`tests/test_clustering_pca.py`](#teststest_clustering_pcapy) | 17 | 19 |
 | [`tests/test_coast_filter.py`](#teststest_coast_filterpy) | 12 | 13 |
 | [`tests/test_collector.py`](#teststest_collectorpy) | 38 | 38+ |
 | [`tests/test_config.py`](#teststest_configpy) | 4 | 4 |
@@ -485,6 +486,33 @@
 - `test_evaluar_es_utilizable_si_basta_con_un_candidato` — La regla fijada es «al menos un candidato»: con solo uno cumpliendo, el resultado es utilizable.
 - `test_evaluar_remuestrea_los_bloques_de_la_cuadricula_sin_desplazar`
 - `test_la_diferencia_con_la_mejor_linea_base_se_calcula_replica_a_replica` — Pareada: si el candidato es siempre la base + 0,1 en cada réplica, la diferencia es 0,1 en TODAS (intervalo degenerado). Emparejar mal las réplicas (o remuestrear aparte) daría un intervalo ancho.
+
+## `tests/test_clustering_pca.py`
+
+> Pruebas del clustering de corredores: qué son PC1 y PC2, silueta junto al codo y gráficas por cluster.
+>
+> El asesor pidió definir qué es PC1 y PC2, pensar en gráficas por cluster aparte del PCA y dar un argumento
+> para la elección de k. Lo que se prueba aquí es que cada cifra mostrada se calcula de los datos (nada a
+> fuego: un pie de gráfico que decía «los 2.039 POIs» mentía con cualquier otra selección) y que los casos
+> con pocos corredores no revientan.
+
+- `test_la_varianza_mostrada_procede_del_pca_ajustado` — La varianza explicada coincide con un PCA ajustado aparte sobre los mismos datos estandarizados y cambia si cambian los datos: no es una constante. Importa porque es el número que rotula los ejes.
+- `test_las_cargas_son_cuatro_variables_por_dos_componentes` — Las cargas tienen 4 filas (las variables con que se agrupa) y 2 columnas, y son `components_.T` del PCA ajustado: así la tabla mostrada es la evidencia real de lo que dice la frase interpretativa.
+- `test_la_silueta_se_calcula_para_el_mismo_rango_de_k_que_se_dibuja` — Hay silueta para cada k del codo salvo k=1 (no definida): 2..max_k, con max_k = min(10, n-1).
+- `test_el_k_de_silueta_maxima_no_se_confunde_con_el_elegido` — Con k=5 elegido el texto nombra el k de silueta máxima y dice que no coinciden; con ese k óptimo dice que coinciden. Importa porque codo y silueta son criterios distintos y la pantalla no debe fingir.
+- `test_texto_silueta_con_k_fuera_de_rango_o_sin_silueta` — Si el k elegido no tiene silueta (k >= n) o no hay ninguna, el texto lo dice en vez de inventar un valor.
+- `test_el_perfil_por_cluster_usa_medias_estandarizadas` — El perfil es la media de z por cluster: ponderado por tamaño suma 0 en cada variable (propiedad de los datos estandarizados) y difiere de las medias en unidades reales, que se ofrecen aparte.
+- `test_interpretacion_todas_las_cargas_positivas_y_parecidas` — Cuatro cargas positivas de magnitud parecida: el eje «crece con las cuatro variables a la vez».
+- `test_interpretacion_con_las_cargas_invertidas_cambia_el_verbo` — Regresión de un fallo hallado en revisión: PCA puede devolver -v en vez de v, y la frase decía «crece» junto a cargas negativas, lo que invierte la lectura del gráfico. Con signo global invertido debe decir «decrece»; la rama de signos mezclados intercambia los lados (y no se toca).
+- `test_interpretacion_opone_velocidad_a_demora_y_es_funcion_de_las_cargas` — Velocidad positiva y demora negativa: el eje las opone. Cambiar los signos cambia la frase (mutación: si el texto fuera fijo, ambas coincidirían).
+- `test_interpretacion_con_pesos_desiguales_y_sin_variable_relevante` — Pesos muy distintos entre cargas relevantes se dicen desiguales; sin ninguna relevante no se nombra nada.
+- `test_texto_de_varianza_se_calcula_de_la_varianza` — El porcentaje acumulado y el perdido salen de las varianzas dadas; con poca varianza se avisa.
+- `test_pocos_corredores_no_revientan` ×3 — Con 1, 2 o 3 corredores el ajuste devuelve un resultado (nunca una excepción) y el rango de silueta respeta 2 <= k <= n-1: con 3 corredores solo k=2; con 1 o 2, ninguno.
+- `test_k_mayor_que_los_corredores_no_revienta_y_lo_dice` — Con 3 corredores y k=6, k-means no puede agrupar: antes lanzaba ValueError. Ahora el resultado trae el motivo y la evidencia que sí se puede calcular (codo, PCA).
+- `test_filas_identicas_no_revientan_ni_dan_nan` — Con todos los corredores idénticos la varianza total es 0: no hay PCA ni silueta, pero no hay excepción ni NaN disfrazado de porcentaje.
+- `test_la_pantalla_rotula_ejes_con_la_varianza_calculada` — Los títulos de los ejes del plano PCA llevan el porcentaje de varianza del PCA ajustado, y hay gráficas de codo, silueta, plano, perfil y tamaño: cinco figuras.
+- `test_la_tabla_incluye_las_cuatro_variables_y_las_cargas` — La tabla de corredores trae velocidad_media (antes mostraba 3 de las 4 variables del clustering) y se muestra la tabla de cargas con sus cuatro variables.
+- `test_la_pantalla_con_pocos_corredores_lo_dice_en_vez_de_fallar` — Con 1 corredor y con 3 (k=3 por defecto = n, silueta no definida) la pantalla se pinta sin excepción.
 
 ## `tests/test_coast_filter.py`
 
