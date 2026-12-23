@@ -175,6 +175,7 @@ def test_control_un_html_comprimible_sigue_saliendo_comprimido():
 def test_el_starlette_instalado_esta_parcheado():
     """starlette < 1.11.0 tiene CVE-2026-155725 (denegación de servicio por el charset de un multipart), sin backport.
 
-    Streamlit admite desde la 0.46, así que un entorno ya montado puede conservar una versión vulnerable sin avisar.
+    Streamlit solo exige starlette>=0.46.0,<2, así que sin el suelo de requirements.txt un entorno ya montado
+    conservaría una versión vulnerable sin avisar. Esto lo comprueba en el entorno que de verdad corre la suite.
     """
     assert Version(starlette.__version__) >= Version("1.11.0")

@@ -5,9 +5,10 @@ urllib3>=2.0          # usado directamente (Retry) en ors_client/tomtom_client/w
 python-dotenv==1.0.1
 streamlit==1.69.0
 # Suelo de seguridad, no anclaje: starlette < 1.11.0 está afectada por CVE-2026-155725 (CVSS 7.5, denegación de servicio
-# por el charset de un multipart/form-data), sin backport. Streamlit 1.69 declara starlette>=0.46.0,<2, y con ese rango
-# pip NO actualiza una versión vieja ya instalada (p. ej. la 1.6.0 que se anclaba con Streamlit 1.57, cuyo middleware
-# devolvía 500 en /media con starlette >= 1.8). Lo vigila tests/test_streamlit_media_gzip.py.
+# por el charset de un multipart/form-data), sin backport. El suelo hace falta porque Streamlit 1.69 solo exige
+# starlette>=0.46.0,<2: SIN esta línea, pip daría por buena una starlette vieja ya instalada (p. ej. la 1.6.0 que se
+# anclaba con Streamlit 1.57, cuyo middleware devolvía 500 en /media con starlette >= 1.8) y el CVE sobreviviría sin
+# avisar. CON esta línea sí la actualiza. Lo vigila tests/test_streamlit_media_gzip.py.
 starlette>=1.11.0
 streamlit-autorefresh==1.0.1  # solo lo usa streamlit_app/legacy_reference/ (opcional)
 plotly==6.7.0
