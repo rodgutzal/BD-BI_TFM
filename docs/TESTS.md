@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**68 archivos · 1486 funciones de test · 1763 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**68 archivos · 1490 funciones de test · 1771 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -61,7 +61,7 @@
 | [`tests/test_operations_status.py`](#teststest_operations_statuspy) | 11 | 16 |
 | [`tests/test_ors_null_fields.py`](#teststest_ors_null_fieldspy) | 2 | 2 |
 | [`tests/test_poi_extraction.py`](#teststest_poi_extractionpy) | 23 | 23 |
-| [`tests/test_predictive_arbol_roc_auc.py`](#teststest_predictive_arbol_roc_aucpy) | 17 | 24 |
+| [`tests/test_predictive_arbol_roc_auc.py`](#teststest_predictive_arbol_roc_aucpy) | 21 | 32+ |
 | [`tests/test_predictive_modeling_dashboard.py`](#teststest_predictive_modeling_dashboardpy) | 13 | 13 |
 | [`tests/test_predictive_modeling_ondemand.py`](#teststest_predictive_modeling_ondemandpy) | 6 | 6 |
 | [`tests/test_query_measurements_polyline.py`](#teststest_query_measurements_polylinepy) | 8 | 8 |
@@ -1619,13 +1619,17 @@
 > se mostraban sin aclaración. Aquí se comprueba, sin navegador, lo que se puede medir desde Python.
 
 - `test_las_cajas_del_arbol_no_se_tocan` ×4 — En ninguna fila del árbol se solapan dos cajas, a ninguna de las profundidades del deslizador.
+- `test_ningun_nodo_que_se_divide_se_muestra_como_puro` — En ninguna caja con hijos se lee una proporción 0 o 1: sklearn no divide un nodo puro, así que sería falso.
+- `test_los_decimales_de_una_caja_salen_de_sus_proporciones` ×5 — Por extrema que sea la mezcla se añaden decimales: ninguna precisión fija lo garantizaría.
 - `test_el_tamano_se_deriva_de_la_profundidad_y_no_es_el_fijo_de_antes` — Ni la figura ni la letra son constantes: cambian con la profundidad que se muestra.
 - `test_la_profundidad_inicial_se_lee_en_una_ventana_de_portatil` — El valor con que se abre el deslizador da letra >= TEXTO_MIN_PX en un contenedor de 862 px (ventana de 1366).
 - `test_la_imagen_servida_es_la_que_dice_el_pie` — El ancho que el pie da para la imagen es el servido (tope de st.image), no el de la figura a escala 1.
+- `test_el_tope_de_ancho_es_el_que_streamlit_aplica_de_verdad` — El tope de ancho del proyecto (1460) es el que Streamlit declara Y el que aplica al servir el PNG del árbol.
 - `test_un_auc_no_exactamente_uno_nunca_se_muestra_como_1_000` ×5 — `_formatear_auc` añade decimales en vez de redondear a «1.000» un AUC que no es 1.
-- `test_la_letra_informada_coincide_con_la_imagen_que_sube_streamlit` — La letra final que se calcula coincide con la medida sobre el PNG que genera `st.pyplot` (dpi 200, recorte).
+- `test_la_letra_informada_coincide_con_la_imagen_que_sube_streamlit` — La letra final que se calcula coincide con la medida sobre un PNG guardado como lo hace `_png_arbol` (dpi 200, recorte).
 - `test_el_arbol_usa_el_fondo_oscuro_de_la_app_y_trazos_claros` — Fondo de figura y de ejes oscuros (el del tema de Streamlit) y flechas y True/False claros.
 - `test_el_pie_dice_que_es_uno_de_n_y_que_la_vista_esta_recortada` — El pie dice que es el primero de los N árboles, que el RF no tiene max_depth y que la vista está recortada.
+- `test_el_pie_dice_que_los_umbrales_numericos_estan_estandarizados` — El pie avisa de que los umbrales de las columnas numéricas son z, y nombra cuáles.
 - `test_el_pie_no_afirma_que_no_hay_limite_si_el_bosque_si_lo_tiene` — Si el bosque tuviera max_depth, el pie no dice que no lo tiene: la frase depende del modelo.
 - `test_el_pie_dice_desde_que_ancho_de_contenedor_se_lee_la_profundidad_elegida` — El pie da el ancho mínimo de contenedor calculado para la profundidad elegida y ofrece la descarga.
 - `test_el_png_descargable_es_un_png_a_tamano_natural` — `_png_arbol` entrega bytes de un PNG real, con el ancho natural (dpi 200) y no el reescalado a 1400 px.
@@ -1895,13 +1899,17 @@
 > Qué demuestra: con `streamlit==1.57.0` y `starlette>=1.8`, las respuestas de los tipos que Streamlit excluye de la
 > compresión a propósito (imágenes, audio, vídeo) nunca envían `http.response.start` y uvicorn aborta con
 > `RuntimeError: Expected ASGI message 'http.response.start', but got 'http.response.body'`. En la app eso es un HTTP 500
-> en `/media/<hash>.png`: el único `st.pyplot` del repo (el árbol del Random Forest) se veía como imagen rota. Starlette 1.8
+> en `/media/<hash>.png`: la imagen del árbol del Random Forest (hoy un `st.image`) se veía rota. Starlette 1.8
 > cambió `GZipMiddleware` para enviar el arranque de inmediato, y `_handle_response_start` de Streamlit 1.57 sobrescribe esa
 > rama sin enviar nada. `requirements.txt` ancla `starlette==1.6.0` por esto.
 >
 > Por qué importa: `AppTest` no levanta el servidor HTTP, así que el resto de la suite pasa en verde con la imagen rota.
-> Este test habla ASGI directamente con el middleware real, sin navegador y sin `httpx` (que `starlette.testclient`
-> exigiría y no está instalado).
+> Este test habla ASGI directamente con el middleware real, sin navegador y sin `starlette.testclient`. `TestClient`
+> también serviría: con starlette 1.6.0 falla si llega un cuerpo sin `http.response.start` previo. Pero exige `httpx2` o,
+> como opción obsoleta que avisa, `httpx`, y `httpx` solo está en `requirements-dev.txt` (>=0.27, por `tests/test_api.py`),
+> no en `requirements.txt`. Hablando ASGI, esta regresión de una dependencia de producción se comprueba sin añadir nada a
+> ella salvo pytest, y la aserción que importa (el ORDEN de los mensajes: el arranque antes del primer cuerpo) queda
+> escrita aquí, en `_arranque`, en vez de depender de un `assert` interno del cliente.
 >
 > Importa un módulo PRIVADO de Streamlit (`streamlit.web.server.starlette.starlette_gzip_middleware`). Si Streamlit lo
 > mueve o lo renombra, este test romperá con un `ImportError`, y romper ahí es DESEABLE: es la señal de que hay que revisar

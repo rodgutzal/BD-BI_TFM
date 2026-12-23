@@ -10,6 +10,7 @@ import io
 import re
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import matplotlib.image as mpimg
 import numpy as np
@@ -22,6 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from sklearn.ensemble import RandomForestClassifier
+from sklearn.tree import DecisionTreeClassifier
 from streamlit.testing.v1 import AppTest
 
 from streamlit_app.dashboards import predictive_modeling_dashboard as pm
@@ -77,6 +79,54 @@ def test_las_cajas_del_arbol_no_se_tocan(bosque, profundidad):
             assert izq.x1 < der.x0, f"cajas solapadas a profundidad {profundidad}: {izq.x1:.0f} >= {der.x0:.0f}"
 
 
+@pytest.fixture(scope="module")
+def bosque_casi_puro():
+    """Un «bosque» de un árbol con un nodo de 10.000 muestras del que solo 3 son de la otra clase, y que se divide."""
+    x0 = np.repeat([0.0, 1.0], 10_000)
+    x1 = np.zeros(20_000)
+    y = x0.astype(int)
+    x1[-3:] = 1.0
+    y[-3:] = 0
+    X = pd.DataFrame({"distance_km": x0, "hora_sin": x1})
+    return SimpleNamespace(estimators_=[DecisionTreeClassifier(random_state=0).fit(X, y)])
+
+
+def _proporciones_de_las_cajas_que_se_dividen(fig):
+    """Las proporciones `[Normal, Alta demora]` escritas en cada caja con regla (`<=`), o sea, en cada nodo con hijos."""
+    textos = [a.get_text() for a in fig.axes[0].texts if "<=" in a.get_text()]
+    return [[float(n) for n in re.search(r"\[(.+)\]", t).group(1).split(",")] for t in textos]
+
+
+@pytest.mark.parametrize("modelo, columnas", [("bosque", NOMBRES), ("bosque_casi_puro", ["distance_km", "hora_sin"])])
+def test_ningun_nodo_que_se_divide_se_muestra_como_puro(request, modelo, columnas):
+    """En ninguna caja con hijos se lee una proporción 0 o 1: sklearn no divide un nodo puro, así que sería falso.
+
+    Regresión encontrada en la revisión en el navegador: con `precision=2` la caja del 8 % del modelo real mostraba
+    `[0.0, 1.0]` y se seguía dividiendo. `bosque_casi_puro` (3 de 10.000) falla también con `precision=3`.
+    """
+    fig, _ = pm._plot_tree_figure(request.getfixturevalue(modelo), columnas, 5)
+    cajas = _proporciones_de_las_cajas_que_se_dividen(fig)
+    assert cajas and all(0 < p < 1 for caja in cajas for p in caja), cajas
+    assert not any(a.get_text().startswith("#") for a in fig.axes[0].texts)  # el número de nodo no se ve
+    if modelo == "bosque_casi_puro":
+        assert [0.0003, 0.9997] in cajas
+
+
+@pytest.mark.parametrize(
+    "proporciones, esperado",
+    [
+        ([0.45, 0.55], None),  # a 2 decimales no miente: se deja el texto de sklearn
+        ([0.0, 1.0], None),  # puro de verdad
+        ([0.004362, 0.995638], "[0.004, 0.996]"),
+        ([0.000328, 0.999672], "[0.0003, 0.9997]"),
+        ([0.999999975, 0.000000025], "[0.99999998, 0.00000002]"),
+    ],
+)
+def test_los_decimales_de_una_caja_salen_de_sus_proporciones(proporciones, esperado):
+    """Por extrema que sea la mezcla se añaden decimales: ninguna precisión fija lo garantizaría."""
+    assert pm._proporciones_sin_fingir_pureza(proporciones) == esperado
+
+
 def test_el_tamano_se_deriva_de_la_profundidad_y_no_es_el_fijo_de_antes(bosque):
     """Ni la figura ni la letra son constantes: cambian con la profundidad que se muestra.
 
@@ -112,6 +162,23 @@ def test_la_imagen_servida_es_la_que_dice_el_pie(bosque):
     assert f"se sirve a {info['imagen_servida_px']:,.0f} px" in texto
 
 
+def test_el_tope_de_ancho_es_el_que_streamlit_aplica_de_verdad(bosque):
+    """El tope de ancho del proyecto (1460) es el que Streamlit declara Y el que aplica al servir el PNG del árbol.
+
+    El test de arriba compara el pie con la propia constante del proyecto, y el dashboard cae en 1460 en silencio si el
+    import falla: Streamlit podía mover o cambiar el tope con la suite en verde y el pie diciendo un ancho falso. Por eso
+    aquí se importa de Streamlit sin `importorskip` (mismo criterio que `test_streamlit_media_gzip.py`: romper es la
+    señal de que hay que revisarlo) y se pasa el PNG real por la función que lo reescala. Son módulos privados.
+    """
+    from streamlit.elements.lib import image_utils
+    from streamlit.elements.lib.layout_utils import LayoutConfig
+
+    assert pm.ANCHO_MAX_IMAGEN_STREAMLIT == image_utils.MAXIMUM_CONTENT_WIDTH == 1460
+    fig, info = pm._plot_tree_figure(bosque, NOMBRES, 3)
+    servido = image_utils._ensure_image_size_and_format(pm._png_arbol(fig), LayoutConfig(width="stretch"), "PNG")
+    assert mpimg.imread(io.BytesIO(servido)).shape[1] == pytest.approx(info["imagen_servida_px"], abs=1)
+
+
 @pytest.mark.parametrize(
     "valor, esperado",
     [(0.9996, "0.9996"), (0.99999961, "0.9999996"), (0.9934, "0.993"), (1.0, "1.000"), (0.5, "0.500")],
@@ -126,7 +193,7 @@ def test_un_auc_no_exactamente_uno_nunca_se_muestra_como_1_000(valor, esperado):
 
 
 def test_la_letra_informada_coincide_con_la_imagen_que_sube_streamlit(bosque):
-    """La letra final que se calcula coincide con la medida sobre el PNG que genera `st.pyplot` (dpi 200, recorte).
+    """La letra final que se calcula coincide con la medida sobre un PNG guardado como lo hace `_png_arbol` (dpi 200, recorte).
 
     Si el cálculo no se contrastara con la imagen real, el pie de la pantalla podría decir un tamaño falso.
     """
@@ -170,6 +237,18 @@ def test_el_pie_dice_que_es_uno_de_n_y_que_la_vista_esta_recortada(bosque):
     assert "no tiene límite de profundidad" in texto
     assert f"este tiene {info['profundidad_real']} niveles" in texto and "primeros 3" in texto
     assert "300" not in texto  # el 300 estaba a fuego en el texto anterior
+
+
+def test_el_pie_dice_que_los_umbrales_numericos_estan_estandarizados(bosque):
+    """El pie avisa de que los umbrales de las columnas numéricas son z, y nombra cuáles.
+
+    El bosque se entrena sobre `NUM_COLS` estandarizadas, así que `distance_km <= 0.26` son desviaciones típicas y sin
+    el aviso se lee como kilómetros. Se nombran las columnas porque las demás (dummies, horas) no van estandarizadas.
+    """
+    _, info = pm._plot_tree_figure(bosque, NOMBRES, 3)
+    texto = pm._texto_arbol(len(bosque.estimators_), bosque.max_depth, info, 3)
+    assert "unidades estandarizadas (z" in texto
+    assert all(f"`{columna}`" in texto for columna in pm.NUM_COLS)
 
 
 def test_el_pie_no_afirma_que_no_hay_limite_si_el_bosque_si_lo_tiene():

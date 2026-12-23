@@ -3,13 +3,17 @@
 Qué demuestra: con `streamlit==1.57.0` y `starlette>=1.8`, las respuestas de los tipos que Streamlit excluye de la
 compresión a propósito (imágenes, audio, vídeo) nunca envían `http.response.start` y uvicorn aborta con
 `RuntimeError: Expected ASGI message 'http.response.start', but got 'http.response.body'`. En la app eso es un HTTP 500
-en `/media/<hash>.png`: el único `st.pyplot` del repo (el árbol del Random Forest) se veía como imagen rota. Starlette 1.8
+en `/media/<hash>.png`: la imagen del árbol del Random Forest (hoy un `st.image`) se veía rota. Starlette 1.8
 cambió `GZipMiddleware` para enviar el arranque de inmediato, y `_handle_response_start` de Streamlit 1.57 sobrescribe esa
 rama sin enviar nada. `requirements.txt` ancla `starlette==1.6.0` por esto.
 
 Por qué importa: `AppTest` no levanta el servidor HTTP, así que el resto de la suite pasa en verde con la imagen rota.
-Este test habla ASGI directamente con el middleware real, sin navegador y sin `httpx` (que `starlette.testclient`
-exigiría y no está instalado).
+Este test habla ASGI directamente con el middleware real, sin navegador y sin `starlette.testclient`. `TestClient`
+también serviría: con starlette 1.6.0 falla si llega un cuerpo sin `http.response.start` previo. Pero exige `httpx2` o,
+como opción obsoleta que avisa, `httpx`, y `httpx` solo está en `requirements-dev.txt` (>=0.27, por `tests/test_api.py`),
+no en `requirements.txt`. Hablando ASGI, esta regresión de una dependencia de producción se comprueba sin añadir nada a
+ella salvo pytest, y la aserción que importa (el ORDEN de los mensajes: el arranque antes del primer cuerpo) queda
+escrita aquí, en `_arranque`, en vez de depender de un `assert` interno del cliente.
 
 Importa un módulo PRIVADO de Streamlit (`streamlit.web.server.starlette.starlette_gzip_middleware`). Si Streamlit lo
 mueve o lo renombra, este test romperá con un `ImportError`, y romper ahí es DESEABLE: es la señal de que hay que revisar

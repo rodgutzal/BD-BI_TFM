@@ -238,8 +238,12 @@ ANCHO_NOMBRE_ARBOL = 10  # los nombres de variable se parten por «_» para que 
 # (11) y a 3 niveles sube la letra final de ~9 a ~12 px a 1402 px de contenedor (medido). El pie lo aclara.
 CLASES_ARBOL = ["Normal", "Alta demora"]
 _FUENTE_PRUEBA_ARBOL = 10.0
-# st.pyplot guarda con dpi 200 y recorte al contenido (bbox_inches="tight", pad 0,1 pulgadas por lado).
-_PAD_PYPLOT_IN = 0.2
+# Decimales de las proporciones y los umbrales de las cajas. Son 2 para que las cajas sean estrechas; las proporciones
+# que a 2 decimales harían parecer puro un nodo que no lo es llevan los que hagan falta (_proporciones_sin_fingir_pureza).
+DECIMALES_ARBOL = 2
+# _png_arbol guarda con dpi 200 y recorte al contenido (bbox_inches="tight", pad 0,1 pulgadas por lado, el de
+# matplotlib por defecto).
+_PAD_RECORTE_IN = 0.2
 PNG_DPI_ARBOL = 200
 try:  # el tope con que st.image reduce las imágenes anchas (2 x 730 px); si Streamlit lo mueve, se usa el valor medido
     from streamlit.elements.lib.image_utils import MAXIMUM_CONTENT_WIDTH as ANCHO_MAX_IMAGEN_STREAMLIT
@@ -264,6 +268,24 @@ def _envolver_nombre(nombre: str, ancho: int = ANCHO_NOMBRE_ARBOL) -> str:
     return "\n".join(lineas)
 
 
+def _proporciones_sin_fingir_pureza(proporciones) -> str | None:
+    """Texto `[a, b]` con los decimales necesarios para que un nodo impuro no muestre ningún 0 ni 1, o None si a
+    `DECIMALES_ARBOL` ya no lo muestra (se deja el texto de sklearn).
+
+    Subir la `precision` de `plot_tree` no lo garantiza: con 3 decimales el nodo del 8 % del modelo real
+    ([0.00033, 0.99967], que se sigue dividiendo) se leía `[0.0, 1.0]`, y en el bosque hay proporciones de 2,5e-5.
+    Cualquier precisión fija tiene un caso que la supera; por eso los decimales salen de cada nodo. El margen de 1e-12
+    separa un 0 o un 1 de verdad del ruido de coma flotante.
+    """
+    mixtas = [p for p in proporciones if 1e-12 < p < 1 - 1e-12]
+    decimales = DECIMALES_ARBOL
+    while any(round(float(p), decimales) in (0.0, 1.0) for p in mixtas):
+        decimales += 1
+    if decimales == DECIMALES_ARBOL:
+        return None
+    return "[" + ", ".join(f"{p:.{decimales}f}" for p in proporciones) + "]"
+
+
 def _dibujar_arbol(arbol, feature_names: list[str], max_depth_view: int, figsize: tuple[float, float], fontsize: float):
     """Dibuja `arbol` en una figura nueva (sin pyplot, para no acumular figuras abiertas) y devuelve (fig, anotaciones).
 
@@ -283,7 +305,8 @@ def _dibujar_arbol(arbol, feature_names: list[str], max_depth_view: int, figsize
         rounded=True,
         proportion=True,
         impurity=False,
-        precision=2,
+        precision=DECIMALES_ARBOL,
+        node_ids=True,  # solo para saber de qué nodo es cada caja; la línea «#n» se quita abajo, antes de medir
         label="none",
         fontsize=10,  # plot_tree exige un entero (y con None ajusta la letra sola); el tamaño real se fija abajo
         ax=ax,
@@ -291,6 +314,12 @@ def _dibujar_arbol(arbol, feature_names: list[str], max_depth_view: int, figsize
     ax.set_facecolor(FONDO_ARBOL)  # plot_tree hace ax.clear(), que restablece el color del tema claro
     for a in anotaciones:
         a.set_fontsize(fontsize)
+        if a.get_text().startswith("#"):  # las cajas «(...)» y las etiquetas True/False no llevan número de nodo
+            numero, *lineas = a.get_text().split("\n")
+            proporciones = _proporciones_sin_fingir_pureza(arbol.tree_.value[int(numero[1:]), 0])
+            if proporciones:
+                lineas[-2] = proporciones  # la penúltima línea; la última es la clase
+            a.set_text("\n".join(lineas))
         if a.arrow_patch is not None:
             a.arrow_patch.set_edgecolor(TRAZO_ARBOL)
         if a.get_bbox_patch() is None:  # las etiquetas Verdadero/Falso no tienen caja: sin esto salen en negro
@@ -338,8 +367,9 @@ def _plot_tree_figure(rf_model, feature_names: list[str], max_depth_view: int):
 
     El tamaño sale del árbol y de la profundidad pedida: se dibuja una vez en pequeño, se mide cuánto necesitan las
     cajas para no tocarse y se rehace a ese tamaño con una letra proporcional, de modo que el ancho final sea
-    `ANCHO_ARBOL_PX`. `info` dice lo que de verdad se verá: píxeles de la imagen que sube st.pyplot y de la
-    letra, y desde qué ancho de contenedor la letra llega a `TEXTO_MIN_PX`.
+    `ANCHO_ARBOL_PX`. `info` dice lo que de verdad se verá: píxeles de la imagen que sirve st.image (la de
+    `_png_arbol`, reducida si pasa del tope) y de la letra, y desde qué ancho de contenedor la letra llega a
+    `TEXTO_MIN_PX`.
     """
     arbol = rf_model.estimators_[0]
     fig, anotaciones = _dibujar_arbol(arbol, feature_names, max_depth_view, (8.0, 4.0), _FUENTE_PRUEBA_ARBOL)
@@ -349,7 +379,7 @@ def _plot_tree_figure(rf_model, feature_names: list[str], max_depth_view: int):
     fontsize = _FUENTE_PRUEBA_ARBOL * k
     fig, _ = _dibujar_arbol(arbol, feature_names, max_depth_view, (ancho_in * k, alto_in * k), fontsize)
 
-    imagen_in = fig.get_tightbbox(fig.canvas.get_renderer()).width + _PAD_PYPLOT_IN
+    imagen_in = fig.get_tightbbox(fig.canvas.get_renderer()).width + _PAD_RECORTE_IN
     imagen_px = imagen_in * DPI_ARBOL
     texto_nativo_px = fontsize * DPI_ARBOL / 72
     info = {
@@ -359,7 +389,7 @@ def _plot_tree_figure(rf_model, feature_names: list[str], max_depth_view: int):
         # Ancho de la imagen que sirve st.image: Streamlit reduce lo que pasa de MAXIMUM_CONTENT_WIDTH.
         "imagen_servida_px": min(imagen_px * PNG_DPI_ARBOL / DPI_ARBOL, ANCHO_MAX_IMAGEN_STREAMLIT),
         "texto_px": texto_nativo_px,  # letra a escala 1
-        "png_ancho_px": imagen_px * PNG_DPI_ARBOL / DPI_ARBOL,  # ancho del PNG a tamaño natural (dpi de st.pyplot)
+        "png_ancho_px": imagen_px * PNG_DPI_ARBOL / DPI_ARBOL,  # ancho del PNG a tamaño natural (dpi de _png_arbol)
         "texto_en_contenedor": lambda contenedor_px: texto_nativo_px * contenedor_px / imagen_px,
         "contenedor_minimo_px": TEXTO_MIN_PX * imagen_px / texto_nativo_px,
         "profundidad_real": int(arbol.get_depth()),
@@ -439,8 +469,12 @@ def _texto_arbol(n_arboles: int, max_depth_rf, info: dict, max_depth_view: int) 
         f"deslizador solo recorta lo que se **dibuja** a los primeros {max_depth_view}; las cajas grises «(...)» son "
         "el resto del árbol, que no se ve.\n\n"
         "**Cómo leer una caja:** la regla (cumple → izquierda, «True»; no cumple → derecha), el % de las muestras de "
-        "entrenamiento de este árbol que llegan a ella, la proporción `[Normal, Alta demora]` de esas muestras y la clase "
+        "entrenamiento de este árbol que llegan a ella, la proporción `[Normal, Alta demora]` de esas muestras (con más "
+        "decimales cuando redondear haría parecer pura una caja que no lo es) y la clase "
         "mayoritaria (`Normal` = «Movilidad normal»). El color es la clase y su intensidad, la pureza.\n\n"
+        f"**Ojo con los umbrales** de {', '.join(f'`{c}`' for c in NUM_COLS)}: están en unidades estandarizadas (z, "
+        "desviaciones típicas respecto a la media del entrenamiento), no en km, grados ni %, porque el bosque se entrena "
+        "con las mismas columnas estandarizadas que la regresión logística.\n\n"
         f"**Tamaño de la letra (medido):** la imagen se sirve a {info['imagen_servida_px']:,.0f} px de ancho y el "
         f"navegador la ajusta al contenedor. Con {max_depth_view} niveles la letra mide ≈{info['texto_en_contenedor'](1400):.0f} px a "
         f"1400 px de contenedor. **Con {max_depth_view} niveles el texto se lee (≥{TEXTO_MIN_PX} px) si el contenedor "
@@ -451,10 +485,11 @@ def _texto_arbol(n_arboles: int, max_depth_rf, info: dict, max_depth_view: int) 
 
 
 def _png_arbol(fig) -> bytes:
-    """PNG del árbol tal como lo genera `st.pyplot` (dpi 200, recorte al contenido), a tamaño natural.
+    """PNG del árbol (dpi 200, recorte al contenido), a tamaño natural.
 
-    Es la MISMA imagen que se muestra, sin reescalar: se genera una sola vez y sirve para la pantalla y para la
-    descarga (antes `st.pyplot` la generaba por su cuenta), así que la descarga no cuesta un dibujo más.
+    Se genera una sola vez y los mismos bytes van a la pantalla y a la descarga, así que la descarga no cuesta un
+    dibujo más: `st.image` los muestra (reduciendo el ancho si pasa de `ANCHO_MAX_IMAGEN_STREAMLIT`) y
+    `st.download_button` los entrega sin reescalar.
     """
     buf = io.BytesIO()
     fig.savefig(buf, format="png", dpi=PNG_DPI_ARBOL, bbox_inches="tight", facecolor=fig.get_facecolor())
