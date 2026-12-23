@@ -10,7 +10,8 @@ la comparación pareada no lo da por peor.
 
 El resultado agregado se guarda en docs/RESULTADO_ARBOL_CONTRA_RED.json solo cuando la ejecución es la del protocolo en
 lo que la herramienta puede comprobar: paquete de entrada verificado, con su contexto y los dos objetivos. Con cualquier
-otra entrada no se escribe nada, salvo que se pida con --salida.
+otra entrada no se escribe nada, salvo que se pida con --salida. Para escribir ese archivo el manifiesto del paquete
+tiene que declarar que las rutas son solo de ORS; si no, la herramienta sale con error ANTES de entrenar.
 
 Además calcula la BRECHA DE OFERTA fuera de muestra (esperado − observado: cada celda se predice con un modelo que no
 vio su bloque) y la contrasta con Foursquare, una fuente independiente:
@@ -77,15 +78,19 @@ def fsq_cell_counts(fsq: pd.DataFrame, categorias, index) -> np.ndarray:
     return matriz[f, c]
 
 
-def comparar_arbol(ev: validation.Evaluation, ganador, n_boot: int, seed: int):
+def comparar_arbol(ev: validation.Evaluation, decision: dict, n_boot: int, seed: int):
     """Criterio de empate preregistrado (§3.N): (comparación pareada árbol − ganador, ¿se adopta el árbol?).
 
-    Sin ganador no se publica ML y no hay nada que comparar; si gana el propio árbol, la pareada consigo mismo no diría
-    nada. En los dos casos la comparación es None."""
+    Se adopta solo si cumple las DOS condiciones: (a) el propio árbol es «mejora» contra la mejor línea base, y (b) no
+    pierde contra el ganador. Sin (a), bastaría ser indistinguible del ganador para publicar un árbol que no se ha
+    demostrado mejor que algo trivial. La pareada se calcula aunque falle (a), porque es lo que dice cuánto cuesta la
+    legibilidad. Es None sin ganador (no hay contra quién) y cuando gana el propio árbol."""
+    ganador = decision["ganador"]
+    supera_base = decision["comparaciones"]["arbol"]["veredicto"] == "mejora"
     if ganador is None or ganador == "arbol":
         return None, ganador == "arbol"
     pareada = validation.compare_models(ev, "arbol", ganador, n_boot, seed, NIVEL_IC)
-    return pareada, pareada["veredicto"] != "peor"
+    return pareada, supera_base and pareada["veredicto"] != "peor"
 
 
 def run_target(
@@ -116,7 +121,7 @@ def run_target(
         X, y, nombres=nombres, repeats=repeats, n_folds=n_folds, seed=seed, k_top=k_top, progress=progress
     )
     decision = validation.decide(ev, baselines=baselines, n_boot=n_boot, seed=seed, nivel=NIVEL_IC)
-    pareada, adopta_arbol = comparar_arbol(ev, decision["ganador"], n_boot, seed)
+    pareada, adopta_arbol = comparar_arbol(ev, decision, n_boot, seed)
     aporte = (
         validation.compare_models(ev, "boosting", "boosting_poi", n_boot, seed, NIVEL_DESCRIPTIVO)
         if con_contexto
@@ -190,6 +195,7 @@ def guardar_resultado(destino: Path, args, con_contexto: bool, objetivos: dict) 
     resultado = {
         "protocolo": "docs/DISENO_ML_RECOMENDACION.md §3.N",
         "procedencia": inputs_bundle.provenance(args.db, exportador.git_commit()),
+        "fuente_de_las_rutas": manifiesto.get(inputs_bundle.CLAVE_FUENTE_RUTAS),
         "sha256_de_las_tablas": {
             t: manifiesto[f"tabla.{t}.sha256"] for t in inputs_bundle.TABLAS if f"tabla.{t}.sha256" in manifiesto
         },
@@ -253,10 +259,13 @@ def imprimir(r: dict, repeats: int, k_top: int) -> None:
             f"[{p['ic_inf']:+.3f}, {p['ic_sup']:+.3f}]  -> {p['veredicto']}"
         )
     if d["ganador"]:
-        print(
-            "CRITERIO DE EMPATE: "
-            + ("se ADOPTA el árbol (no pierde contra el ganador)." if r["adopta_arbol"] else "el árbol NO se adopta.")
-        )
+        if r["adopta_arbol"]:
+            motivo = "se ADOPTA el árbol (mejora a la mejor línea base y no pierde contra el ganador)."
+        elif d["comparaciones"]["arbol"]["veredicto"] != "mejora":
+            motivo = "el árbol NO se adopta: no mejora a la mejor línea base."
+        else:
+            motivo = "el árbol NO se adopta: pierde contra el ganador."
+        print("CRITERIO DE EMPATE: " + motivo)
     if r["aporte_contexto"]:
         a = r["aporte_contexto"]
         print(
@@ -350,6 +359,21 @@ def main(argv=None) -> int:
         print(
             f"Contexto de OSM (fase 1b): {resumen_ctx if con_contexto else 'directorio sin datos válidos: se valida sin contexto'}"
         )
+    destino = Path(args.salida) if args.salida else None
+    # Una pasada de prueba no debe pisar el resultado oficial: el destino por defecto exige la entrada del protocolo.
+    if destino is None and inputs_bundle.is_bundle(args.db) and con_contexto and not args.contexto:
+        destino = RESULTADO_POR_DEFECTO if args.target == "all" else None
+    # El resultado oficial afirma que no hay TomTom: se exige que el paquete lo declare, también si la ruta oficial se
+    # pide a mano con --salida.
+    if destino and destino.resolve() == RESULTADO_POR_DEFECTO.resolve():
+        es_paquete = inputs_bundle.is_bundle(args.db)
+        manifiesto = inputs_bundle.read_manifest(args.db) if es_paquete else {}
+        if manifiesto.get(inputs_bundle.CLAVE_FUENTE_RUTAS) != inputs_bundle.FUENTE_ORS:
+            print(
+                "No se ejecuta: el manifiesto de la entrada no declara rutas solo de ORS. Vuelve a exportar el paquete "
+                "con tools/export_ml_inputs.py, o usa --salida con otro archivo para una pasada de prueba."
+            )
+            return 1
     objetivos = {}
     for clave in (TARGETS if args.target == "all" else (args.target,)):
         t0 = time.perf_counter()
@@ -369,10 +393,6 @@ def main(argv=None) -> int:
         print(f"\r   {clave}: {time.perf_counter() - t0:.0f} s{' ' * 20}")
         imprimir(r, args.repeats, args.k)
         objetivos[clave] = agregados(r)
-    destino = Path(args.salida) if args.salida else None
-    # Una pasada de prueba no debe pisar el resultado oficial: el destino por defecto exige la entrada del protocolo.
-    if destino is None and inputs_bundle.is_bundle(args.db) and con_contexto and not args.contexto:
-        destino = RESULTADO_POR_DEFECTO if args.target == "all" else None
     if destino:
         guardar_resultado(destino, args, con_contexto, objetivos)
         print(f"\nResultado agregado guardado en {destino}")

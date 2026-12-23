@@ -221,18 +221,38 @@ def test_el_nivel_llega_al_bootstrap_en_decide_y_compare_models():
     assert par95 == validation.compare_models(ev, "arbol", "boosting", nivel=0.95)
 
 
-def test_el_arbol_se_adopta_si_no_pierde_contra_el_ganador_al_nivel_corregido():
-    """Criterio de empate preregistrado: indistinguible o mejor se adopta; peor no; sin ganador no hay comparación."""
+def _decidir(y, oof):
+    ev = _evaluacion(y, oof)
+    return ev, validation.decide(ev, n_boot=500, nivel=vlm.NIVEL_IC)
+
+
+def test_el_arbol_se_adopta_solo_si_mejora_a_la_linea_base_y_no_pierde_contra_el_ganador():
+    """§3.N exige las dos condiciones. El caso que la primera redacción dejaba pasar: un árbol indistinguible del
+    ganador que NO supera a la línea base trivial no se adopta."""
     y = np.tile([0.0, 1.0, 2.0, 3.0, 4.0], 20)
-    empate = _evaluacion(y, {"arbol": [y + 0.05], "boosting": [y + 0.05]})
-    pareada, adopta = vlm.comparar_arbol(empate, "boosting", 200, 0)
-    assert adopta and pareada["veredicto"] == "indistinguible"
-    peor = _evaluacion(y, {"arbol": [np.full(100, 2.0)], "boosting": [y + 0.05]})
-    pareada, adopta = vlm.comparar_arbol(peor, "boosting", 200, 0)
-    assert not adopta and pareada["veredicto"] == "peor"
-    assert pareada == validation.compare_models(peor, "arbol", "boosting", 200, 0, 1 - 0.05 / 3)
-    assert vlm.comparar_arbol(empate, None, 200, 0) == (None, False)
-    assert vlm.comparar_arbol(empate, "arbol", 200, 0) == (None, True)
+    base = np.full(100, 2.0)
+    mejor = base + 0.1 * (y - 2)  # mejora pequeña e igual en todos los bloques: intervalo entero bajo 0
+    # acierta del todo en los bloques pares y falla mucho en los impares: demasiado variable para distinguirlo de nada
+    erratico = np.where((np.arange(100) // 5) % 2 == 0, y, 5.0)
+
+    ev, d = _decidir(y, {"media": [base], "boosting": [mejor], "arbol": [erratico]})
+    assert d["ganador"] == "boosting" and d["comparaciones"]["arbol"]["veredicto"] == "indistinguible"
+    pareada, adopta = vlm.comparar_arbol(ev, d, 500, 0)
+    assert pareada["veredicto"] == "indistinguible" and not adopta
+    assert pareada == validation.compare_models(ev, "arbol", "boosting", 500, 0, 1 - 0.05 / 3)
+
+    ev, d = _decidir(y, {"media": [base], "boosting": [mejor], "arbol": [mejor]})  # cumple las dos
+    pareada, adopta = vlm.comparar_arbol(ev, d, 500, 0)
+    assert d["comparaciones"]["arbol"]["veredicto"] == "mejora" and pareada["veredicto"] == "indistinguible" and adopta
+
+    ev, d = _decidir(y, {"media": [base], "boosting": [y + 0.05], "arbol": [mejor]})  # mejora, pero pierde
+    pareada, adopta = vlm.comparar_arbol(ev, d, 500, 0)
+    assert d["comparaciones"]["arbol"]["veredicto"] == "mejora" and pareada["veredicto"] == "peor" and not adopta
+
+    ev, d = _decidir(y, {"media": [base], "boosting": [base], "arbol": [y + 0.05]})  # gana el propio árbol
+    assert vlm.comparar_arbol(ev, d, 500, 0) == (None, True)
+    ev, d = _decidir(y, {"media": [base], "boosting": [base], "arbol": [base]})  # nadie gana: no se publica ML
+    assert vlm.comparar_arbol(ev, d, 500, 0) == (None, False)
 
 
 # ---- filtro de fuente ORS ----------------------------------------------------------------------------------------
@@ -270,6 +290,7 @@ def test_el_paquete_nace_filtrado_y_se_lee_sin_la_columna_de_fuente(tmp_path):
     assert data_access.filtro_ors(paquete) == ""
     assert data_access.load_zone_table(paquete).loc["Msida", "tiempo_viaje_prom"] == pytest.approx(10.0)
     assert inputs_bundle.verify_bundle(paquete) == []
+    assert inputs_bundle.read_manifest(paquete)["rutas.fuente"] == "ors"
 
 
 def test_exportar_una_base_sin_columna_de_fuente_no_deja_las_rutas_vacias(tmp_path):
@@ -278,6 +299,7 @@ def test_exportar_una_base_sin_columna_de_fuente_no_deja_las_rutas_vacias(tmp_pa
     paquete = tmp_path / "p.sqlite"
     inputs_bundle.export_bundle(_base_con_fuentes(tmp_path / "m.db", con_columna=False), paquete)
     assert data_access.load_zone_table(paquete).loc["Msida", "tiempo_viaje_prom"] == pytest.approx(20.0)
+    assert inputs_bundle.read_manifest(paquete)["rutas.fuente"] == "sin_declarar"
 
 
 # ---- herramienta y JSON de agregados -----------------------------------------------------------------------------
@@ -298,7 +320,9 @@ def paquete(tmp_path):
         contexto.append({"category": "edificio", "subcategory": "yes", "latitude": lat, "longitude": lon})
     con.execute("CREATE TABLE zone_demographics (zone_name TEXT, population INTEGER)")
     con.executemany("INSERT INTO zone_demographics VALUES (?,?)", [(z, 5000) for z in LOCATIONS])
-    con.execute("CREATE TABLE route_measurements (origin TEXT, destination TEXT, travel_time_min REAL)")
+    con.execute(
+        "CREATE TABLE route_measurements (origin TEXT, destination TEXT, travel_time_min REAL, data_source TEXT)"
+    )
     con.commit()
     con.close()
     out = tmp_path / "ml_inputs.sqlite"
@@ -341,6 +365,7 @@ def test_el_json_guarda_los_agregados_del_protocolo_y_nada_por_celda(paquete, re
     r = json.loads(resultado_por_defecto.read_text(encoding="utf-8"))
     assert set(r["objetivos"]) == {"food_drink", "business"}
     assert r["procedencia"]["entrada_sha256"] == inputs_bundle.file_hash(paquete)
+    assert r["fuente_de_las_rutas"] == "ors"
     assert r["sha256_de_las_tablas"]["pois"] == inputs_bundle.read_manifest(paquete)["tabla.pois.sha256"]
     for o in r["objetivos"].values():
         assert {"boosting", "mlp", "arbol", "solo_edificios", "boosting_poi"} <= set(o["modelos"])
@@ -375,3 +400,24 @@ def test_una_pasada_de_prueba_no_escribe_el_resultado_oficial(paquete, tmp_path,
     assert vlm.main(["--db", str(paquete), "--target", "food_drink", "--salida", str(otro), *_RAPIDO]) == 0
     assert list(json.loads(otro.read_text(encoding="utf-8"))["objetivos"]) == ["food_drink"]
     assert not resultado_por_defecto.exists()
+
+
+@pytest.mark.parametrize("sentencia", ["DELETE FROM manifest", "UPDATE manifest SET valor = 'sin_declarar'"])
+def test_la_ejecucion_oficial_rechaza_antes_de_entrenar_un_paquete_que_no_declara_ors(
+    paquete, tmp_path, resultado_por_defecto, monkeypatch, capsys, sentencia
+):
+    """Un paquete anterior al filtro (sin la clave) o exportado de una base sin fuente pasa verify_bundle, así que la
+    ejecución oficial lo rechaza por el manifiesto y sin llegar a mostrar ninguna cifra."""
+    con = sqlite3.connect(paquete)
+    con.execute(f"{sentencia} WHERE clave = 'rutas.fuente'")
+    con.commit()
+    con.close()
+    assert inputs_bundle.verify_bundle(paquete) == []
+    with monkeypatch.context() as m:
+        m.setattr(validation, "evaluate", lambda *a, **k: pytest.fail("no debe entrenar"))
+        assert vlm.main(["--db", str(paquete), *_RAPIDO]) == 1
+        assert vlm.main(["--db", str(paquete), "--salida", str(resultado_por_defecto), *_RAPIDO]) == 1
+    assert "no declara rutas solo de ORS" in capsys.readouterr().out and not resultado_por_defecto.exists()
+    prueba = tmp_path / "prueba.json"
+    assert vlm.main(["--db", str(paquete), "--target", "food_drink", "--salida", str(prueba), *_RAPIDO]) == 0
+    assert json.loads(prueba.read_text(encoding="utf-8"))["fuente_de_las_rutas"] != "ors"

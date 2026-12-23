@@ -11,7 +11,8 @@ cualquier herramienta lo acepta en `--db` sin cambios:
   route_measurements  origin, destination, travel_time_min, n_mediciones  (YA agregada por par origen-destino y solo
                       con las mediciones de ORS, ver data_access.filtro_ors)
   osm_context         category, subcategory, latitude, longitude          (contexto de la fase 1b, ya normalizado)
-  manifest            clave, valor: formato, fecha, commit, versiones de las librerías, y por tabla filas y sha256
+  manifest            clave, valor: formato, fecha, commit, versiones de las librerías, fuente de las rutas, y por
+                      tabla filas y sha256
 
 El manifiesto permite comprobar en la máquina de entrenamiento que el archivo llegó íntegro (`verify_bundle`) y dejar
 constancia de con qué datos y versiones se produjo cada resultado (`provenance`).
@@ -30,6 +31,11 @@ import pandas as pd
 from src.ml import data_access
 
 FORMATO = 1
+# Fuente de las rutas que declara el manifiesto (§3.N). No sube FORMATO: eso haría que verify_bundle rechazara en
+# TODAS las herramientas los paquetes ya congelados, con los que se reproducen cifras publicadas. Un paquete anterior
+# no tiene la clave, así que no puede pasar por filtrado donde se exige (tools/validate_location_model.py).
+CLAVE_FUENTE_RUTAS = "rutas.fuente"
+FUENTE_ORS, FUENTE_SIN_DECLARAR = "ors", "sin_declarar"
 TABLAS = ("pois", "pois_foursquare", "zone_demographics", "route_measurements", "osm_context")
 COLUMNAS_CONTEXTO = ["category", "subcategory", "latitude", "longitude"]
 _POIS = ["category", "subcategory", "name", "latitude", "longitude"]
@@ -107,13 +113,18 @@ def export_bundle(
         raise ValueError("el paquete no puede ser la propia base de origen")
 
     tablas: Dict[str, pd.DataFrame] = {}
+    fuente_rutas = FUENTE_SIN_DECLARAR
     for nombre, sql in _LECTURAS.items():
         try:
             if nombre == "route_measurements":
                 # Condicional también aquí: con un WHERE fijo, una base sin `data_source` caería en el `except` de
                 # abajo y el paquete saldría con las rutas vacías sin avisar.
-                sql = sql.format(filtro=data_access.filtro_ors(db_path))
-            tablas[nombre] = _leer(db_path, sql)
+                filtro = data_access.filtro_ors(db_path)
+                tablas[nombre] = _leer(db_path, sql.format(filtro=filtro))
+                if filtro:  # solo se declara ORS si el filtro se aplicó de verdad y la lectura no falló
+                    fuente_rutas = FUENTE_ORS
+            else:
+                tablas[nombre] = _leer(db_path, sql)
         except Exception:
             if nombre not in _VACIAS:  # `pois` es obligatoria; las demás son opcionales
                 raise
@@ -143,6 +154,7 @@ def export_bundle(
         "commit": commit or "desconocido",
         "origen": Path(db_path).name,
         "sistema": platform.system(),
+        CLAVE_FUENTE_RUTAS: fuente_rutas,
     }
     manifiesto.update({f"version.{k}": v for k, v in library_versions().items()})
     for nombre in TABLAS:  # los hashes se calculan LEYENDO el paquete, igual que al verificar

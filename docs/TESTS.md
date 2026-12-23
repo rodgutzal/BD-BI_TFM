@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**69 archivos · 1511 funciones de test · 1791 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**69 archivos · 1512 funciones de test · 1793 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -46,7 +46,7 @@
 | [`tests/test_medallion.py`](#teststest_medallionpy) | 20 | 20 |
 | [`tests/test_merge_legacy_data.py`](#teststest_merge_legacy_datapy) | 1 | 1 |
 | [`tests/test_migrations.py`](#teststest_migrationspy) | 18 | 18 |
-| [`tests/test_ml_arbol.py`](#teststest_ml_arbolpy) | 16 | 16 |
+| [`tests/test_ml_arbol.py`](#teststest_ml_arbolpy) | 17 | 18 |
 | [`tests/test_ml_coast.py`](#teststest_ml_coastpy) | 14 | 14 |
 | [`tests/test_ml_context.py`](#teststest_ml_contextpy) | 37 | 39+ |
 | [`tests/test_ml_grid.py`](#teststest_ml_gridpy) | 19 | 22 |
@@ -1130,13 +1130,14 @@
 - `test_el_arbol_admite_variables_con_huecos` — La accesibilidad puede ser NaN en algunas celdas; el árbol la trata de forma nativa, sin imputar.
 - `test_evaluate_registra_la_profundidad_de_cada_repeticion_y_pliegue` — §3.N publica la profundidad elegida en cada repetición y pliegue (un árbol único es inestable).
 - `test_el_nivel_llega_al_bootstrap_en_decide_y_compare_models` — Con Bonferroni el intervalo tiene que ser más ancho que al 95 %; el valor por defecto sigue siendo 95 %.
-- `test_el_arbol_se_adopta_si_no_pierde_contra_el_ganador_al_nivel_corregido` — Criterio de empate preregistrado: indistinguible o mejor se adopta; peor no; sin ganador no hay comparación.
+- `test_el_arbol_se_adopta_solo_si_mejora_a_la_linea_base_y_no_pierde_contra_el_ganador` — §3.N exige las dos condiciones. El caso que la primera redacción dejaba pasar: un árbol indistinguible del ganador que NO supera a la línea base trivial no se adopta.
 - `test_la_base_completa_solo_promedia_las_mediciones_de_ors` — La base viva mezcla ORS y TomTom; la accesibilidad del ML sale solo de ORS (10 min, no la media de 20).
 - `test_el_paquete_nace_filtrado_y_se_lee_sin_la_columna_de_fuente` — El paquete filtra al construirse y no lleva `data_source`: un WHERE incondicional al leerlo fallaría.
 - `test_exportar_una_base_sin_columna_de_fuente_no_deja_las_rutas_vacias` — El exportador convierte un fallo de consulta en tabla vacía; con un WHERE fijo se perderían las rutas sin ningún aviso.
 - `test_el_json_guarda_los_agregados_del_protocolo_y_nada_por_celda` — §3.N versiona solo agregados: ni identificadores de celda ni series con un valor por celda. Lleva los sha256 de las entradas, las comparaciones, las profundidades y el descriptivo del contexto.
 - `test_run_target_usa_el_nivel_corregido_salvo_en_el_descriptivo_del_contexto` — Los tres candidatos van al 98,33 % y «¿aporta el contexto?», que no entra en la multiplicidad, al 95 %.
 - `test_una_pasada_de_prueba_no_escribe_el_resultado_oficial` — Sin paquete, o con un solo objetivo, no se toca el archivo oficial; --salida permite guardar en otro sitio.
+- `test_la_ejecucion_oficial_rechaza_antes_de_entrenar_un_paquete_que_no_declara_ors` ×2 — Un paquete anterior al filtro (sin la clave) o exportado de una base sin fuente pasa verify_bundle, así que la ejecución oficial lo rechaza por el manifiesto y sin llegar a mostrar ninguna cifra.
 
 ## `tests/test_ml_coast.py`
 
