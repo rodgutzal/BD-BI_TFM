@@ -5,8 +5,10 @@ Para cada categoría objetivo (food_drink y business, las únicas con datos sufi
 ESPACIAL por bloques de ~1 km repetida, el boosting de Poisson, la red MLP y un árbol de decisión, y los compara con
 las líneas base (media, solo distancia, solo población, solo densidad urbana y, con contexto, solo edificios). Aplica
 las reglas fijadas de antemano (§3.N): un modelo solo se publica si mejora a la mejor línea base con el intervalo de
-confianza (bootstrap de bloques, corregido por Bonferroni) por debajo de 0; y el árbol se adopta en lugar del ganador si
-la comparación pareada no lo da por peor.
+confianza (bootstrap de bloques, corregido por Bonferroni) por debajo de 0; y el árbol se adopta en lugar del ganador
+solo si cumple las DOS condiciones, (a) mejorar él mismo a la mejor línea base y (b) no perder contra el ganador en la
+comparación pareada. Sin (a) bastaría con ser indistinguible del ganador para publicar un árbol que no se ha demostrado
+mejor que algo trivial.
 
 El resultado agregado se guarda en docs/RESULTADO_ARBOL_CONTRA_RED.json solo cuando la ejecución es la del protocolo en
 lo que la herramienta puede comprobar: paquete de entrada verificado, con su contexto y los dos objetivos. Con cualquier
