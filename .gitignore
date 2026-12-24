@@ -18,6 +18,11 @@ coverage.xml
 htmlcov/
 
 # --- Datos generados en tiempo de ejecución ---
+# Notas de trabajo que NO deben publicarse: hallazgos pendientes de consultar y
+# detalles de credenciales expuestas. Este repositorio es público. La regla nació
+# en la rama del bloque 5 y se trae a develop porque las notas ya existen aquí.
+notas_locales/
+
 # El histórico fusionado (route_weather_data.csv, mobility.db) NO se
 # versiona: crece con cada ciclo del collector y pesa cientos de MB, así que
 # un clon limpio no lo trae (ver README, sección "Base de datos"). Hay que

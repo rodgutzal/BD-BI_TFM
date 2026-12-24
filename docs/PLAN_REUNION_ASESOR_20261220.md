@@ -609,4 +609,26 @@ Un PR por bloque, como hasta ahora: rama `b#NN_Nombre` desde `develop`, `/code-r
    - **Lo que NO funciona, y una es destructiva:** «Elegir carpetas» de OneDrive va en dirección contraria y, según el propio soporte de Microsoft, *«de-selected folders are removed from your computer»* — aplicado a `.git`, **borra el repositorio local**. «Administrar copia de seguridad» solo lista carpetas de primer nivel. Y se reporta que OneDrive **atraviesa los enlaces simbólicos** y sincroniza el destino.
    - Asimetría que decide el reparto: `.git` se recupera clonando de GitHub; `data/mobility.db` no se recupera de ningún sitio.
    - **Nunca usar `git add -A` ni `git add .`** en este repositorio, siempre rutas explícitas.
-2. **La clave de ORS sigue sin rotar. Es lo único de esta lista que no puede hacer nadie más que el usuario.** Está en el historial de un repositorio **público**: borrar el archivo no la saca de ahí, y reescribir el historial tampoco garantiza que no se haya clonado ya. **Hay que invalidarla en OpenRouteService y emitir una nueva.**
+2. **Claves de ORS en el historial: revisado el 24-dic-2026, y este aviso estaba mal en lo esencial.** Decía que
+   «la clave sigue sin rotar» y que era «lo único que no puede hacer nadie más que el usuario». Al medirlo:
+
+   - **Eran dos claves distintas, no una.** La segunda estaba en una versión antigua de
+     `notebooks/Asignatura7_Modelado_Predictivo.ipynb` y no figuraba en ningún inventario anterior. La versión que
+     hay hoy en `develop` está limpia.
+   - **La que correspondía a este proyecto ya está invalidada.** Comprobado contra el proveedor. Por esa parte no
+     queda nada que hacer, que es justo lo contrario de lo que decía este aviso.
+   - **La otra no pertenece a la cuenta de este proyecto**, sino a un tercero cuyo código se integró en mayo de 2026.
+     Las claves llevan dentro un identificador de cuenta y no coinciden. **No se puede rotar desde aquí**, así que la
+     vía es avisar a su titular y/o reportarla al proveedor en <https://account.heigit.org/info/contact>, que es lo
+     que el equipo de openrouteservice respondió el 17-nov-2026 a una petición equivalente.
+   - **Hecho el 24-dic-2026:** borradas de GitHub las cuatro ramas que quedaban además de `develop` (una de ellas
+     tenía el archivo afectado en su propia punta; las otras tres ya estaban fusionadas). La punta de la primera se
+     conservó en la etiqueta local `archivo/juancamilo-dashboard-clean`, por tener dos commits sin fusionar. Esto
+     reduce la visibilidad pero **no saca nada del historial de GitHub**, que es lo que la solicitud a Support
+     pretende purgar.
+
+   **El detalle de la medición no se versiona, a propósito.** Qué clave sigue activa, dónde encontrarla y cuántas
+   referencias la exponen está en `notas_locales/CLAVES_ORS.md`, fuera del control de versiones. Este repositorio es
+   **público**: publicar aquí el mapa de una credencial ajena todavía operativa sería facilitar su uso, no
+   documentarlo. Mismo criterio que con las cifras de TomTom (ver [`ANALITICA_MOVILIDAD.md`](ANALITICA_MOVILIDAD.md)
+   §2.3). Las cifras de exposición que este plan daba antes —«95 referencias»— quedan retiradas por lo mismo.
