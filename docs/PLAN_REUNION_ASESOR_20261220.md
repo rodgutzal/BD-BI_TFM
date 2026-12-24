@@ -6,9 +6,9 @@ Las estimaciones son eso, estimaciones; no están probadas. El estado del códig
 
 ---
 
-## Estado al 21-dic-2026 — por dónde seguir
+## Estado al 24-dic-2026 — por dónde seguir
 
-**Hecho y fusionado en `develop`:**
+**Hecho y fusionado en `develop`** (la última fila es la excepción: está abierta, ver la nota tras la tabla)**:**
 
 | # | Qué | PR |
 |---|---|---|
@@ -28,13 +28,21 @@ Las estimaciones son eso, estimaciones; no están probadas. El estado del códig
 | 12 | **El árbol del Random Forest no era ilegible: no existía.** `/media/*.png` devolvía HTTP 500 por una dependencia sin tope superior. Se ancla `starlette==1.6.0`, el árbol se dimensiona midiendo, la ROC se hace cuadrada y ninguna caja finge ser pura | #106 |
 | 13 | **La dependencia, al día y parcheada.** El QA del #106 encontró que la versión anclada arrastra el **CVE-2026-155725** (CVSS 7.5) y que **con Streamlit 1.57 no había ninguna combinación parcheada y funcionando**. Se sube Streamlit a **1.69.0** y el anclaje pasa a ser un **suelo de seguridad**, `starlette>=1.11.0` | #107 |
 | 14 | **Bloque 2, protocolo.** Árbol de decisión como tercer candidato y §3.N preregistrada **antes de escribir código y de ejecutar nada**. El propio proceso de preregistro encontró tres defectos: un criterio de empate que habría adoptado un árbol sin superar a nada trivial, un paquete con **cero** filas de ORS que se declaraba `ors`, y que `--repeats 2` podía escribir el resultado «oficial» | #108 |
-| 15 | **Bloque 2, resultado. Ejecución única, el 24-dic-2026.** Ningún candidato se distingue de `solo_densidad` al 98,33 %: **el árbol no se adopta** y la pantalla no cambia. Lo medible y publicable: la legibilidad cuesta **+0,43 / +0,41** de desviación por celda frente al boosting; el árbol gana al MLP **en la métrica que decide** y en estabilidad (~6-11× menos **sd** de la desviación entre repeticiones), **pero le pierde en Spearman y en acierto@50** | este PR |
+| 15 | **Bloque 2, resultado. Ejecución única, el 24-dic-2026.** Ningún candidato se distingue de `solo_densidad` al 98,33 %: **el árbol no se adopta** y la pantalla no cambia. Lo medible y publicable: la legibilidad cuesta **+0,43 / +0,41** de desviación por celda frente al boosting; el árbol gana al MLP **en la métrica que decide** y en estabilidad (~6-11× menos **sd** de la desviación entre repeticiones), **pero le pierde en Spearman y en acierto@50** | #109 |
+| 16 | **Bloque 4: pasos 1 y 3 hechos, el 2 descartado y el 4 aplazado por la medición; 5 y 6 siguen pendientes.** Medido antes de optimizar, y la medición **cambió el orden de los pasos**: de los **dos** pasos de optimización que el plan proponía cayeron **los dos** (22 ms y 135 ms), y el arreglo que valía la pena —los pesos dentro de la clave de la caché, 515 ms por deslizador— **el plan no lo mencionaba**. Dos arreglos: la caché de puntajes deja de invalidar por pesos (cambio de peso **515 → 12 ms** de cálculo, **932 → 430 ms** de pantalla entera) y un índice **cubriente** de seis columnas (**30,0×** dentro del contenedor). Quedan escritos dos errores propios: el índice de cuatro columnas que propuse era **26 % más lento que ninguno**, y el riesgo de bloqueo que el README documentaba era real (**8,75 s** contra un `busy_timeout` de 10 s) | este PR |
+
+**La fila 16 es la única que todavía no está fusionada**: es este PR (#110). Las quince anteriores sí están en `develop`.
 
 **El Bloque 3 está cerrado entero** (pasos 1 a 7). Los tres puntos que el asesor pidió sobre mapas —resolver los puntos en el mar, mapas con capas, y colorear por porcentaje de ajuste— están los tres entregados **y medidos**.
 
 **La pantalla de Analyst se atacó entera** (#105 y #106), que es lo que el recorrido había señalado como barato y de mayor retorno. Quedó hecho todo lo que estaba en esa lista salvo dos cosas, anotadas abajo: la duplicación entre Executive y Operations, y el título que se corta (no reverificado).
 
-~~**Lo siguiente, por orden del plan:** **Bloque 2** (árbol contra red, preregistrado)…~~ **El Bloque 2 está cerrado entero** (24-dic-2026): protocolo en el #108 y resultado medido una sola vez. **Lo siguiente:** el **Bloque 4** (precálculo, midiendo antes de optimizar) y el **Bloque 5 punto 4** (velocidad / tiempo / geografía), que es **el puente entre las dos mitades del TFM** y lo más interesante que queda. El bloque 5 punto 4 además **hereda un pendiente concreto** del bloque 2: `src/location_scoring.py` sigue mezclando TomTom con ORS en el MCDA que el usuario ve.
+~~**Lo siguiente, por orden del plan:** **Bloque 2** (árbol contra red, preregistrado)…~~ **El Bloque 2 está cerrado entero** (24-dic-2026): protocolo en el #108 y resultado medido una sola vez. ~~**Lo siguiente:** el **Bloque 4** (precálculo, midiendo antes de optimizar)…~~ **El Bloque 4 está hecho en lo que importaba** (#110): pasos 1 y 3 hechos, **paso 2 descartado y paso 4 aplazado por la medición**. Dicho sin suavizar: de los **dos** pasos de optimización que este plan proponía, la medición tumbó **los dos** —22 ms y 135 ms—, y lo que de verdad costaba (515 ms por cada deslizador, porque los pesos estaban en la clave de la caché) **no estaba en el plan**. Le quedan los **pasos 5 y 6**, que no son optimización sino el **artefacto del modelado predictivo con manifiesto** y el **argumento contra pickle** para el asesor; pueden ir con otro bloque.
+
+**Lo siguiente, y es lo más interesante que queda: el Bloque 5 punto 4** (velocidad / tiempo / geografía), **el puente entre las dos mitades del TFM**. Llega además con dos cosas heredadas que convergen en la misma función:
+
+- Del **bloque 2**: `src/location_scoring.py` sigue mezclando TomTom con ORS en el MCDA que el usuario ve, vía `get_all_routes_statistics`.
+- Del **bloque 4**: el índice cubriente nuevo está puesto **sobre esa misma consulta** (`src/location_scoring.py:198`, dentro de `zone_accessibility`), así que el bloque 5 punto 4 tiene que tocarla sabiendo que cambiar sus columnas **cambia si el índice sigue cubriendo**. Añadir una columna al `SELECT` sin añadirla al índice no da error en ejecución, pero **sí lo avisa la suite**: `tests/test_database.py:169-198` captura la consulta **real** y exige `USING COVERING INDEX idx_ruta_par_tiempo` sin `TEMP B-TREE`. O sea que la red está puesta y el aviso es para no desactivarla: si ese test empieza a fallar al tocar la consulta, el arreglo es **añadir la columna al índice**, no relajar la aserción.
 
 ### La cadena del árbol roto, cerrada entera (23-dic-2026)
 
@@ -344,6 +352,8 @@ El único sitio donde la comparación tiene sentido es el **modelo de oferta esp
 
 > *«guardar los predicts de la red para que sea más rápida la visualización (archivo pickle)»*
 
+**Estado: pasos 1-4 hechos (#110, 24-dic-2026); quedan los pasos 5 y 6.** Y conviene decir desde el principio en qué acabó esta petición del asesor, porque **no acabó donde apuntaba**: lo que la pantalla recalculaba de más no eran los *predicts* de ningún modelo, sino las features por zona, y no por falta de caché sino porque **la caché tenía los pesos en la clave**. Guardar predicciones en disco no habría arreglado nada de eso. Lo que sí hay que llevar a la reunión es el porqué del pickle, que es el paso 6.
+
 ### Lo que hay
 
 **Esta tabla describe el estado ANTES de este bloque.** Lo que el bloque cambia está más abajo, en «Resultado de los dos arreglos»; las dos primeras filas ya no describen el código de hoy y se dejan en pasado a propósito, porque son el punto de partida que justifica la medición.
@@ -412,7 +422,7 @@ En la ruta real de la Recomendación, ya dentro del contenedor y con el índice 
 
 #### Resultado de los dos arreglos, medido antes y después
 
-Medición independiente de la anterior, con el código ya cambiado (copia de la base, 97.077 filas, local):
+Medición independiente de la anterior, con el código ya cambiado (copia de la base, 97.077 filas, local). **Por eso las cifras de las dos tablas no cuadran al dígito y no deben promediarse**: son dos corridas distintas, en momentos distintos, sobre una tabla que crece. `build_zone_features` sale 546 ms arriba y 494 ms aquí; `zone_competition`, 135 ms arriba y 130 ms abajo. La magnitud es la que importa y es la misma; cuando este documento cita una de ellas, dice de qué tabla sale.
 
 | | Antes | Después |
 |---|---|---|
@@ -427,7 +437,7 @@ Medición independiente de la anterior, con el código ya cambiado (copia de la 
 
 **Lo que el usuario nota, dicho sin inflar.** El cálculo del cambio de peso cae **43×** (515 → 12 ms), pero la pantalla entera solo va **2,2× más rápida** (932 → 430 ms), porque quedan ~420 ms del resto de la página que este bloque **no toca y no se han desglosado**. La cifra honesta para la memoria es la de la pantalla, no la del cálculo: el usuario no percibe funciones, percibe la página. También se confirma, ahora con número, que antes las features **se calculaban dos veces** en la primera búsqueda.
 
-**De una primera carga, `zone_competition` (130 ms) pasa a ser la parte mayor de `build_zone_features`.** No se ha tocado: ese es el paso 4, aplazado.
+**De una primera carga, `zone_competition` (130 ms en esta corrida, 135 ms en la anterior) pasa a ser la parte mayor de `build_zone_features`.** No se ha tocado: ese es el paso 4, aplazado.
 
 **Riesgo operativo: estaba declarado sin medir, se midió, y era real.** Este apartado decía que el índice se crea la primera vez que la app o un recolector abre la base, que en Docker sobre Windows el *bind mount* es mucho más lento que el disco local, que **no se había medido cuánto tarda ahí**, y que si pasara de los 10 s de `busy_timeout` una escritura simultánea de un recolector podría fallar.
 
@@ -435,25 +445,31 @@ Se midió **dentro del contenedor, sobre el bind mount, en una copia**: el `CREA
 
 **Resuelto creándolo fuera de la app, no dejándolo al vuelo** (decisión del usuario con esta medición delante): `docker compose stop`, respaldo de `data/mobility.db` (516,2 MB) a `C:\temp\`, `CREATE INDEX` desde el host en **0,34 s**, `PRAGMA index_info` verificando las seis columnas exactas, `PRAGMA quick_check` → `ok`, 97.161 filas antes y después, y `docker compose up -d` con los seis contenedores sanos. Desde entonces el `CREATE INDEX IF NOT EXISTS` del código **no hace nada nunca más sobre esta base**: el riesgo deja de estar latente en vez de quedarse esperando.
 
-**Lo que sigue siendo cierto para una base reconstruida desde cero**: ahí sí se crea en el primer arranque, y en el bind mount son esos ~9 s. El `try/except sqlite3.OperationalError` de `_asegurar_indice_rutas` protege **al lector** (la pantalla no se cae, degrada a «sin índice»), **no al recolector** que escriba a la vez. Por eso el primer arranque de una base nueva conviene hacerlo **con los recolectores parados**.
+**Dónde sigue vivo el riesgo, dicho con precisión, porque la primera versión de este párrafo lo decía mal.** Decía «una base reconstruida desde cero», y eso es justo el caso **inofensivo**: en una base nueva `init_sqlite` crea la tabla (`src/database.py:107-135`) y la indexa cuando todavía está **vacía** (`:141`), así que el índice es instantáneo y luego se mantiene por inserción. Los 8,75 s son de otra cosa: una base **ya poblada que todavía no tiene el índice**. Es decir, un respaldo restaurado, o **cualquier instalación existente la primera vez que adopta este código** — que es exactamente el caso que acabamos de vivir con `data/mobility.db`. Ahí el primer `init_sqlite` paga los 8,75 s, y el `try/except sqlite3.OperationalError` de `_asegurar_indice_rutas` protege **al lector** (la pantalla no se cae, degrada a «sin índice») **pero no al recolector** que escriba a la vez. Conclusión práctica: quien adopte este código sobre una base ya poblada debe hacer ese primer arranque **con los recolectores parados**, o crear el índice aparte como se hizo aquí. Una base vacía no necesita ninguna precaución.
 
 ### Pasos
 
-1. ✅ **HECHO: medido antes de optimizar.** Cifras arriba. Mereció la pena exactamente por lo que el paso prometía: **cambió el orden de los pasos siguientes**. Lo que este plan ponía primero vale 22 ms, y lo que no mencionaba vale 546 ms por cada movimiento de deslizador.
+1. ✅ **HECHO: medido antes de optimizar.** Cifras arriba. Mereció la pena exactamente por lo que el paso prometía: **cambió el orden de los pasos siguientes**. Lo que este plan ponía primero vale 22 ms, y lo que no mencionaba vale 546 ms (515 ms en la segunda corrida) por cada movimiento de deslizador. Matiz, para no inflarlo: de esos 546 ms, 135 son `zone_competition`, que el plan **sí** mencionaba; lo que no mencionaba es que se pagaran **enteros en cada deslizador**, y eso es el hallazgo.
 2. ~~**Cachear `compute_view`** con clave en el hash del perfil de negocio. Es la ganancia más probable y la más barata.~~ **Degradado por la medición: son 22 ms.** Sigue siendo barato de hacer y no es incorrecto, pero no es prioritario y no entra en este bloque. Si alguna vez se hace, que sea porque una medición en Docker lo justifique, no por esta frase.
 3. ✅ **HECHO: lo que la medición puso primero, en este orden.** Las dos partes están implementadas y medidas antes y después; el resultado está arriba.
-   - **(a) Que la caché de puntajes deje de invalidar por pesos.** Cachear las features **por categoría** y que `_criterios` y el camino de recomendación **reutilicen esa misma caché**, con `score_zones` encima. Arregla de paso el doble cálculo al expirar. Esperado: un cambio de peso pasa de ~546 ms a ~6 ms, y la carga en frío deja de hacer el trabajo dos veces.
+   - **(a) Que la caché de puntajes deje de invalidar por pesos.** Cachear las features **por categoría** y que `_criterios` y el camino de recomendación **reutilicen esa misma caché**, con `score_zones` encima. Arregla de paso el doble cálculo al expirar. Esperado: un cambio de peso pasa de ~546 ms a ~6 ms, y la carga en frío deja de hacer el trabajo dos veces. **Medido: 515 → 12 ms**, el doble de lo esperado pero del mismo orden; y el doble cálculo en frío se confirmó y desapareció.
    - **(b) El índice cubriente** `idx_ruta_par_tiempo`, junto a los otros cuatro de `src/database.py:137-140`, con el mismo `CREATE INDEX IF NOT EXISTS` idempotente y creado **solo si la tabla tiene las seis columnas** (una base de esquema reducido tiene que poder seguir abriéndose: es una optimización, no un requisito). Medido: **8,2×** sobre la consulta real en local y **30,0×** dentro del contenedor, que es donde se nota. Beneficia también a Maps y Operations, que llaman a la misma consulta, y al bloque 5 punto 4. Efecto medido en otras lecturas: `get_available_routes` 296 → 18 ms, `get_database_summary` 274 → 41 ms, `get_time_series` 99 → 21 ms, y ninguna empeora más allá del ruido.
 4. ~~**Precalcular la competencia por zona**, que es el `apply` de haversine sobre todos los POIs. Sale a una tabla.~~ **Aplazado a la vista de las cifras.** Son 135 ms, el segundo coste del camino, pero con (a) deja de pagarse en cada deslizador y con ello baja de prioridad. Precalcularlo a una tabla implica un artefacto nuevo con manifiesto y congelación de datos; no sale a cuenta hasta volver a medir con (a) y (b) puestos.
-5. **Para el modelado predictivo, artefacto en disco con manifiesto**, siguiendo el patrón que el proyecto ya usa en `data/ml/panorama.csv` y `text_classifier_manifest.json`: archivo + sha256 + procedencia + fecha.
-6. **Sobre pickle, que es lo que sugiere el asesor:** funciona, pero el proyecto deliberadamente **no** lo usa para los artefactos publicados. `text_classifier.json` es JSON con inferencia en numpy puro justamente para no depender de scikit-learn en el dashboard y para que el artefacto sea legible y verificable. Un pickle es opaco, frágil entre versiones de biblioteca y **ejecuta código al cargarse**, lo que en un repositorio público es un riesgo real. Recomiendo **CSV/JSON con manifiesto** para lo publicado, y reservar pickle para caché local descartable (`models/*.pkl`, que ya está en `.gitignore`). Merece la pena explicárselo al asesor: es un argumento de reproducibilidad, que es la columna vertebral del TFM.
+5. ⬜ **PENDIENTE. Para el modelado predictivo, artefacto en disco con manifiesto**, siguiendo el patrón que el proyecto ya usa en `data/ml/panorama.csv` y `text_classifier_manifest.json`: archivo + sha256 + procedencia + fecha.
+6. ⬜ **PENDIENTE (es argumento para la reunión, no código). Sobre pickle, que es lo que sugiere el asesor:** funciona, pero el proyecto deliberadamente **no** lo usa para los artefactos publicados. `text_classifier.json` es JSON con inferencia en numpy puro justamente para no depender de scikit-learn en el dashboard y para que el artefacto sea legible y verificable. Un pickle es opaco, frágil entre versiones de biblioteca y **ejecuta código al cargarse**, lo que en un repositorio público es un riesgo real. Recomiendo **CSV/JSON con manifiesto** para lo publicado, y reservar pickle para caché local descartable (`models/*.pkl`, que ya está en `.gitignore`). Merece la pena explicárselo al asesor: es un argumento de reproducibilidad, que es la columna vertebral del TFM.
 
 ### Lo que arrastra
 
-- Precalcular congela: hay que decir **con qué datos y en qué fecha** se calculó, o la pantalla miente sin avisar. De ahí el manifiesto.
-- Si se precalcula el puntaje, los deslizadores de pesos dejan de poder mover cualquier cosa en vivo. Hay que precalcular los **componentes** (los `aporte_*` normalizados), no el puntaje final, para que el usuario siga pudiendo ajustar pesos. Detalle fácil de pasar por alto y que rompería el bloque 1.
+- Precalcular congela: hay que decir **con qué datos y en qué fecha** se calculó, o la pantalla miente sin avisar. De ahí el manifiesto. **Sigue vigente**, porque es lo que gobierna los pasos 5 y 6, que son los que quedan.
+- Si se precalcula el puntaje, los deslizadores de pesos dejan de poder mover cualquier cosa en vivo. Hay que precalcular los **componentes** (los `aporte_*` normalizados), no el puntaje final, para que el usuario siga pudiendo ajustar pesos. Detalle fácil de pasar por alto y que rompería el bloque 1. **Este aviso resultó ser el eje del bloque**: el defecto que la medición encontró era exactamente su versión en caché —los pesos estaban en la clave, así que cada deslizador recalculaba las features enteras— y el arreglo es el mismo principio, cachear por debajo de los pesos y poner `score_zones` encima.
 
-**Estimación:** 1-2 sesiones, dependiendo de lo que diga la medición del paso 1.
+~~**Estimación:** 1-2 sesiones, dependiendo de lo que diga la medición del paso 1.~~ **Costó una sesión** para los pasos 1-4, y la medición del paso 1 fue lo que la abarató: dos de los tres pasos propuestos se descartaron por no valer lo que el plan suponía.
+
+**Lo que este bloque deja atado para quien siga.** Tres cosas, por orden de probabilidad de morder:
+
+1. **`get_all_routes_statistics` ahora tiene un índice que depende de sus columnas exactas.** Añadir una al `SELECT` sin añadirla al índice no da error: da una consulta **26 % más lenta que sin índice ninguno**, con pinta de optimizada. Afecta directamente al **bloque 5 punto 4**, que tiene que tocar esa consulta.
+2. **El `try/except sqlite3.OperationalError` protege al lector, no al escritor.** Sobre la base actual el índice ya existe y el `CREATE INDEX IF NOT EXISTS` es un no-op, así que aquí no hay riesgo. Donde sí lo hay es en una base **ya poblada que todavía no tenga el índice** (un respaldo restaurado, u otra instalación al adoptar este código): ahí el primer `init_sqlite()` paga los ~9 s del bind mount contra un `busy_timeout` de 10 s. Ese arranque, **con los recolectores parados**. Una base vacía no lo necesita: se indexa antes de tener filas.
+3. **La caché de features mantiene su TTL de 60 s.** Tras una pausa larga, el primer cambio de peso reconstruye las features. No se tocó porque bajarlo o subirlo son decisiones de producto, no de rendimiento.
 
 ---
 
@@ -573,9 +589,9 @@ No es el orden de la lista del asesor: es el orden que maximiza lo que se puede 
 | ~~3~~ | ~~**Bloque 6 paso 1: sección de replicabilidad**~~ | ✅ **Hecho** (PR #93) |
 | ~~4~~ | ~~**Bloque 3 entero**, pasos 1-7~~ | ✅ **Hecho** (#96, #97, #98, #99, #100, #102, #103) |
 | ~~5~~ | ~~**Bloque 5 puntos 1-3: PCA y clusters explicados**~~ | ✅ **Hecho** (#105). Y con él la pantalla de Analyst entera (#106) |
-| **6** | **Bloque 2: árbol contra red, preregistrado** ← **AQUÍ** | El de más fondo metodológico; necesita su protocolo |
-| 7 | **Bloque 4: precálculo** | Después de medir, y después de saber qué se va a mostrar |
-| 8 | **Bloque 5 punto 4: velocidad/tiempo/geo** | El puente entre las dos mitades del TFM |
+| ~~6~~ | ~~**Bloque 2: árbol contra red, preregistrado**~~ | ✅ **Hecho** (#108 protocolo, #109 resultado). El árbol **no se adopta**: ningún candidato se distingue de `solo_densidad` |
+| ~~7~~ | ~~**Bloque 4: precálculo**~~ | ✅ **Hecho lo que importaba** (#110, **abierto**): pasos 1 y 3. «Después de medir» era la clave: medir tumbó **los dos** pasos de optimización que este plan proponía. Quedan los pasos 5-6, que no son optimización |
+| **8** | **Bloque 5 punto 4: velocidad/tiempo/geo** ← **AQUÍ** | El puente entre las dos mitades del TFM. Hereda el TomTom/ORS mezclado del bloque 2 y el índice cubriente del bloque 4, los dos en `get_all_routes_statistics` |
 | 9 | **Bloque 7: alquiler** | Empezar por los términos de uso, no por el código |
 | 10 | **Bloque 6 paso 2: configuración de ciudad** | Refactor amplio; al final, cuando nada más vaya a moverse |
 
