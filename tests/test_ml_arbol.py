@@ -6,6 +6,7 @@ import importlib.util
 import json
 import sqlite3
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
@@ -26,15 +27,30 @@ _spec.loader.exec_module(vlm)
 # Los tests no pueden entrenar con los parámetros preregistrados (tardarían minutos): declaran otros como «oficiales».
 _PROTOCOLO_REAL = dict(vlm.PARAMETROS_PROTOCOLO)
 _PROTOCOLO_DE_PRUEBA = {"repeats": 2, "folds": 3, "boot": 40, "seed": 0, "k": 50}
+# La ruta que vigila el guardián, tomada de la herramienta al importar, antes de que el fixture la desvíe. Con un literal,
+# renombrar o mover el archivo oficial dejaría al guardián mirando algo que nunca existe y pasando en vacío.
+_RESULTADO_REAL = vlm.RESULTADO_POR_DEFECTO
+
+
+@contextmanager
+def _sin_cambios(real):
+    """Falla si `real` no queda como estaba, byte a byte; que no exista ni antes ni después también es no cambiar."""
+    antes = real.read_bytes() if real.exists() else None
+    yield
+    despues = real.read_bytes() if real.exists() else None
+    assert despues == antes, f"un test ha modificado {real.name}"
 
 
 @pytest.fixture(autouse=True)
 def resultado_por_defecto(tmp_path, monkeypatch):
-    """Ningún test puede escribir el resultado oficial en docs/: el destino por defecto se desvía a un temporal."""
+    """Ningún test puede escribir el resultado oficial en docs/: el destino por defecto se desvía a un temporal y además
+    se comprueba el archivo real, porque el desvío no protege de un código (o una mutación) que no pase por
+    `RESULTADO_POR_DEFECTO`. El resultado es de una ejecución única (§3.N) y no se puede regenerar sin declararlo."""
     destino = tmp_path / "docs" / "RESULTADO.json"
     monkeypatch.setattr(vlm, "RESULTADO_POR_DEFECTO", destino)
     monkeypatch.setattr(vlm, "PARAMETROS_PROTOCOLO", dict(_PROTOCOLO_DE_PRUEBA))
-    return destino
+    with _sin_cambios(_RESULTADO_REAL):
+        yield destino
 
 
 def _datos(n_filas=18, n_cols=22, semilla=0):
@@ -56,6 +72,42 @@ def _evaluacion(y, oof):
         pd.DataFrame(),
         5,
     )
+
+
+# ---- guardián del resultado oficial ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("antes,despues", [("oficial", "otro"), ("oficial", None), (None, "sintetico")])
+def test_el_guardian_del_resultado_detecta_que_se_reescriba_borre_o_cree(tmp_path, antes, despues):
+    """Si el guardián no fallara ante estos tres cambios, un test podría destruir o inventar el resultado oficial con
+    la batería en verde."""
+    real = tmp_path / "RESULTADO.json"
+    if antes is not None:
+        real.write_text(antes, encoding="utf-8")
+    with pytest.raises(AssertionError, match="ha modificado RESULTADO.json"):
+        with _sin_cambios(real):
+            if despues is None:
+                real.unlink()
+            else:
+                real.write_text(despues, encoding="utf-8")
+
+
+@pytest.mark.parametrize("contenido", ["oficial", None])
+def test_el_guardian_del_resultado_acepta_un_archivo_intacto_o_ausente(tmp_path, contenido):
+    """En un clon sin el archivo no puede haber falso positivo: ausente antes y después cuenta como intacto."""
+    real = tmp_path / "RESULTADO.json"
+    if contenido is not None:
+        real.write_text(contenido, encoding="utf-8")
+    with _sin_cambios(real):
+        pass
+
+
+def test_el_guardian_vigila_la_ruta_de_la_herramienta_y_no_la_desviada(resultado_por_defecto):
+    """Regresión de code-review: el guardián tenía la ruta escrita a mano y, si la herramienta la cambiaba, pasaba en
+    vacío. La ruta vigilada tiene que ser la de la herramienta sin parchear, no el temporal del fixture."""
+    limpia = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(limpia)
+    assert _RESULTADO_REAL == limpia.RESULTADO_POR_DEFECTO != resultado_por_defecto
 
 
 # ---- candidato y su CV interna -----------------------------------------------------------------------------------

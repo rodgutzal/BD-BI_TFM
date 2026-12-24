@@ -1,0 +1,77 @@
+{
+  "archivo": {
+    "bytes": 991232,
+    "nombre": "ml_inputs.sqlite",
+    "sha256": "3f8ff1df04b1e33b6031fa834e4464ad514fd7088206e1c2be6f3cfa33563e91"
+  },
+  "contexto_osm": {
+    "alojamiento_0.json": {
+      "elementos": 199,
+      "sha256": "2f14ec2f64dfed95a8ff311153ad31498c8ee75703be594d9a2139cd996a784f",
+      "tema": "alojamiento",
+      "trozo": 0
+    },
+    "edificios_0.json": {
+      "elementos": 4674,
+      "sha256": "cc85ee783f939125c0c9a32fb1c9a6521f424b6be39e82a298ea77977b8ea3a1",
+      "tema": "edificios",
+      "trozo": 0
+    },
+    "edificios_1.json": {
+      "elementos": 7028,
+      "sha256": "bbb41dc62a2fbcb6e8db3a4d4a5d1f0ddf4de1a445b14ae7999e014ac41a97ed",
+      "tema": "edificios",
+      "trozo": 1
+    },
+    "edificios_2.json": {
+      "elementos": 3928,
+      "sha256": "6818a061857a0ba8e6e46584b7ecaec488b875451ccb7c13ebb81a3af97856ff",
+      "tema": "edificios",
+      "trozo": 2
+    },
+    "industria_0.json": {
+      "elementos": 150,
+      "sha256": "679316cb70251c6d5e9e65a3f19187e91c8908abcc2c1a2057a82eab73b39a2b",
+      "tema": "industria",
+      "trozo": 0
+    },
+    "suelo_residencial_0.json": {
+      "elementos": 2375,
+      "sha256": "fa0aed81fd86329252854859bed0fde1e5753b98ebf5898ff08b421a912af289",
+      "tema": "suelo_residencial",
+      "trozo": 0
+    },
+    "transporte_0.json": {
+      "elementos": 1586,
+      "sha256": "015a84e1b6e4bfa7f0ed000dd17818c984b1087b3a05347bf2655f1eb138e078",
+      "tema": "transporte",
+      "trozo": 0
+    }
+  },
+  "espejo_overpass": "https://overpass-api.de/api/interpreter",
+  "formato": 1,
+  "manifiesto": {
+    "commit": "e611141",
+    "creado": "2026-12-24T03:49:41Z",
+    "formato": "1",
+    "origen": "snapshot_mobility.db",
+    "rutas.fuente": "ors",
+    "sistema": "Windows",
+    "tabla.osm_context.filas": "17141",
+    "tabla.osm_context.sha256": "1639a614f5d9e14f099f943ee9fdf56be7670e1ee4173120f98e641d244989fd",
+    "tabla.pois.filas": "4092",
+    "tabla.pois.sha256": "9b7d2befcf647891689e1ffc7541297bccdf87f445435dada440d87f0c38d68f",
+    "tabla.pois_foursquare.filas": "682",
+    "tabla.pois_foursquare.sha256": "ac186f44f3f572c51138705a5deb4eef41e53cf7ed3706ccfc7b8319085b388c",
+    "tabla.route_measurements.filas": "12",
+    "tabla.route_measurements.sha256": "5ccef9a736c25098c580dbe26e8dc180380878d7a3f0d4d08a561d8fc6e20ebd",
+    "tabla.zone_demographics.filas": "7",
+    "tabla.zone_demographics.sha256": "4be0fb673c548fa702b924906b895c5f9562c3ac7af5e139b9de08aa8f5264fc",
+    "version.numpy": "2.4.6",
+    "version.pandas": "3.0.3",
+    "version.python": "3.13.14",
+    "version.scikit-learn": "1.9.0",
+    "version.scipy": "1.17.1"
+  },
+  "nota": "Ancla de datos de la comparacion de 3.N (arbol contra red neuronal y boosting): hashes, recuentos y fechas del paquete de entrada y del contexto de OSM; sin datos. El paquete no se versiona (data/ml_inputs*.sqlite esta en .gitignore): este archivo es lo que lo identifica. Ver tools/export_ml_inputs.py y src/ml/inputs_bundle.py."
+}
