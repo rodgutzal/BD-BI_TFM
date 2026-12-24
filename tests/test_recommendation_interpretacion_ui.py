@@ -37,13 +37,13 @@ def limpiar():
 def categorias_calculadas(monkeypatch):
     """Anota con qué categoría se calcula el puntaje (lo que de verdad llega al MCDA) y delega en la función real."""
     llamadas = []
-    original = rd._puntuar
+    original = rd.score_zones
 
-    def espia(db, categoria, *args, **kwargs):
-        llamadas.append(categoria)
-        return original(db, categoria, *args, **kwargs)
+    def espia(features, *args, **kwargs):
+        llamadas.append(features["categoria"].iloc[0])
+        return original(features, *args, **kwargs)
 
-    monkeypatch.setattr(rd, "_puntuar", espia)
+    monkeypatch.setattr(rd, "score_zones", espia)
     return llamadas
 
 

@@ -1256,7 +1256,7 @@ def test_el_resumen_dice_cuantos_factores_muestra_de_los_que_hay(pagina):
     db = rd.get_database()  # el de la pantalla: la fixture lo inyecta
     criterios = rd._criterios(db, "food_drink")
     pesos = rd.normalize_weights({c.clave: c.peso_defecto for c in criterios}, criterios)
-    out = rd._puntuar(db, "food_drink", tuple(sorted(pesos.items())))
+    out = rd.score_zones(rd._features_por_zona(db, "food_drink"), dict(sorted(pesos.items())))
     resumen = rd.build_summary(out, criterios, zona=out.index[0])
     con_dato = [f for f in resumen["factores"] if not f["sin_dato"]]
     esperados = min(len(con_dato), rd.FACTORES_RESUMEN)
@@ -1370,6 +1370,25 @@ def test_mover_un_deslizador_no_vuelve_a_calcular_las_features(pagina, monkeypat
     assert llamadas == ["food_drink"]
 
 
+def test_una_ejecucion_de_la_pantalla_pide_las_features_una_sola_vez(pagina, monkeypatch):
+    """Regresión de code-review: los criterios, los controles y el puntaje consultaban la caché por separado. Con un TTL
+    que venciera entre medias, se reconstruían a media pantalla y los deslizadores salían de otra copia que la tabla."""
+    consultas = []
+    original = rd._features_por_zona
+
+    def espia(db, categoria):
+        consultas.append(categoria)
+        return original(db, categoria)
+
+    monkeypatch.setattr(rd, "_features_por_zona", espia)
+    pagina.run()
+    pagina.text_input[0].set_value("un restaurante")
+    consultas.clear()
+    next(b for b in pagina.button if "Buscar" in b.label).click().run()
+    assert not pagina.exception, [e.value for e in pagina.exception]
+    assert consultas == ["food_drink"]
+
+
 @pytest.mark.parametrize("categoria", ["food_drink", "hospital"])
 def test_puntuar_sobre_las_features_cacheadas_da_lo_mismo_que_recommend_for_category(pagina, categoria):
     """El cambio es de dónde se gasta el tiempo, no de resultado: celda a celda, la tabla de la pantalla es la de
@@ -1380,7 +1399,8 @@ def test_puntuar_sobre_las_features_cacheadas_da_lo_mismo_que_recommend_for_cate
         crudos = {c.clave: c.peso_defecto * (factor if c.clave == "demanda" else 1) for c in criterios}
         pesos = tuple(sorted(rd.normalize_weights(crudos, criterios).items()))
         esperado = recommend_for_category(db, categoria, weights=dict(pesos), medianas=rd._medianas_por_zona(categoria))
-        pd.testing.assert_frame_equal(rd._puntuar(db, categoria, pesos), esperado, check_exact=True)
+        obtenido = rd.score_zones(rd._features_por_zona(db, categoria), dict(pesos))
+        pd.testing.assert_frame_equal(obtenido, esperado, check_exact=True)
 
 
 def test_sin_demografia_la_pantalla_sigue_dejando_el_aviso_en_el_log(tmp_path, caplog):

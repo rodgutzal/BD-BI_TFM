@@ -138,21 +138,38 @@ class RouteDatabase:
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_origin ON route_measurements(origin)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_destination ON route_measurements(destination)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_data_source ON route_measurements(data_source)")
-        # Cubriente para get_all_routes_statistics: la fila es ancha (polyline y clima) y filtrar por `timestamp` no
-        # ahorraba leerla. `origin, destination` van primero para que el GROUP BY salga ya ordenado; las demás están
-        # para no volver a la tabla. Tienen que estar TODAS las que lee la consulta: medido, sin `traffic_delay_min` ni
-        # `average_speed_kmh` el planificador usa el índice igual y va fila a fila, más lento que sin él. Solo se crea si
-        # la tabla las tiene: es una optimización, y no puede impedir abrir una base de esquema reducido.
-        cubiertas = ("origin", "destination", "timestamp", "travel_time_min", "traffic_delay_min", "average_speed_kmh")
-        existentes = {fila[1] for fila in cursor.execute("PRAGMA table_info(route_measurements)")}
-        if existentes.issuperset(cubiertas):
-            cursor.execute(
-                f"CREATE INDEX IF NOT EXISTS idx_ruta_par_tiempo ON route_measurements({', '.join(cubiertas)})"
-            )
+        self._asegurar_indice_rutas(cursor)
 
         conn.commit()
         conn.close()
         self._sqlite_initialized = True
+
+    def _asegurar_indice_rutas(self, cursor: sqlite3.Cursor) -> None:
+        """Deja `idx_ruta_par_tiempo` cubriendo get_all_routes_statistics, o la base sin tocar si ahora no se puede.
+
+        La fila es ancha (polyline y clima) y filtrar por `timestamp` no ahorraba leerla. `origin, destination` van
+        primero para que el GROUP BY salga ya ordenado; las demás están para no volver a la tabla. Tienen que estar
+        TODAS las que lee la consulta: medido, sin `traffic_delay_min` ni `average_speed_kmh` el planificador usa el
+        índice igual y va fila a fila, más lento que sin él. Por eso se miran las columnas y no solo el nombre:
+        `IF NOT EXISTS` daría por bueno para siempre uno incompleto.
+
+        Es una optimización y no puede impedir abrir la base. No se crea en un esquema reducido, y si otro proceso
+        retiene el candado más que `busy_timeout` se registra y se sigue sin él, en vez de devolver a los lectores el
+        `database is locked` ya corregido una vez (README, solución de problemas). No se reintenta en esta instancia:
+        cada lectura volvería a esperar el timeout entero. Lo creará el siguiente proceso que abra la base."""
+        cubiertas = ("origin", "destination", "timestamp", "travel_time_min", "traffic_delay_min", "average_speed_kmh")
+        columnas = {fila[1] for fila in cursor.execute("PRAGMA table_info(route_measurements)")}
+        if not columnas.issuperset(cubiertas):
+            return
+        try:
+            actuales = tuple(fila[2] for fila in cursor.execute("PRAGMA index_info(idx_ruta_par_tiempo)"))
+            if actuales and actuales != cubiertas:
+                cursor.execute("DROP INDEX IF EXISTS idx_ruta_par_tiempo")
+            cursor.execute(
+                f"CREATE INDEX IF NOT EXISTS idx_ruta_par_tiempo ON route_measurements({', '.join(cubiertas)})"
+            )
+        except sqlite3.OperationalError as e:
+            logger.warning(f"No se pudo crear idx_ruta_par_tiempo, se sigue sin él (consultas más lentas): {e}")
 
     def save_records_to_sqlite(self, records: List[dict]) -> None:
         """Guarda registros en SQLite, evitando duplicados exactos."""

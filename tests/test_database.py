@@ -198,6 +198,83 @@ def test_las_estadisticas_de_todas_las_rutas_salen_solo_del_indice():
         assert "USING COVERING INDEX idx_ruta_par_tiempo" in plan and "TEMP B-TREE" not in plan, plan
 
 
+def _columnas_del_indice(ruta):
+    import sqlite3
+
+    conn = sqlite3.connect(ruta)
+    try:
+        return [fila[2] for fila in conn.execute("PRAGMA index_info(idx_ruta_par_tiempo)")]
+    finally:
+        conn.close()
+
+
+def test_un_indice_con_el_mismo_nombre_y_menos_columnas_se_recrea(tmp_path):
+    """Regresión de code-review: `CREATE INDEX IF NOT EXISTS` mira el nombre, no las columnas, y un índice de cuatro
+    se quedaba para siempre; medido, es más lento que no tener índice. Uno ya correcto no se toca: reconstruirlo en cada
+    arranque bloquearía al recolector."""
+    import sqlite3
+
+    ruta = tmp_path / "t.db"
+    RouteDatabase(tmp_path / "t.csv", ruta).init_sqlite()
+    buenas = _columnas_del_indice(ruta)
+    conn = sqlite3.connect(ruta)
+    conn.execute("DROP INDEX idx_ruta_par_tiempo")
+    conn.execute(
+        "CREATE INDEX idx_ruta_par_tiempo ON route_measurements(origin, destination, timestamp, travel_time_min)"
+    )
+    conn.close()
+
+    RouteDatabase(tmp_path / "t.csv", ruta).init_sqlite()
+    assert len(buenas) == 6 and _columnas_del_indice(ruta) == buenas
+
+    db, ejecutadas = RouteDatabase(tmp_path / "t.csv", ruta), []
+    conectar = db._connect
+
+    def espiar():
+        c = conectar()
+        c.set_trace_callback(ejecutadas.append)
+        return c
+
+    db._connect = espiar
+    db.init_sqlite()
+    assert ejecutadas and not any("DROP INDEX" in s for s in ejecutadas)
+
+
+def test_con_la_base_bloqueada_las_lecturas_siguen_aunque_no_se_cree_el_indice(tmp_path, caplog):
+    """Regresión de code-review: si otro proceso retiene el candado de escritura al crear el índice, el
+    `database is locked` salía de `init_sqlite` y tiraba la pantalla. Se lee sin índice, se avisa en el log y lo crea
+    la siguiente apertura."""
+    import sqlite3
+
+    ruta = tmp_path / "t.db"
+    base = RouteDatabase(tmp_path / "t.csv", ruta)
+    base.save_records_to_sqlite(
+        [{"timestamp": "2026-12-01T00:00:00+00:00", "origin": "A", "destination": "B", "travel_time_min": 5.0}]
+    )
+    escritor = sqlite3.connect(ruta, isolation_level=None)
+    escritor.execute("DROP INDEX idx_ruta_par_tiempo")
+    escritor.execute("BEGIN IMMEDIATE")
+    try:
+        db = RouteDatabase(tmp_path / "t.csv", ruta)
+        conectar = db._connect
+
+        def sin_esperar():
+            c = conectar()
+            c.execute("PRAGMA busy_timeout=50")  # los 10 s reales solo alargarían el test
+            return c
+
+        db._connect = sin_esperar
+        stats = db.get_all_routes_statistics(hours=24 * 365 * 10)
+        assert len(stats) == 1 and _columnas_del_indice(ruta) == []
+        assert "No se pudo crear idx_ruta_par_tiempo" in caplog.text
+    finally:
+        escritor.execute("ROLLBACK")
+        escritor.close()
+
+    RouteDatabase(tmp_path / "t.csv", ruta).init_sqlite()
+    assert len(_columnas_del_indice(ruta)) == 6
+
+
 if __name__ == "__main__":
     test_database_init()
     test_save_records_to_csv()
