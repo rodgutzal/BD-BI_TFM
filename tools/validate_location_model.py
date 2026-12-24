@@ -2,9 +2,20 @@
 Valida los modelos de oferta esperada del asistente de recomendación (fase 1 de docs/DISENO_ML_RECOMENDACION.md).
 
 Para cada categoría objetivo (food_drink y business, las únicas con datos suficientes) entrena, con VALIDACIÓN CRUZADA
-ESPACIAL por bloques de ~1 km repetida, el boosting de Poisson y la red MLP, y los compara con cuatro líneas base
-(media, solo distancia, solo población, solo densidad urbana). Aplica la regla fijada de antemano: un modelo solo se
-publica si mejora a la mejor línea base con el intervalo de confianza (bootstrap de bloques) por debajo de 0.
+ESPACIAL por bloques de ~1 km repetida, el boosting de Poisson, la red MLP y un árbol de decisión, y los compara con
+las líneas base (media, solo distancia, solo población, solo densidad urbana y, con contexto, solo edificios). Aplica
+las reglas fijadas de antemano (§3.N): un modelo solo se publica si mejora a la mejor línea base con el intervalo de
+confianza (bootstrap de bloques, corregido por Bonferroni) por debajo de 0; y el árbol se adopta en lugar del ganador
+solo si cumple las DOS condiciones, (a) mejorar él mismo a la mejor línea base y (b) no perder contra el ganador en la
+comparación pareada. Sin (a) bastaría con ser indistinguible del ganador para publicar un árbol que no se ha demostrado
+mejor que algo trivial.
+
+El resultado agregado se guarda en docs/RESULTADO_ARBOL_CONTRA_RED.json solo cuando la ejecución es la del protocolo en
+lo que la herramienta puede comprobar: paquete de entrada verificado, con su contexto y los dos objetivos. Con cualquier
+otra entrada no se escribe nada, salvo que se pida con --salida a otro archivo. Para escribir ese archivo, también si su
+ruta se pide a mano, hacen falta además que el manifiesto declare rutas solo de ORS, tiempos de viaje y población en todas
+las zonas y los parámetros preregistrados; y si el archivo ya existe, --repetir. Si no se cumple algo de esto, la herramienta sale con
+error ANTES de entrenar.
 
 Además calcula la BRECHA DE OFERTA fuera de muestra (esperado − observado: cada celda se predice con un modelo que no
 vio su bloque) y la contrasta con Foursquare, una fuente independiente:
@@ -12,7 +23,7 @@ vio su bloque) y la contrasta con Foursquare, una fuente independiente:
   - Artefacto de cartografía: de las celdas con mayor brecha, ¿cuántas tienen más locales en Foursquare que en OSM?
     (si muchas, el supuesto déficit puede ser solo falta de mapeo en OSM).
 
-Es de SOLO LECTURA: abre la base con `immutable=1`. Con el stack apagado.
+La entrada es de SOLO LECTURA: abre la base con `immutable=1`. Con el stack apagado.
 
 Uso (desde la raíz del proyecto):
     python tools/validate_location_model.py                       # food_drink y business, 10 repeticiones (~1-2 min)
@@ -20,6 +31,8 @@ Uso (desde la raíz del proyecto):
 """
 
 import argparse
+import importlib.util
+import json
 import sys
 import time
 from pathlib import Path
@@ -45,6 +58,12 @@ from src.ml.cell_counts import CellCounts  # noqa: E402
 
 DEFAULT_DB = ROOT / "data" / "mobility.db"
 TARGETS = ("food_drink", "business")
+RESULTADO_POR_DEFECTO = ROOT / "docs" / "RESULTADO_ARBOL_CONTRA_RED.json"
+# Bonferroni sobre los candidatos (§3.N): 98,33 % con tres. El descriptivo del contexto no es candidato y va al 95 %.
+NIVEL_IC = 1 - 0.05 / len(models.CANDIDATOS)
+NIVEL_DESCRIPTIVO = 0.95
+# Parámetros preregistrados (§3.N): son los valores por defecto y los únicos con los que se escribe el resultado oficial.
+PARAMETROS_PROTOCOLO = {"repeats": 10, "folds": 5, "boot": 2000, "seed": 0, "k": 50}
 # Qué categorías de Foursquare se corresponden con cada objetivo de Overpass (contraste aproximado).
 FSQ_MAP = {"food_drink": ("restaurant",), "business": ("retail", "services")}
 
@@ -63,6 +82,21 @@ def fsq_cell_counts(fsq: pd.DataFrame, categorias, index) -> np.ndarray:
     matriz = grid.count_grid(filas, cols)
     f, c = validation.positions(index)
     return matriz[f, c]
+
+
+def comparar_arbol(ev: validation.Evaluation, decision: dict, n_boot: int, seed: int):
+    """Criterio de empate preregistrado (§3.N): (comparación pareada árbol − ganador, ¿se adopta el árbol?).
+
+    Se adopta solo si cumple las DOS condiciones: (a) el propio árbol es «mejora» contra la mejor línea base, y (b) no
+    pierde contra el ganador. Sin (a), bastaría ser indistinguible del ganador para publicar un árbol que no se ha
+    demostrado mejor que algo trivial. La pareada se calcula aunque falle (a), porque es lo que dice cuánto cuesta la
+    legibilidad. Es None sin ganador (no hay contra quién) y cuando gana el propio árbol."""
+    ganador = decision["ganador"]
+    supera_base = decision["comparaciones"]["arbol"]["veredicto"] == "mejora"
+    if ganador is None or ganador == "arbol":
+        return None, ganador == "arbol"
+    pareada = validation.compare_models(ev, "arbol", ganador, n_boot, seed, NIVEL_IC)
+    return pareada, supera_base and pareada["veredicto"] != "peor"
 
 
 def run_target(
@@ -92,8 +126,13 @@ def run_target(
     ev = validation.evaluate(
         X, y, nombres=nombres, repeats=repeats, n_folds=n_folds, seed=seed, k_top=k_top, progress=progress
     )
-    decision = validation.decide(ev, baselines=baselines, n_boot=n_boot, seed=seed)
-    aporte = validation.compare_models(ev, "boosting", "boosting_poi", n_boot, seed) if con_contexto else None
+    decision = validation.decide(ev, baselines=baselines, n_boot=n_boot, seed=seed, nivel=NIVEL_IC)
+    pareada, adopta_arbol = comparar_arbol(ev, decision, n_boot, seed)
+    aporte = (
+        validation.compare_models(ev, "boosting", "boosting_poi", n_boot, seed, NIVEL_DESCRIPTIVO)
+        if con_contexto
+        else None
+    )
     # La brecha usa el candidato ganador; si ninguno gana, el mejor de los candidatos solo como referencia informativa.
     resumen = validation.summarize(ev)
     referencia = decision["ganador"] or min(models.CANDIDATOS, key=lambda m: resumen.loc[m, "desviacion"])
@@ -108,6 +147,8 @@ def run_target(
         "evaluacion": ev,
         "resumen": resumen,
         "decision": decision,
+        "arbol_contra_ganador": pareada,
+        "adopta_arbol": adopta_arbol,
         "aporte_contexto": aporte,
         "con_contexto": con_contexto,
         "modelo_brecha": referencia,
@@ -122,6 +163,116 @@ def run_target(
 def zona_mas_cercana(fila, col) -> str:
     lat, lon = grid.cell_center(fila, col)
     return min(LOCATIONS, key=lambda z: grid.haversine_m(LOCATIONS[z].latitude, LOCATIONS[z].longitude, lat, lon))
+
+
+def faltas_para_el_resultado_oficial(args, con_contexto: bool, zonas: pd.DataFrame, destino: Path) -> list:
+    """Qué impide escribir el resultado oficial (§3.N); lista vacía si nada.
+
+    Tiempos de viaje y población se miran en los datos además de en el manifiesto: `fit_predict` descarta sin avisar
+    una variable que sea toda NaN, y lo que correría sería otra comparación. Se exigen las siete zonas en las dos, no
+    «alguna»: con huecos la variable no queda NaN (`features._kernel_zonas` omite la zona y renormaliza los pesos), así
+    que cambiaría de valor sin ninguna señal. Las siete tenían dato de ambas cuando se fijó el protocolo."""
+    es_paquete = inputs_bundle.is_bundle(args.db)
+    manifiesto = inputs_bundle.read_manifest(args.db) if es_paquete else {}
+    sin_tiempo = list(zonas.index[zonas["tiempo_viaje_prom"].isna()])
+    sin_poblacion = list(zonas.index[zonas["demanda"].isna()])
+    condiciones = [
+        (es_paquete, "la entrada no es un paquete verificado"),
+        (
+            con_contexto and not args.contexto,
+            "hace falta el contexto de OSM que lleva el propio paquete (sin --contexto)",
+        ),
+        (args.target == "all", "hacen falta los dos objetivos (sin --target)"),
+        (
+            manifiesto.get(inputs_bundle.CLAVE_FUENTE_RUTAS) == inputs_bundle.FUENTE_ORS,
+            "el manifiesto no declara rutas solo de ORS (vuelve a exportar con tools/export_ml_inputs.py)",
+        ),
+        (not sin_tiempo, f"zonas sin tiempo de viaje: {', '.join(sin_tiempo)}"),
+        (not sin_poblacion, f"zonas sin población: {', '.join(sin_poblacion)}"),
+        # Sobrescribir en silencio borraría la evidencia de que hubo una repetición, que §3.N obliga a declarar.
+        (
+            args.repetir or not destino.exists(),
+            "ya existe un resultado oficial: si hay que repetirlo, decláralo con --repetir",
+        ),
+    ]
+    condiciones += [
+        (getattr(args, nombre) == valor, f"el protocolo fija --{nombre} {valor}")
+        for nombre, valor in PARAMETROS_PROTOCOLO.items()
+    ]
+    return [falta for cumple, falta in condiciones if not cumple]
+
+
+def porcentaje(nivel: float) -> str:
+    return f"{nivel * 100:.4g} %"
+
+
+def agregados(r: dict) -> dict:
+    """Lo que de un objetivo se puede versionar (§3.N): solo agregados, NADA por celda. Se construye campo a campo, y
+    no quitando cosas a `r`, para que un campo nuevo de `run_target` no se publique por descuido."""
+    d = r["decision"]
+    modelos = {
+        nombre: {k: (None if pd.isna(v) else float(v)) for k, v in fila.items()}
+        for nombre, fila in r["resumen"].iterrows()
+    }
+    aporte = r["aporte_contexto"]
+    return {
+        "celdas_activas": len(r["y"]),
+        "modelos": modelos,
+        "mejor_baseline": d["mejor_baseline"],
+        "nivel_ic": NIVEL_IC,
+        "comparaciones_contra_la_mejor_baseline": d["comparaciones"],
+        "ganador": d["ganador"],
+        "arbol_contra_ganador": r["arbol_contra_ganador"],
+        "adopta_arbol": r["adopta_arbol"],
+        "aporte_del_contexto": {"nivel_ic": NIVEL_DESCRIPTIVO, **aporte} if aporte else None,
+        "profundidades_del_arbol": r["evaluacion"].profundidades,
+    }
+
+
+def repeticiones_anteriores(destino: Path) -> list:
+    """Huellas de los resultados que este sustituye, para que la repetición quede declarada en el propio archivo y no
+    solo en el historial de git."""
+    if not destino.exists():
+        return []
+    huella = {"sha256": inputs_bundle.file_hash(destino), "ejecutado": None}
+    try:
+        previo = json.loads(destino.read_text(encoding="utf-8"))
+        huella["ejecutado"] = previo["procedencia"]["ejecutado"]
+        return previo.get("repeticiones_anteriores", []) + [huella]
+    except (ValueError, KeyError, TypeError):  # ilegible: se anota igualmente que había algo
+        return [huella]
+
+
+def guardar_resultado(destino: Path, args, con_contexto: bool, objetivos: dict) -> None:
+    """Escribe el JSON de agregados con los sha256 de las entradas, que es lo que permite reproducirlo."""
+    spec = importlib.util.spec_from_file_location("export_ml_inputs", ROOT / "tools" / "export_ml_inputs.py")
+    exportador = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(exportador)
+    manifiesto = inputs_bundle.read_manifest(args.db) if inputs_bundle.is_bundle(args.db) else {}
+    resultado = {
+        "protocolo": "docs/DISENO_ML_RECOMENDACION.md §3.N",
+        "procedencia": inputs_bundle.provenance(args.db, exportador.git_commit()),
+        "fuente_de_las_rutas": manifiesto.get(inputs_bundle.CLAVE_FUENTE_RUTAS),
+        "sha256_de_las_tablas": {
+            t: manifiesto[f"tabla.{t}.sha256"] for t in inputs_bundle.TABLAS if f"tabla.{t}.sha256" in manifiesto
+        },
+        "parametros": {
+            "repeats": args.repeats,
+            "folds": args.folds,
+            "boot": args.boot,
+            "seed": args.seed,
+            "k": args.k,
+            "bloque_celdas": validation.BLOCK_CELLS,
+            "profundidades_del_arbol": list(models.PROFUNDIDADES),
+            "con_contexto": con_contexto,
+            "contexto_de_directorio": bool(args.contexto),
+        },
+        "repeticiones_anteriores": repeticiones_anteriores(destino),
+        "objetivos": objetivos,
+    }
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    texto = json.dumps(resultado, ensure_ascii=False, indent=2, allow_nan=False)
+    destino.write_text(texto + "\n", encoding="utf-8", newline="\n")
 
 
 def imprimir(r: dict, repeats: int, k_top: int) -> None:
@@ -146,7 +297,8 @@ def imprimir(r: dict, repeats: int, k_top: int) -> None:
     d = r["decision"]
     print(
         f"\nMejor línea base: {d['mejor_baseline']}. Diferencia de desviación por celda (candidato − línea base; "
-        "negativa = mejor), IC 95 % por bootstrap de bloques:"
+        f"negativa = mejor), IC {porcentaje(NIVEL_IC)} por bootstrap de bloques (Bonferroni sobre "
+        f"{len(models.CANDIDATOS)} candidatos):"
     )
     for c, f in d["comparaciones"].items():
         print(f"   {c:10} {f['diferencia']:+.3f}  [{f['ic_inf']:+.3f}, {f['ic_sup']:+.3f}]  -> {f['veredicto']}")
@@ -158,11 +310,26 @@ def imprimir(r: dict, repeats: int, k_top: int) -> None:
         print(
             "\nDECISIÓN: NINGÚN candidato mejora a la mejor línea base con claridad -> NO se publica puntaje de ML; se queda el MCDA."
         )
+    if r["arbol_contra_ganador"]:
+        p = r["arbol_contra_ganador"]
+        print(
+            f"\nÁrbol − {d['ganador']} (pareada, IC {porcentaje(NIVEL_IC)}): {p['diferencia']:+.3f}  "
+            f"[{p['ic_inf']:+.3f}, {p['ic_sup']:+.3f}]  -> {p['veredicto']}"
+        )
+    if d["ganador"]:
+        if r["adopta_arbol"]:
+            motivo = "se ADOPTA el árbol (mejora a la mejor línea base y no pierde contra el ganador)."
+        elif d["comparaciones"]["arbol"]["veredicto"] != "mejora":
+            motivo = "el árbol NO se adopta: no mejora a la mejor línea base."
+        else:
+            motivo = "el árbol NO se adopta: pierde contra el ganador."
+        print("CRITERIO DE EMPATE: " + motivo)
     if r["aporte_contexto"]:
         a = r["aporte_contexto"]
         print(
             f"\n¿Aporta el contexto (edificios, alojamiento, transporte, industria)? boosting con contexto − boosting solo con POIs: "
-            f"{a['diferencia']:+.3f}  [{a['ic_inf']:+.3f}, {a['ic_sup']:+.3f}]  -> {a['veredicto']}"
+            f"{a['diferencia']:+.3f}  [{a['ic_inf']:+.3f}, {a['ic_sup']:+.3f}] (IC {porcentaje(NIVEL_DESCRIPTIVO)}, "
+            f"descriptivo)  -> {a['veredicto']}"
         )
     if r["auc"]:
         print(
@@ -209,16 +376,31 @@ def main(argv=None) -> int:
         help=f"ruta de la base o del paquete de entrada de " f"tools/export_ml_inputs.py (default: {DEFAULT_DB})",
     )
     ap.add_argument("--target", choices=TARGETS + ("all",), default="all")
-    ap.add_argument("--repeats", type=int, default=10, help="repeticiones de la validación espacial")
-    ap.add_argument("--folds", type=int, default=5)
-    ap.add_argument("--boot", type=int, default=2000, help="remuestreos del bootstrap de bloques")
-    ap.add_argument("--k", type=int, default=50, help="k de la precisión@k y del análisis de la brecha")
-    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument(
+        "--repeats", type=int, default=PARAMETROS_PROTOCOLO["repeats"], help="repeticiones de la validación espacial"
+    )
+    ap.add_argument("--folds", type=int, default=PARAMETROS_PROTOCOLO["folds"])
+    ap.add_argument(
+        "--boot", type=int, default=PARAMETROS_PROTOCOLO["boot"], help="remuestreos del bootstrap de bloques"
+    )
+    ap.add_argument(
+        "--k", type=int, default=PARAMETROS_PROTOCOLO["k"], help="k de la precisión@k y del análisis de la brecha"
+    )
+    ap.add_argument("--seed", type=int, default=PARAMETROS_PROTOCOLO["seed"])
     ap.add_argument(
         "--contexto",
         default=None,
         help="directorio con el contexto de OSM descargado con tools/download_osm_context.py (fase 1b); "
         "sin él se usa el que lleve el paquete de entrada, si lo lleva",
+    )
+    ap.add_argument(
+        "--salida",
+        default=None,
+        help="archivo JSON de agregados (default: docs/RESULTADO_ARBOL_CONTRA_RED.json, solo si la ejecución es la "
+        "del protocolo §3.N)",
+    )
+    ap.add_argument(
+        "--repetir", action="store_true", help="declara una repetición y permite sustituir el resultado oficial"
     )
     args = ap.parse_args(argv)
 
@@ -244,6 +426,18 @@ def main(argv=None) -> int:
         print(
             f"Contexto de OSM (fase 1b): {resumen_ctx if con_contexto else 'directorio sin datos válidos: se valida sin contexto'}"
         )
+    destino = Path(args.salida) if args.salida else None
+    # Una pasada de prueba no debe pisar el resultado oficial: el destino por defecto exige la entrada del protocolo.
+    if destino is None and inputs_bundle.is_bundle(args.db) and con_contexto and not args.contexto:
+        destino = RESULTADO_POR_DEFECTO if args.target == "all" else None
+    # Las condiciones se exigen también si la ruta oficial se pide a mano: si no, una pasada parcial la pisaría.
+    if destino and destino.resolve() == RESULTADO_POR_DEFECTO.resolve():
+        faltas = faltas_para_el_resultado_oficial(args, con_contexto, zonas, destino)
+        if faltas:
+            print("No se ejecuta, esto no es la ejecución del protocolo:\n  " + "\n  ".join(faltas))
+            print("Para una pasada de prueba, usa --salida con otro archivo.")
+            return 1
+    objetivos = {}
     for clave in (TARGETS if args.target == "all" else (args.target,)):
         t0 = time.perf_counter()
         r = run_target(
@@ -261,6 +455,15 @@ def main(argv=None) -> int:
         )
         print(f"\r   {clave}: {time.perf_counter() - t0:.0f} s{' ' * 20}")
         imprimir(r, args.repeats, args.k)
+        objetivos[clave] = agregados(r)
+    if destino:
+        guardar_resultado(destino, args, con_contexto, objetivos)
+        print(f"\nResultado agregado guardado en {destino}")
+    else:
+        print(
+            "\nResultado NO guardado: hace falta un paquete verificado con su contexto y los dos objetivos "
+            "(o indicar --salida)."
+        )
     return 0
 
 

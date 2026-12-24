@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**68 archivos · 1495 funciones de test · 1775 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**69 archivos · 1522 funciones de test · 1812 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -46,6 +46,7 @@
 | [`tests/test_medallion.py`](#teststest_medallionpy) | 20 | 20 |
 | [`tests/test_merge_legacy_data.py`](#teststest_merge_legacy_datapy) | 1 | 1 |
 | [`tests/test_migrations.py`](#teststest_migrationspy) | 18 | 18 |
+| [`tests/test_ml_arbol.py`](#teststest_ml_arbolpy) | 27 | 37+ |
 | [`tests/test_ml_coast.py`](#teststest_ml_coastpy) | 14 | 14 |
 | [`tests/test_ml_context.py`](#teststest_ml_contextpy) | 37 | 39+ |
 | [`tests/test_ml_grid.py`](#teststest_ml_gridpy) | 19 | 22 |
@@ -1113,6 +1114,40 @@
 - `test_backfill_csv_inexistente_o_vacio_no_se_conecta` — Con un CSV inexistente o vacío, el backfill no abre ninguna conexión.
 - `test_backfill_sin_psycopg2_instalado_devuelve_cero` — Si `psycopg2` no está instalado, el backfill devuelve 0 en vez de fallar.
 - `test_backfill_main_devuelve_el_codigo_segun_las_filas` — `main` del backfill devuelve 0 si migró filas y 1 si no migró ninguna.
+
+## `tests/test_ml_arbol.py`
+
+> Tests de «árbol de decisión contra red neuronal y boosting» (docs/DISENO_ML_RECOMENDACION.md §3.N): el candidato
+> `arbol` y su CV interna por bloques, el nivel corregido de los intervalos, el filtro de fuente ORS y el JSON de
+> agregados. Todo con datos sintéticos: la comparación real se ejecuta una sola vez y después de la revisión.
+
+- `test_el_arbol_es_el_tercer_candidato_con_los_hiperparametros_preregistrados` — §3.N fija el criterio de Poisson, la hoja mínima de 20, la semilla de la repetición y la rejilla de profundidades: cambiarlos después de ver resultados invalidaría el preregistro.
+- `test_la_cv_interna_nunca_ve_el_pliegue_de_prueba_ni_parte_un_bloque` — La profundidad se elige solo con el entrenamiento: ninguna celda del pliegue exterior entra en la CV, y en cada pliegue interno los bloques que se ajustan y los que se predicen son disjuntos.
+- `test_evaluate_pasa_los_bloques_desplazados_de_la_repeticion` — §3.N: los bloques de la CV interna son los desplazados, los mismos que definen el pliegue exterior, y no los de la cuadrícula sin desplazar (que sigue siendo la del bootstrap).
+- `test_la_prediccion_del_arbol_para_una_celda_no_usa_su_propio_valor` — Comprobación de fuga por comportamiento: alterar el conteo real de una celda no cambia su predicción.
+- `test_la_profundidad_elegida_es_la_de_menor_desviacion_y_en_empate_la_menor` — La elección coincide con recalcular a mano la desviación por bloques de cada profundidad de la rejilla.
+- `test_los_llamadores_antiguos_siguen_funcionando_sin_pasar_bloques` — El argumento es aditivo: todos los modelos se llaman como antes, y el árbol sin bloques degrada de forma declarada y determinista a profundidad 3, sin inventar una CV al azar.
+- `test_el_arbol_admite_variables_con_huecos` — La accesibilidad puede ser NaN en algunas celdas; el árbol la trata de forma nativa, sin imputar.
+- `test_evaluate_registra_la_profundidad_de_cada_repeticion_y_pliegue` — §3.N publica la profundidad elegida en cada repetición y pliegue (un árbol único es inestable).
+- `test_el_nivel_llega_al_bootstrap_en_decide_y_compare_models` — Con Bonferroni el intervalo tiene que ser más ancho que al 95 %; el valor por defecto sigue siendo 95 %.
+- `test_el_arbol_se_adopta_solo_si_mejora_a_la_linea_base_y_no_pierde_contra_el_ganador` — §3.N exige las dos condiciones. El caso que la primera redacción dejaba pasar: un árbol indistinguible del ganador que NO supera a la línea base trivial no se adopta.
+- `test_la_base_completa_solo_promedia_las_mediciones_de_ors` — La base viva mezcla ORS y TomTom; la accesibilidad del ML sale solo de ORS (10 min, no la media de 20).
+- `test_el_paquete_nace_filtrado_y_se_lee_sin_la_columna_de_fuente` — El paquete filtra al construirse y no lleva `data_source`: un WHERE incondicional al leerlo fallaría.
+- `test_exportar_una_base_sin_columna_de_fuente_no_deja_las_rutas_vacias` — El exportador convierte un fallo de consulta en tabla vacía; con un WHERE fijo se perderían las rutas sin ningún aviso.
+- `test_el_json_guarda_los_agregados_del_protocolo_y_nada_por_celda` — §3.N versiona solo agregados: ni identificadores de celda ni series con un valor por celda. Lleva los sha256 de las entradas, las comparaciones, las profundidades y el descriptivo del contexto.
+- `test_run_target_usa_el_nivel_corregido_salvo_en_el_descriptivo_del_contexto` — Los tres candidatos van al 98,33 % y «¿aporta el contexto?», que no entra en la multiplicidad, al 95 %.
+- `test_una_pasada_de_prueba_no_escribe_el_resultado_oficial` — Sin paquete, o con un solo objetivo, no se toca el archivo oficial; --salida permite guardar en otro sitio.
+- `test_la_ejecucion_oficial_rechaza_antes_de_entrenar_un_paquete_que_no_declara_ors` ×2 — Un paquete anterior al filtro (sin la clave) o exportado de una base sin fuente pasa verify_bundle, así que la ejecución oficial lo rechaza por el manifiesto y sin llegar a mostrar ninguna cifra.
+- `test_un_paquete_sin_ninguna_fila_de_ors_no_declara_ors_y_la_ejecucion_oficial_para` ×3 — Regresión de code-review: bastaba con que existiera `data_source` para declarar `ors`; el paquete salía sin rutas, pasaba la puerta y el resultado oficial se escribía con un modelo que nunca vio un tiempo de viaje.
+- `test_la_puerta_no_se_fia_de_un_manifiesto_que_declara_ors_sin_tiempos_de_viaje` — Un paquete exportado con la versión que tenía el fallo declara `ors` estando vacío: la puerta mira los datos.
+- `test_pedir_a_mano_la_ruta_oficial_exige_las_condiciones_del_protocolo` ×4 — Regresión de code-review: `--target food_drink --salida <oficial>` pisaba el resultado de dos objetivos con uno de uno solo y salía con 0.
+- `test_el_conjunto_reenvia_los_bloques_para_que_el_arbol_sea_el_validado` — Regresión de code-review: sin reenviar `bloques`, cada árbol del conjunto caía en la profundidad 3 fija en vez de la elegida por la CV interna.
+- `test_el_resultado_oficial_exige_cada_parametro_preregistrado` ×5 — §3.N fija 10 repeticiones, 5 pliegues, 2.000 réplicas, semilla 0 y k = 50: con el paquete bueno, cambiar uno solo de ellos no puede escribir el archivo oficial, ni siquiera llegar a entrenar.
+- `test_la_orden_del_protocolo_sin_parametros_pasa_la_puerta` — La contraparte: con el paquete bueno y sin más argumentos, los valores por defecto son los preregistrados y la puerta deja pasar. Se corta antes de entrenar.
+- `test_una_segunda_ejecucion_no_sobrescribe_sin_declararla` — Sobrescribir en silencio borraría la evidencia de la repetición: sin --repetir se para antes de entrenar, y con --repetir el archivo nuevo guarda la huella de los que sustituye.
+- `test_basta_una_zona_sin_tiempo_de_viaje_para_no_ejecutar` — Se midió que el filtro ORS conserva las siete zonas: si una se queda sin dato el supuesto dejó de valer.
+- `test_basta_una_zona_sin_poblacion_para_no_ejecutar` — Con un hueco la población suavizada no queda NaN: se recalcula sin esa zona y cambia de valor sin avisar.
+- `test_un_paquete_sin_demografia_no_escribe_el_resultado_oficial` — De punta a punta: un paquete con `zone_demographics` vacía es íntegro, pero `fit_predict` descartaría la población por ser toda NaN y correría una comparación distinta de la preregistrada.
 
 ## `tests/test_ml_coast.py`
 

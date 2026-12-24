@@ -14,7 +14,7 @@ base con el intervalo completo por debajo de 0. Si ninguno lo logra, no se publi
 (resultado válido para el TFM).
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Sequence
 
 import numpy as np
@@ -82,6 +82,8 @@ class Evaluation:
     bloques: np.ndarray  # bloques de la cuadrícula SIN desplazar, para el bootstrap
     metricas: pd.DataFrame  # una fila por (modelo, repetición)
     k_top: int
+    # Profundidad que eligió el árbol en cada (repetición, pliegue); vacía si no se evalúa `arbol`.
+    profundidades: List[dict] = field(default_factory=list)
 
 
 def evaluate(
@@ -98,17 +100,26 @@ def evaluate(
     y = np.asarray(y, dtype=float)
     filas, cols = positions(X.index)
     oof = {n: np.zeros((repeats, len(y))) for n in nombres}
+    profundidades = []
     for r in range(repeats):
         rng = np.random.default_rng(seed + r)
         desplazamiento = (int(rng.integers(0, BLOCK_CELLS)), int(rng.integers(0, BLOCK_CELLS)))
-        pliegues = assign_folds(block_labels(filas, cols, desplazamiento), n_folds, rng)
+        bloques_desplazados = block_labels(filas, cols, desplazamiento)
+        pliegues = assign_folds(bloques_desplazados, n_folds, rng)
         for f in range(n_folds):
             test = pliegues == f
             train = ~test
             if test.sum() == 0 or train.sum() == 0:
                 continue
             for n in nombres:
-                oof[n][r, test] = models.fit_predict(n, X[train], y[train], X[test], seed=seed + r)
+                # Los bloques DESPLAZADOS, los mismos del pliegue exterior (§3.N): así ningún grupo de la CV
+                # interna del árbol queda a caballo entre entrenamiento y prueba.
+                info = {}
+                oof[n][r, test] = models.fit_predict(
+                    n, X[train], y[train], X[test], seed=seed + r, bloques=bloques_desplazados[train], info=info
+                )
+                if info:
+                    profundidades.append({"repeticion": r, "pliegue": f, **info})
         if progress:
             progress(r + 1, repeats)
     filas_m = []
@@ -123,7 +134,7 @@ def evaluate(
                     "precision_k": precision_at_k(y, oof[n][r], k_top),
                 }
             )
-    return Evaluation(list(nombres), y, oof, block_labels(filas, cols), pd.DataFrame(filas_m), k_top)
+    return Evaluation(list(nombres), y, oof, block_labels(filas, cols), pd.DataFrame(filas_m), k_top, profundidades)
 
 
 def summarize(ev: Evaluation) -> pd.DataFrame:
@@ -172,10 +183,10 @@ def deviance_per_cell(ev: Evaluation, nombre: str) -> np.ndarray:
     return np.mean([poisson_deviance(ev.y, ev.oof[nombre][r]) for r in range(ev.oof[nombre].shape[0])], axis=0)
 
 
-def compare_models(ev: Evaluation, a: str, b: str, n_boot: int = 2000, seed: int = 0) -> dict:
+def compare_models(ev: Evaluation, a: str, b: str, n_boot: int = 2000, seed: int = 0, nivel: float = 0.95) -> dict:
     """Diferencia de desviación por celda entre dos modelos (a − b; negativa = a es mejor), con IC por bootstrap de
     bloques y veredicto. Sirve para preguntas como '¿aporta algo el contexto?' (boosting frente a boosting_poi)."""
-    r = block_bootstrap_mean(deviance_per_cell(ev, a) - deviance_per_cell(ev, b), ev.bloques, n_boot, seed)
+    r = block_bootstrap_mean(deviance_per_cell(ev, a) - deviance_per_cell(ev, b), ev.bloques, n_boot, seed, nivel)
     r["veredicto"] = "mejora" if r["ic_sup"] < 0 else ("peor" if r["ic_inf"] > 0 else "indistinguible")
     return r
 
@@ -186,6 +197,7 @@ def decide(
     baselines: Sequence[str] = models.BASELINES,
     n_boot: int = 2000,
     seed: int = 0,
+    nivel: float = 0.95,
 ) -> dict:
     """Aplica la regla de decisión: ¿algún candidato supera a la mejor línea base con el intervalo por debajo de 0?
 
@@ -203,7 +215,7 @@ def decide(
     for c in candidatos:
         if c not in por_celda:
             continue
-        r = block_bootstrap_mean(por_celda[c] - por_celda[mejor], ev.bloques, n_boot, seed)
+        r = block_bootstrap_mean(por_celda[c] - por_celda[mejor], ev.bloques, n_boot, seed, nivel)
         r["veredicto"] = "mejora" if r["ic_sup"] < 0 else ("peor" if r["ic_inf"] > 0 else "indistinguible")
         comparaciones[c] = r
     mejoran = [c for c, r in comparaciones.items() if r["veredicto"] == "mejora"]
