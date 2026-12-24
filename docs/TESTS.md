@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**69 archivos · 1520 funciones de test · 1810 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**69 archivos · 1522 funciones de test · 1812 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -46,7 +46,7 @@
 | [`tests/test_medallion.py`](#teststest_medallionpy) | 20 | 20 |
 | [`tests/test_merge_legacy_data.py`](#teststest_merge_legacy_datapy) | 1 | 1 |
 | [`tests/test_migrations.py`](#teststest_migrationspy) | 18 | 18 |
-| [`tests/test_ml_arbol.py`](#teststest_ml_arbolpy) | 25 | 35+ |
+| [`tests/test_ml_arbol.py`](#teststest_ml_arbolpy) | 27 | 37+ |
 | [`tests/test_ml_coast.py`](#teststest_ml_coastpy) | 14 | 14 |
 | [`tests/test_ml_context.py`](#teststest_ml_contextpy) | 37 | 39+ |
 | [`tests/test_ml_grid.py`](#teststest_ml_gridpy) | 19 | 22 |
@@ -1146,6 +1146,8 @@
 - `test_la_orden_del_protocolo_sin_parametros_pasa_la_puerta` — La contraparte: con el paquete bueno y sin más argumentos, los valores por defecto son los preregistrados y la puerta deja pasar. Se corta antes de entrenar.
 - `test_una_segunda_ejecucion_no_sobrescribe_sin_declararla` — Sobrescribir en silencio borraría la evidencia de la repetición: sin --repetir se para antes de entrenar, y con --repetir el archivo nuevo guarda la huella de los que sustituye.
 - `test_basta_una_zona_sin_tiempo_de_viaje_para_no_ejecutar` — Se midió que el filtro ORS conserva las siete zonas: si una se queda sin dato el supuesto dejó de valer.
+- `test_basta_una_zona_sin_poblacion_para_no_ejecutar` — Con un hueco la población suavizada no queda NaN: se recalcula sin esa zona y cambia de valor sin avisar.
+- `test_un_paquete_sin_demografia_no_escribe_el_resultado_oficial` — De punta a punta: un paquete con `zone_demographics` vacía es íntegro, pero `fit_predict` descartaría la población por ser toda NaN y correría una comparación distinta de la preregistrada.
 
 ## `tests/test_ml_coast.py`
 

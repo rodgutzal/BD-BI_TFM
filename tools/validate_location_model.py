@@ -13,8 +13,8 @@ mejor que algo trivial.
 El resultado agregado se guarda en docs/RESULTADO_ARBOL_CONTRA_RED.json solo cuando la ejecución es la del protocolo en
 lo que la herramienta puede comprobar: paquete de entrada verificado, con su contexto y los dos objetivos. Con cualquier
 otra entrada no se escribe nada, salvo que se pida con --salida a otro archivo. Para escribir ese archivo, también si su
-ruta se pide a mano, hacen falta además que el manifiesto declare rutas solo de ORS, tiempos de viaje en todas las zonas y
-los parámetros preregistrados; y si el archivo ya existe, --repetir. Si no se cumple algo de esto, la herramienta sale con
+ruta se pide a mano, hacen falta además que el manifiesto declare rutas solo de ORS, tiempos de viaje y población en todas
+las zonas y los parámetros preregistrados; y si el archivo ya existe, --repetir. Si no se cumple algo de esto, la herramienta sale con
 error ANTES de entrenar.
 
 Además calcula la BRECHA DE OFERTA fuera de muestra (esperado − observado: cada celda se predice con un modelo que no
@@ -168,12 +168,14 @@ def zona_mas_cercana(fila, col) -> str:
 def faltas_para_el_resultado_oficial(args, con_contexto: bool, zonas: pd.DataFrame, destino: Path) -> list:
     """Qué impide escribir el resultado oficial (§3.N); lista vacía si nada.
 
-    Los tiempos de viaje se miran en los datos además de en el manifiesto: sin ninguno, `fit_predict` descarta la
-    accesibilidad por ser toda NaN, sin avisar. Se exigen las siete zonas porque se midió que el filtro ORS las conserva
-    todas: si una falta, ese supuesto dejó de valer y hay que parar, no seguir con huecos."""
+    Tiempos de viaje y población se miran en los datos además de en el manifiesto: `fit_predict` descarta sin avisar
+    una variable que sea toda NaN, y lo que correría sería otra comparación. Se exigen las siete zonas en las dos, no
+    «alguna»: con huecos la variable no queda NaN (`features._kernel_zonas` omite la zona y renormaliza los pesos), así
+    que cambiaría de valor sin ninguna señal. Las siete tenían dato de ambas cuando se fijó el protocolo."""
     es_paquete = inputs_bundle.is_bundle(args.db)
     manifiesto = inputs_bundle.read_manifest(args.db) if es_paquete else {}
     sin_tiempo = list(zonas.index[zonas["tiempo_viaje_prom"].isna()])
+    sin_poblacion = list(zonas.index[zonas["demanda"].isna()])
     condiciones = [
         (es_paquete, "la entrada no es un paquete verificado"),
         (
@@ -186,6 +188,7 @@ def faltas_para_el_resultado_oficial(args, con_contexto: bool, zonas: pd.DataFra
             "el manifiesto no declara rutas solo de ORS (vuelve a exportar con tools/export_ml_inputs.py)",
         ),
         (not sin_tiempo, f"zonas sin tiempo de viaje: {', '.join(sin_tiempo)}"),
+        (not sin_poblacion, f"zonas sin población: {', '.join(sin_poblacion)}"),
         # Sobrescribir en silencio borraría la evidencia de que hubo una repetición, que §3.N obliga a declarar.
         (
             args.repetir or not destino.exists(),

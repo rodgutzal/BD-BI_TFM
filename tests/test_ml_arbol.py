@@ -582,3 +582,38 @@ def test_basta_una_zona_sin_tiempo_de_viaje_para_no_ejecutar(paquete, resultado_
     monkeypatch.setattr(validation, "evaluate", lambda *a, **k: pytest.fail("no debe entrenar"))
     assert vlm.main(["--db", str(paquete), *_RAPIDO]) == 1
     assert f"zonas sin tiempo de viaje: {zona}" in capsys.readouterr().out and not resultado_por_defecto.exists()
+
+
+@pytest.mark.parametrize("zona", list(LOCATIONS))
+def test_basta_una_zona_sin_poblacion_para_no_ejecutar(paquete, resultado_por_defecto, monkeypatch, capsys, zona):
+    """Con un hueco la población suavizada no queda NaN: se recalcula sin esa zona y cambia de valor sin avisar."""
+    original = data_access.load_zone_table
+
+    def con_hueco(db):
+        zonas = original(db)
+        zonas.loc[zona, "demanda"] = np.nan
+        return zonas
+
+    resultado_por_defecto.parent.mkdir(parents=True)
+    resultado_por_defecto.write_text("resultado previo", encoding="utf-8")
+    monkeypatch.setattr(data_access, "load_zone_table", con_hueco)
+    monkeypatch.setattr(validation, "evaluate", lambda *a, **k: pytest.fail("no debe entrenar"))
+    assert vlm.main(["--db", str(paquete), "--repetir", *_RAPIDO]) == 1
+    assert f"zonas sin población: {zona}" in capsys.readouterr().out
+    assert resultado_por_defecto.read_text(encoding="utf-8") == "resultado previo"
+
+
+def test_un_paquete_sin_demografia_no_escribe_el_resultado_oficial(paquete, resultado_por_defecto, monkeypatch, capsys):
+    """De punta a punta: un paquete con `zone_demographics` vacía es íntegro, pero `fit_predict` descartaría la
+    población por ser toda NaN y correría una comparación distinta de la preregistrada."""
+    con = sqlite3.connect(paquete.parent / "mobility.db")
+    con.execute("DELETE FROM zone_demographics")
+    con.commit()
+    con.close()
+    contexto = data_access.load_context(paquete)
+    inputs_bundle.export_bundle(paquete.parent / "mobility.db", paquete, contexto, sobrescribir=True)
+    assert inputs_bundle.verify_bundle(paquete) == []
+    monkeypatch.setattr(validation, "evaluate", lambda *a, **k: pytest.fail("no debe entrenar"))
+    assert vlm.main(["--db", str(paquete), *_RAPIDO]) == 1
+    assert f"zonas sin población: {', '.join(LOCATIONS)}" in capsys.readouterr().out
+    assert not resultado_por_defecto.exists()
