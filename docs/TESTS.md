@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**69 archivos · 1524 funciones de test · 1817 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**69 archivos · 1525 funciones de test · 1818 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -46,7 +46,7 @@
 | [`tests/test_medallion.py`](#teststest_medallionpy) | 20 | 20 |
 | [`tests/test_merge_legacy_data.py`](#teststest_merge_legacy_datapy) | 1 | 1 |
 | [`tests/test_migrations.py`](#teststest_migrationspy) | 18 | 18 |
-| [`tests/test_ml_arbol.py`](#teststest_ml_arbolpy) | 29 | 42+ |
+| [`tests/test_ml_arbol.py`](#teststest_ml_arbolpy) | 30 | 43+ |
 | [`tests/test_ml_coast.py`](#teststest_ml_coastpy) | 14 | 14 |
 | [`tests/test_ml_context.py`](#teststest_ml_contextpy) | 37 | 39+ |
 | [`tests/test_ml_grid.py`](#teststest_ml_gridpy) | 19 | 22 |
@@ -1123,6 +1123,7 @@
 
 - `test_el_guardian_del_resultado_detecta_que_se_reescriba_borre_o_cree` ×3 — Si el guardián no fallara ante estos tres cambios, un test podría destruir o inventar el resultado oficial con la batería en verde.
 - `test_el_guardian_del_resultado_acepta_un_archivo_intacto_o_ausente` ×2 — En un clon sin el archivo no puede haber falso positivo: ausente antes y después cuenta como intacto.
+- `test_el_guardian_vigila_la_ruta_de_la_herramienta_y_no_la_desviada` — Regresión de code-review: el guardián tenía la ruta escrita a mano y, si la herramienta la cambiaba, pasaba en vacío. La ruta vigilada tiene que ser la de la herramienta sin parchear, no el temporal del fixture.
 - `test_el_arbol_es_el_tercer_candidato_con_los_hiperparametros_preregistrados` — §3.N fija el criterio de Poisson, la hoja mínima de 20, la semilla de la repetición y la rejilla de profundidades: cambiarlos después de ver resultados invalidaría el preregistro.
 - `test_la_cv_interna_nunca_ve_el_pliegue_de_prueba_ni_parte_un_bloque` — La profundidad se elige solo con el entrenamiento: ninguna celda del pliegue exterior entra en la CV, y en cada pliegue interno los bloques que se ajustan y los que se predicen son disjuntos.
 - `test_evaluate_pasa_los_bloques_desplazados_de_la_repeticion` — §3.N: los bloques de la CV interna son los desplazados, los mismos que definen el pliegue exterior, y no los de la cuadrícula sin desplazar (que sigue siendo la del bootstrap).
