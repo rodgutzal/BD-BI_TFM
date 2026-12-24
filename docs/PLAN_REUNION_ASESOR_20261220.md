@@ -119,7 +119,7 @@ df["score"] = df["score"] + df[f"aporte_{clave}"]
 
 Pesos de fábrica (`location_scoring.py:69-125`), ajustables por el usuario con deslizadores: demanda 0,30 · competencia 0,25 · accesibilidad 0,20 · mercado 0,10 · proveedores 0,10 · diversidad 0,05. Cada criterio se normaliza min-max entre las siete zonas, y lo que es «menos es mejor» se invierte con `1 - norm`.
 
-Es un **MCDA** (análisis multicriterio) clásico, no aprendizaje automático. La propia pantalla lo dice (`recommendation_dashboard.py:547-550`).
+Es un **MCDA** (análisis multicriterio) clásico, no aprendizaje automático. La propia pantalla lo dice, en el pie del gráfico comparativo: «cada tramo, lo que aportó un factor (peso × valor normalizado)» (`recommendation_dashboard.py`, `render_comparison`, hoy `:564-567`).
 
 Dónde sí hay redes neuronales, y por qué no cuentan:
 
@@ -168,7 +168,7 @@ Ya está hecho:
 
 | Qué | Dónde |
 |---|---|
-| **Tabla de resultados con desglose:** valor crudo (población, locales, minutos) + normalizado 0-1 ya orientado + «Datos completos (de N)»; una zona sin dato queda en blanco (`na_rep="sin dato"`) | `recommendation_dashboard.py:240-283` |
+| **Tabla de resultados con desglose:** valor crudo (población, locales, minutos) + normalizado 0-1 ya orientado + «Datos completos (de N)»; una zona sin dato queda en blanco (`na_rep="sin dato"`) | `recommendation_dashboard.py`, `build_results_table` y `render_results_table` (hoy `:324-362`) |
 | **Tabla de aportes** en el desplegable «🔍 De dónde sale cada puntaje»: peso × normalizado por criterio, y la fila suma el puntaje | `:205-227` |
 | **Frase de justificación generada** de los `aporte_*`: «Lo que más pesa en ese puntaje: **demanda** 0,300 (41 %) · …», ordenada por aporte y con la parte del total | `build_summary:290-331`, `render_summary:356-360` |
 | **El `fillna(0.5)` hecho explícito:** aviso por zona nombrando los factores sin dato y diciendo que «suma al puntaje sin ser mérito», más un aviso global | `:361-366`, `:638-639` |
@@ -346,14 +346,18 @@ El único sitio donde la comparación tiene sentido es el **modelo de oferta esp
 
 ### Lo que hay
 
-| Qué se recalcula | Dónde | Caché |
-|---|---|---|
-| Puntaje de las 7 zonas | `recommendation_dashboard.py:76-80` | `@st.cache_data(ttl=60)` — **y con los pesos en la clave**, ver abajo |
-| Competencia por zona | `location_scoring.py:167-189` | Sin decorador propio, pero **sus dos llamadores sí lo tienen** (ttl 60). Recorre POIs con `pois.apply(haversine)` |
-| Vista de celdas | `panorama_section.py:618` → `pv.compute_view` | **Ninguna.** Recalcula las lentes en cada rerun |
-| Modelado predictivo | `predictive_modeling_dashboard.py:1168-1178` | Se entrena al pulsar un botón; **~1 min** con varios núcleos según el propio código (`:1218-1222`), no «minutos» |
+**Esta tabla describe el estado ANTES de este bloque.** Lo que el bloque cambia está más abajo, en «Resultado de los dos arreglos»; las dos primeras filas ya no describen el código de hoy y se dejan en pasado a propósito, porque son el punto de partida que justifica la medición.
 
-**Corregido el 24-dic-2026 al verificar contra el código.** Esta tabla se escribió el 21-dic y tenía tres cosas mal: la línea de `compute_view` apuntaba a `:431`, que es un `c3.write(...)` dentro de `render_cell_card` (la llamada real está en `:618`); la competencia por zona figuraba como «sin caché» cuando en realidad corre **dentro de dos cachés de 60 s** —y por eso, al expirar, se calcula **dos veces**, una por `_criterios` y otra por `_cached_recommend`—; y el coste del modelado estaba exagerado.
+| Qué se recalculaba | Dónde (antes del bloque) | Caché |
+|---|---|---|
+| Puntaje de las 7 zonas | `recommendation_dashboard.py`, `_cached_recommend` | `@st.cache_data(ttl=60)` — **y con los pesos en la clave**. **Ya no:** este bloque lo sustituye por `_features_por_zona`, cacheada solo por categoría |
+| Competencia por zona | `location_scoring.py:167-189` (sigue ahí) | Sin decorador propio, pero **sus llamadores sí lo tenían** (ttl 60), con **dos claves distintas**, así que al expirar se calculaba **dos veces**. **Ya no:** las dos vías comparten ahora una sola caché |
+| Vista de celdas | `panorama_section.py:618` → `pv.compute_view` | **Ninguna**, y sigue sin tenerla: recalcula las lentes en cada rerun. Medido: 22 ms, por eso se aplaza |
+| Modelado predictivo | `predictive_modeling_dashboard.py:1168-1178` | Se entrena al pulsar un botón. Sin tocar en este bloque |
+
+**Corregido el 24-dic-2026 al verificar contra el código.** Esta tabla se escribió el 21-dic y tenía mal la línea de `compute_view`: apuntaba a `:431`, que es un `c3.write(...)` dentro de `render_cell_card`, cuando la llamada real está en `:618`. También daba la competencia por zona como «sin caché» sin más, cuando lo relevante es que corría dentro de **dos** cachés con claves distintas.
+
+**Y una corrección a mi propia corrección.** En una primera versión «corregí» el coste del modelado a «~1 min, no minutos». Eso citaba **solo la mitad favorable** de lo que dice el código: `predictive_modeling_dashboard.py:1218-1223` dice «del orden de 1 minuto» con varios núcleos **y «varios minutos con 1 CPU (p. ej. dentro de Docker)»**. Como la app que el usuario ejecuta **es** el contenedor de Docker, el «tarda minutos» original era la cifra correcta para ese despliegue. La fila se deja sin cifra: no se ha medido aquí.
 
 #### Paso 1 hecho: medido sobre la base real, en solo lectura (24-dic-2026)
 
@@ -374,7 +378,7 @@ Mediana de 5 pasadas, en local, con `data/mobility.db` viva (97.065 mediciones d
 
 **Lo que la medición refuta, y por eso el paso 1 existe.** El paso 2 de este plan proponía cachear `compute_view` como «la ganancia más probable y la más barata». Vale **22 ms**: es la más barata, pero no la más probable ni de lejos. El coste real está en otro sitio.
 
-**Hallazgo 1: la caché de puntajes invalida por pesos cuando no debería.** `_cached_recommend(_db, categoria, pesos)` (`recommendation_dashboard.py:77`) lleva los pesos en la clave y se llama con `tuple(sorted(weights.items()))` (`:992`). Cada movimiento de deslizador es un fallo de caché que **rehace las features enteras (546 ms) para gastar después 5,8 ms en lo único que cambió**: el 99 % del trabajo no depende de los pesos. Conviene decirlo con todas las letras porque este plan avisaba justo de lo contrario —de que precalcular *rompería* los deslizadores del bloque 1—: la medición dice que **los deslizadores ya están rotos de rendimiento**, y la caché bien puesta es lo que los arregla.
+**Hallazgo 1: la caché de puntajes invalidaba por pesos cuando no debía.** `_cached_recommend(_db, categoria, pesos)` llevaba los pesos en la clave y se llamaba con `tuple(sorted(weights.items()))`. Cada movimiento de deslizador era un fallo de caché que **rehacía las features enteras (546 ms) para gastar después 5,8 ms en lo único que cambió**: el 99 % del trabajo no dependía de los pesos. *(Se cita por nombre de función y no por número de línea a propósito: este mismo bloque elimina `_cached_recommend` y desplaza el archivo entero.)* Conviene decirlo con todas las letras porque este plan avisaba justo de lo contrario —de que precalcular *rompería* los deslizadores del bloque 1—: la medición dice que **los deslizadores ya están rotos de rendimiento**, y la caché bien puesta es lo que los arregla.
 
 **Hallazgo 2: falta un índice cubriente, medido antes de proponerlo.** La consulta de rutas escanea las 97.065 filas por `idx_origin` y lee la fila entera, que es ancha (`polyline` y diez columnas de clima). Síntoma medible: **filtrar 1 hora cuesta lo mismo que filtrar 10 años** (258 ms vs 334 ms), porque el `WHERE timestamp` no poda nada útil pese a existir `idx_timestamp`. `EXPLAIN QUERY PLAN` da `SCAN route_measurements USING INDEX idx_origin` + `USE TEMP B-TREE FOR GROUP BY`. Probado **sobre copias de una instantánea, sin tocar la base real**. El índice que funciona necesita **las seis columnas que la consulta lee**:
 
