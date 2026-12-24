@@ -348,18 +348,86 @@ El único sitio donde la comparación tiene sentido es el **modelo de oferta esp
 
 | Qué se recalcula | Dónde | Caché |
 |---|---|---|
-| Puntaje de las 7 zonas | `recommendation_dashboard.py:75-79` | `@st.cache_data(ttl=60)` — se rehace cada minuto |
-| Competencia por zona | `location_scoring.py:175-189` | **Ninguna.** Recorre POIs con `pois.apply(haversine)` |
-| Vista de celdas | `panorama_section.py:431` → `pv.compute_view` | **Ninguna.** Recalcula las lentes en cada rerun |
-| Modelado predictivo | `predictive_modeling_dashboard.py` | Se entrena al pulsar un botón; tarda minutos |
+| Puntaje de las 7 zonas | `recommendation_dashboard.py:76-80` | `@st.cache_data(ttl=60)` — **y con los pesos en la clave**, ver abajo |
+| Competencia por zona | `location_scoring.py:167-189` | Sin decorador propio, pero **sus dos llamadores sí lo tienen** (ttl 60). Recorre POIs con `pois.apply(haversine)` |
+| Vista de celdas | `panorama_section.py:618` → `pv.compute_view` | **Ninguna.** Recalcula las lentes en cada rerun |
+| Modelado predictivo | `predictive_modeling_dashboard.py:1168-1178` | Se entrena al pulsar un botón; **~1 min** con varios núcleos según el propio código (`:1218-1222`), no «minutos» |
+
+**Corregido el 24-dic-2026 al verificar contra el código.** Esta tabla se escribió el 21-dic y tenía tres cosas mal: la línea de `compute_view` apuntaba a `:431`, que es un `c3.write(...)` dentro de `render_cell_card` (la llamada real está en `:618`); la competencia por zona figuraba como «sin caché» cuando en realidad corre **dentro de dos cachés de 60 s** —y por eso, al expirar, se calcula **dos veces**, una por `_criterios` y otra por `_cached_recommend`—; y el coste del modelado estaba exagerado.
+
+#### Paso 1 hecho: medido sobre la base real, en solo lectura (24-dic-2026)
+
+Mediana de 5 pasadas, en local, con `data/mobility.db` viva (97.065 mediciones de rutas, 4.092 POIs):
+
+| Qué | Coste |
+|---|---|
+| `recommend_for_category(db, "food_drink")` entero | **553 ms** |
+| └ `build_zone_features` | **546 ms** |
+| &nbsp;&nbsp;&nbsp;└ `zone_accessibility` → `get_all_routes_statistics` (10 años) | **399 ms** |
+| &nbsp;&nbsp;&nbsp;└ `zone_competition` (`pois.apply` haversine) | 135 ms |
+| &nbsp;&nbsp;&nbsp;└ `zone_demand` | 10 ms |
+| └ `score_zones(features, pesos)` — **lo único que depende de los pesos** | **5,8 ms** |
+| `pv.compute_view` — *lo que el paso 2 proponía cachear primero* | **22 ms** |
+| `pv.attach_places` | 0,9 ms |
+| `panorama.verify_outputs` (hashea `panorama.csv` y `cell_counts.csv`) | 3,3 ms |
+| `panorama.read_panorama` / `read_counts` (cacheadas sin ttl, pasan una vez) | 46 / 61 ms |
+
+**Lo que la medición refuta, y por eso el paso 1 existe.** El paso 2 de este plan proponía cachear `compute_view` como «la ganancia más probable y la más barata». Vale **22 ms**: es la más barata, pero no la más probable ni de lejos. El coste real está en otro sitio.
+
+**Hallazgo 1: la caché de puntajes invalida por pesos cuando no debería.** `_cached_recommend(_db, categoria, pesos)` (`recommendation_dashboard.py:77`) lleva los pesos en la clave y se llama con `tuple(sorted(weights.items()))` (`:992`). Cada movimiento de deslizador es un fallo de caché que **rehace las features enteras (546 ms) para gastar después 5,8 ms en lo único que cambió**: el 99 % del trabajo no depende de los pesos. Conviene decirlo con todas las letras porque este plan avisaba justo de lo contrario —de que precalcular *rompería* los deslizadores del bloque 1—: la medición dice que **los deslizadores ya están rotos de rendimiento**, y la caché bien puesta es lo que los arregla.
+
+**Hallazgo 2: falta un índice cubriente, medido antes de proponerlo.** La consulta de rutas escanea las 97.065 filas por `idx_origin` y lee la fila entera, que es ancha (`polyline` y diez columnas de clima). Síntoma medible: **filtrar 1 hora cuesta lo mismo que filtrar 10 años** (258 ms vs 334 ms), porque el `WHERE timestamp` no poda nada útil pese a existir `idx_timestamp`. `EXPLAIN QUERY PLAN` da `SCAN route_measurements USING INDEX idx_origin` + `USE TEMP B-TREE FOR GROUP BY`. Probado **sobre copias de una instantánea, sin tocar la base real**. El índice que funciona necesita **las seis columnas que la consulta lee**:
+
+```sql
+CREATE INDEX idx_ruta_par_tiempo ON route_measurements(
+    origin, destination, timestamp, travel_time_min, traffic_delay_min, average_speed_kmh)
+```
+
+| Índice, sobre la consulta **real** | Tiempo | Plan de ejecución |
+|---|---|---|
+| Los cuatro de hoy | 342,9 ms | `SCAN ... USING INDEX idx_origin` + `USE TEMP B-TREE FOR GROUP BY` |
+| Con **cuatro** columnas (`…, travel_time_min`) | **431,4 ms** | `SCAN ... USING INDEX idx_prueba4` — lo usa **sin cubrir** |
+| Con las **seis** | **41,8 ms** | `SCAN ... USING COVERING INDEX idx_ruta_par_tiempo` |
+
+Coste: 0,3 s de creación una vez y **+7,6 MB** de archivo.
+
+**La primera versión de este apartado decía «306 ms → 21,3 ms, 14,4×» con un índice de cuatro columnas, y estaba mal.** Esa cifra salía de medir una **versión simplificada** de la consulta, no la real: `get_all_routes_statistics` agrega también `traffic_delay_min` y `average_speed_kmh` (`src/database.py:790-791`). Con solo cuatro columnas el planificador **usa el índice igualmente pero sin cubrir**, vuelve a la tabla fila a fila y el resultado es **un 26 % más lento que no tener índice**. Lo encontró `coder` al comprobar el plan de ejecución de la consulta real en vez de fiarse de la propuesta, y está verificado por separado con las tres variantes. Queda escrito porque es la lección del bloque: **medir la consulta de verdad, no una parecida**; un índice mal elegido no es neutro, es una regresión que además parece una optimización.
+
+Ese índice **también sirve al bloque 5 punto 4**, que tiene que tocar esa misma consulta para dejar de mezclar TomTom con ORS: las dos cosas convergen en `get_all_routes_statistics`.
+
+**Límite declarado de estas cifras.** Están medidas **en local, no en Docker**, que es donde el usuario sufre la app. El precedente del proyecto es que la diferencia no es pequeña: el diagnóstico de Analyst midió 82 s en local y ~9 min en Docker. Así que **son un suelo, no la experiencia real**, y comprobarlo exige reconstruir la imagen y reiniciar el contenedor del 8501.
+
+#### Resultado de los dos arreglos, medido antes y después
+
+Medición independiente de la anterior, con el código ya cambiado (copia de la base, 97.077 filas, local):
+
+| | Antes | Después |
+|---|---|---|
+| Consulta de rutas, 10 años | 348 ms | 46 ms |
+| Consulta de rutas, 24 h | 238 ms | 17 ms |
+| `zone_accessibility` | 355 ms | 52 ms |
+| `build_zone_features` | 494 ms | 194 ms |
+| Primera búsqueda: criterios y puntaje | 1.126 ms | 303 ms |
+| Primera búsqueda: pantalla entera (`AppTest`) | 1.562 ms | 717 ms |
+| **Cambio de peso: criterios y puntaje** | **515 ms** | **12 ms** |
+| **Cambio de peso: pantalla entera (`AppTest`)** | **932 ms** | **430 ms** |
+
+**Lo que el usuario nota, dicho sin inflar.** El cálculo del cambio de peso cae **43×** (515 → 12 ms), pero la pantalla entera solo va **2,2× más rápida** (932 → 430 ms), porque quedan ~420 ms del resto de la página que este bloque **no toca y no se han desglosado**. La cifra honesta para la memoria es la de la pantalla, no la del cálculo: el usuario no percibe funciones, percibe la página. También se confirma, ahora con número, que antes las features **se calculaban dos veces** en la primera búsqueda.
+
+**De una primera carga, `zone_competition` (130 ms) pasa a ser la parte mayor de `build_zone_features`.** No se ha tocado: ese es el paso 4, aplazado.
+
+**Riesgo operativo declarado, no medido.** El índice se crea la primera vez que la app o un recolector abre la base, y en Docker sobre Windows el *bind mount* es mucho más lento que el disco local. **No se ha medido cuánto tarda ahí.** Si pasara de los 10 s de `busy_timeout`, una escritura simultánea de un recolector podría fallar. El primer arranque tras este cambio conviene hacerlo **vigilando los logs**.
 
 ### Pasos
 
-1. **Medir antes de optimizar.** Cronometrar cada paso del render con la base real. Sin esto se optimiza lo que no duele. El propio proyecto ya tiene el precedente: el diagnóstico de Analyst midió 82 s y ~9 min en Docker, y por eso se arregló lo correcto.
-2. **Cachear `compute_view`** con clave en el hash del perfil de negocio. Es la ganancia más probable y la más barata.
-3. **Precalcular la competencia por zona**, que es el `apply` de haversine sobre todos los POIs. Sale a una tabla.
-4. **Para el modelado predictivo, artefacto en disco con manifiesto**, siguiendo el patrón que el proyecto ya usa en `data/ml/panorama.csv` y `text_classifier_manifest.json`: archivo + sha256 + procedencia + fecha.
-5. **Sobre pickle, que es lo que sugiere el asesor:** funciona, pero el proyecto deliberadamente **no** lo usa para los artefactos publicados. `text_classifier.json` es JSON con inferencia en numpy puro justamente para no depender de scikit-learn en el dashboard y para que el artefacto sea legible y verificable. Un pickle es opaco, frágil entre versiones de biblioteca y **ejecuta código al cargarse**, lo que en un repositorio público es un riesgo real. Recomiendo **CSV/JSON con manifiesto** para lo publicado, y reservar pickle para caché local descartable (`models/*.pkl`, que ya está en `.gitignore`). Merece la pena explicárselo al asesor: es un argumento de reproducibilidad, que es la columna vertebral del TFM.
+1. ✅ **HECHO: medido antes de optimizar.** Cifras arriba. Mereció la pena exactamente por lo que el paso prometía: **cambió el orden de los pasos siguientes**. Lo que este plan ponía primero vale 22 ms, y lo que no mencionaba vale 546 ms por cada movimiento de deslizador.
+2. ~~**Cachear `compute_view`** con clave en el hash del perfil de negocio. Es la ganancia más probable y la más barata.~~ **Degradado por la medición: son 22 ms.** Sigue siendo barato de hacer y no es incorrecto, pero no es prioritario y no entra en este bloque. Si alguna vez se hace, que sea porque una medición en Docker lo justifique, no por esta frase.
+3. **Lo que la medición pone primero, y en este orden:**
+   - **(a) Que la caché de puntajes deje de invalidar por pesos.** Cachear las features **por categoría** y que `_criterios` y el camino de recomendación **reutilicen esa misma caché**, con `score_zones` encima. Arregla de paso el doble cálculo al expirar. Esperado: un cambio de peso pasa de ~546 ms a ~6 ms, y la carga en frío deja de hacer el trabajo dos veces.
+   - **(b) El índice cubriente** `idx_ruta_par_tiempo`, junto a los otros cuatro de `src/database.py:137-140`, con el mismo `CREATE INDEX IF NOT EXISTS` idempotente y creado **solo si la tabla tiene las seis columnas** (una base de esquema reducido tiene que poder seguir abriéndose: es una optimización, no un requisito). Medido: **8,2×** sobre la consulta real. Beneficia también a Maps y Operations, que llaman a la misma consulta, y al bloque 5 punto 4. Efecto medido en otras lecturas: `get_available_routes` 296 → 18 ms, `get_database_summary` 274 → 41 ms, `get_time_series` 99 → 21 ms, y ninguna empeora más allá del ruido.
+4. ~~**Precalcular la competencia por zona**, que es el `apply` de haversine sobre todos los POIs. Sale a una tabla.~~ **Aplazado a la vista de las cifras.** Son 135 ms, el segundo coste del camino, pero con (a) deja de pagarse en cada deslizador y con ello baja de prioridad. Precalcularlo a una tabla implica un artefacto nuevo con manifiesto y congelación de datos; no sale a cuenta hasta volver a medir con (a) y (b) puestos.
+5. **Para el modelado predictivo, artefacto en disco con manifiesto**, siguiendo el patrón que el proyecto ya usa en `data/ml/panorama.csv` y `text_classifier_manifest.json`: archivo + sha256 + procedencia + fecha.
+6. **Sobre pickle, que es lo que sugiere el asesor:** funciona, pero el proyecto deliberadamente **no** lo usa para los artefactos publicados. `text_classifier.json` es JSON con inferencia en numpy puro justamente para no depender de scikit-learn en el dashboard y para que el artefacto sea legible y verificable. Un pickle es opaco, frágil entre versiones de biblioteca y **ejecuta código al cargarse**, lo que en un repositorio público es un riesgo real. Recomiendo **CSV/JSON con manifiesto** para lo publicado, y reservar pickle para caché local descartable (`models/*.pkl`, que ya está en `.gitignore`). Merece la pena explicárselo al asesor: es un argumento de reproducibilidad, que es la columna vertebral del TFM.
 
 ### Lo que arrastra
 
