@@ -138,6 +138,17 @@ class RouteDatabase:
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_origin ON route_measurements(origin)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_destination ON route_measurements(destination)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_data_source ON route_measurements(data_source)")
+        # Cubriente para get_all_routes_statistics: la fila es ancha (polyline y clima) y filtrar por `timestamp` no
+        # ahorraba leerla. `origin, destination` van primero para que el GROUP BY salga ya ordenado; las demás están
+        # para no volver a la tabla. Tienen que estar TODAS las que lee la consulta: medido, sin `traffic_delay_min` ni
+        # `average_speed_kmh` el planificador usa el índice igual y va fila a fila, más lento que sin él. Solo se crea si
+        # la tabla las tiene: es una optimización, y no puede impedir abrir una base de esquema reducido.
+        cubiertas = ("origin", "destination", "timestamp", "travel_time_min", "traffic_delay_min", "average_speed_kmh")
+        existentes = {fila[1] for fila in cursor.execute("PRAGMA table_info(route_measurements)")}
+        if existentes.issuperset(cubiertas):
+            cursor.execute(
+                f"CREATE INDEX IF NOT EXISTS idx_ruta_par_tiempo ON route_measurements({', '.join(cubiertas)})"
+            )
 
         conn.commit()
         conn.close()

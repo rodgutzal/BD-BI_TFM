@@ -166,6 +166,38 @@ def test_query_measurements():
         assert result.iloc[0]["origin"] == "Msida"
 
 
+def test_las_estadisticas_de_todas_las_rutas_salen_solo_del_indice():
+    """`get_all_routes_statistics` es casi todo el coste del puntaje por zona y la fila de `route_measurements` es ancha.
+    Se exige el plan de la consulta REAL: un índice al que le falte una columna leída se usa igual, pero volviendo a la
+    tabla fila a fila, que medido es más lento que no tenerlo. También debe aparecer en una base que ya existía."""
+    import sqlite3
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        RouteDatabase(Path(tmpdir) / "t.csv", Path(tmpdir) / "t.db").init_sqlite()
+        conn = sqlite3.connect(Path(tmpdir) / "t.db")
+        conn.execute("DROP INDEX IF EXISTS idx_ruta_par_tiempo")  # una base de antes de este índice
+        conn.close()
+
+        db = RouteDatabase(Path(tmpdir) / "t.csv", Path(tmpdir) / "t.db")
+        db.init_sqlite()
+        ejecutadas = []
+        conectar = db._connect
+
+        def espiar():
+            c = conectar()
+            c.set_trace_callback(ejecutadas.append)
+            return c
+
+        db._connect = espiar
+        db.get_all_routes_statistics(hours=24)
+        consulta = next(s for s in ejecutadas if "GROUP BY origin, destination" in s)
+
+        conn = sqlite3.connect(Path(tmpdir) / "t.db")
+        plan = " | ".join(fila[3] for fila in conn.execute("EXPLAIN QUERY PLAN " + consulta))
+        conn.close()
+        assert "USING COVERING INDEX idx_ruta_par_tiempo" in plan and "TEMP B-TREE" not in plan, plan
+
+
 if __name__ == "__main__":
     test_database_init()
     test_save_records_to_csv()

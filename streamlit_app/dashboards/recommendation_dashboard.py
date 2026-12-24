@@ -6,6 +6,7 @@ cada dimensión.
 """
 
 import html
+import logging
 import sys
 from pathlib import Path
 from typing import Optional
@@ -24,7 +25,7 @@ from src.location_scoring import (
     criterios_disponibles,
     filter_zones,
     pesos_por_defecto,
-    recommend_for_category,
+    score_zones,
     sensibilidad_de_pesos,
 )
 from src.locations import LOCATIONS
@@ -35,6 +36,8 @@ from src.sectores import SECTORES, nombre_sector, sector_de
 from streamlit_app.dashboards import panorama_section as ps
 from streamlit_app.dashboards.maps_dashboard import POI_CATEGORY_STYLE
 from streamlit_app.dashboards.panorama_section import render_panorama_section
+
+logger = logging.getLogger(__name__)
 
 _CACHE_TTL = 60
 # Solo para poder enseñar los controles ANTES de que haya un negocio escrito. Qué criterios hay depende de la
@@ -73,17 +76,29 @@ def _medianas_por_zona(categoria: str):
     return pv.zone_lens_medians(pv.compute_view(counts, DEFAULT_PROFILES[categoria], guardado, categoria))
 
 
-@st.cache_data(ttl=_CACHE_TTL, show_spinner="Calculando puntajes por zona...")
-def _cached_recommend(_db, categoria: str, pesos: tuple):
-    """Envuelve recommend_for_category() para que Streamlit lo cachee por categoría y pesos. Los pesos van como una
-    tupla de pares (clave, peso) y no como dict: un dict no sirve como parte de la clave de caché de forma confiable."""
-    return recommend_for_category(_db, categoria, weights=dict(pesos), medianas=_medianas_por_zona(categoria))
+@st.cache_data(ttl=_CACHE_TTL, show_spinner="Calculando los datos por zona...")
+def _features_por_zona(_db, categoria: str):
+    """Los criterios crudos por zona, cacheados SOLO por categoría.
+
+    Los pesos quedan fuera de la clave a propósito: no cambian ni una celda de esta tabla, y es donde está casi todo el
+    coste (rutas y POIs; el puntaje encima son milisegundos). Con los pesos en la clave, cada movimiento de un deslizador
+    la rehacía entera. Los criterios que se ofrecen y el puntaje salen de esta misma copia, así que no pueden discrepar.
+    El aviso de demografía vacía es el de `recommend_for_category`, que la pantalla ya no usa."""
+    features = build_zone_features(_db, categoria, medianas=_medianas_por_zona(categoria))
+    if features["demanda"].isna().all():
+        logger.warning("Ninguna zona tiene demografía cargada — el score de demanda será neutral (0.5) para todas")
+    return features
 
 
-@st.cache_data(ttl=_CACHE_TTL, show_spinner=False)
-def _criterios(_db, categoria: str):
+def _puntuar(db, categoria: str, pesos: tuple):
+    """El puntaje de las zonas con estos pesos, encima de las features ya cacheadas. `pesos` son pares (clave, peso)
+    ordenados: el orden fija el de las columnas de aportes."""
+    return score_zones(_features_por_zona(db, categoria), dict(pesos))
+
+
+def _criterios(db, categoria: str):
     """Los criterios que se pueden puntuar hoy para esta categoría. Sin `data/ml/` son los tres de la base."""
-    return criterios_disponibles(build_zone_features(_db, categoria, medianas=_medianas_por_zona(categoria)))
+    return criterios_disponibles(_features_por_zona(db, categoria))
 
 
 def etiqueta_categoria(categoria: str) -> str:
@@ -989,7 +1004,7 @@ def main():
     weights = ajustes(categoria)
     # Se puntúan SIEMPRE las 7 zonas y después se filtran: así el puntaje de cada una sigue midiendo su posición entre
     # todas, y elegir zonas solo quita filas en vez de cambiar las notas de las que quedan.
-    todas = _cached_recommend(db, categoria, tuple(sorted(weights.items())))
+    todas = _puntuar(db, categoria, tuple(sorted(weights.items())))
     out = filter_zones(todas, zonas)
     if out.empty:
         # Hoy no se alcanza (el filtro solo ofrece las zonas conocidas y, si se vacía, vuelve a todas), pero leer la
