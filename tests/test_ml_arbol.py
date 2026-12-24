@@ -23,12 +23,17 @@ _spec = importlib.util.spec_from_file_location("validate_location_model", ROOT /
 vlm = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(vlm)
 
+# Los tests no pueden entrenar con los parámetros preregistrados (tardarían minutos): declaran otros como «oficiales».
+_PROTOCOLO_REAL = dict(vlm.PARAMETROS_PROTOCOLO)
+_PROTOCOLO_DE_PRUEBA = {"repeats": 2, "folds": 3, "boot": 40, "seed": 0, "k": 50}
+
 
 @pytest.fixture(autouse=True)
 def resultado_por_defecto(tmp_path, monkeypatch):
     """Ningún test puede escribir el resultado oficial en docs/: el destino por defecto se desvía a un temporal."""
     destino = tmp_path / "docs" / "RESULTADO.json"
     monkeypatch.setattr(vlm, "RESULTADO_POR_DEFECTO", destino)
+    monkeypatch.setattr(vlm, "PARAMETROS_PROTOCOLO", dict(_PROTOCOLO_DE_PRUEBA))
     return destino
 
 
@@ -444,7 +449,7 @@ def test_un_paquete_sin_ninguna_fila_de_ors_no_declara_ors_y_la_ejecucion_oficia
     assert inputs_bundle.read_manifest(paquete)["rutas.fuente"] == "sin_declarar"
     monkeypatch.setattr(validation, "evaluate", lambda *a, **k: pytest.fail("no debe entrenar"))
     assert vlm.main(["--db", str(paquete), *_RAPIDO]) == 1
-    assert "no hay ningún tiempo de viaje" in capsys.readouterr().out and not resultado_por_defecto.exists()
+    assert "zonas sin tiempo de viaje" in capsys.readouterr().out and not resultado_por_defecto.exists()
 
 
 def test_la_puerta_no_se_fia_de_un_manifiesto_que_declara_ors_sin_tiempos_de_viaje(tmp_path, monkeypatch, capsys):
@@ -456,7 +461,7 @@ def test_la_puerta_no_se_fia_de_un_manifiesto_que_declara_ors_sin_tiempos_de_via
     con.close()
     monkeypatch.setattr(validation, "evaluate", lambda *a, **k: pytest.fail("no debe entrenar"))
     assert vlm.main(["--db", str(paquete), *_RAPIDO]) == 1
-    assert "no hay ningún tiempo de viaje" in capsys.readouterr().out
+    assert "zonas sin tiempo de viaje" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("caso", ["un_objetivo", "sin_contexto", "contexto_de_directorio", "base_viva"])
@@ -507,3 +512,73 @@ def test_el_conjunto_reenvia_los_bloques_para_que_el_arbol_sea_el_validado():
     conjunto = models.fit_predict_ensemble("arbol", X, y, X, n=3, seed=5, bloques=bloques)
     np.testing.assert_allclose(conjunto["esperado"], np.mean(esperadas, axis=0))
     assert profundidades != {models.PROFUNDIDAD_SIN_BLOQUES}  # si no, el test pasaría también sin reenviarlos
+
+
+@pytest.mark.parametrize("nombre,otro", [("repeats", 2), ("folds", 3), ("boot", 40), ("seed", 1), ("k", 10)])
+def test_el_resultado_oficial_exige_cada_parametro_preregistrado(
+    paquete, resultado_por_defecto, monkeypatch, capsys, nombre, otro
+):
+    """§3.N fija 10 repeticiones, 5 pliegues, 2.000 réplicas, semilla 0 y k = 50: con el paquete bueno, cambiar uno
+    solo de ellos no puede escribir el archivo oficial, ni siquiera llegar a entrenar."""
+    assert _PROTOCOLO_REAL == {"repeats": 10, "folds": 5, "boot": 2000, "seed": 0, "k": 50}
+    monkeypatch.setattr(vlm, "PARAMETROS_PROTOCOLO", dict(_PROTOCOLO_REAL))
+    monkeypatch.setattr(validation, "evaluate", lambda *a, **k: pytest.fail("no debe entrenar"))
+    assert vlm.main(["--db", str(paquete), f"--{nombre}", str(otro)]) == 1
+    salida = capsys.readouterr().out
+    assert f"el protocolo fija --{nombre} {_PROTOCOLO_REAL[nombre]}" in salida
+    assert salida.count("el protocolo fija") == 1 and not resultado_por_defecto.exists()
+
+
+def test_la_orden_del_protocolo_sin_parametros_pasa_la_puerta(paquete, monkeypatch):
+    """La contraparte: con el paquete bueno y sin más argumentos, los valores por defecto son los preregistrados y la
+    puerta deja pasar. Se corta antes de entrenar."""
+
+    class Pasa(Exception):
+        pass
+
+    def cortar(*args, **kwargs):
+        assert args[4:9] == (10, 5, 2000, 0, 50)  # repeats, folds, boot, seed, k
+        raise Pasa
+
+    monkeypatch.setattr(vlm, "PARAMETROS_PROTOCOLO", dict(_PROTOCOLO_REAL))
+    monkeypatch.setattr(vlm, "run_target", cortar)
+    with pytest.raises(Pasa):
+        vlm.main(["--db", str(paquete)])
+
+
+def test_una_segunda_ejecucion_no_sobrescribe_sin_declararla(paquete, resultado_por_defecto, monkeypatch, capsys):
+    """Sobrescribir en silencio borraría la evidencia de la repetición: sin --repetir se para antes de entrenar, y con
+    --repetir el archivo nuevo guarda la huella de los que sustituye."""
+    orden = ["--db", str(paquete), *_RAPIDO]
+    assert vlm.main(orden) == 0
+    primero = resultado_por_defecto.read_bytes()
+    assert json.loads(primero)["repeticiones_anteriores"] == []
+    huella_primero = inputs_bundle.file_hash(resultado_por_defecto)
+    with monkeypatch.context() as m:
+        m.setattr(validation, "evaluate", lambda *a, **k: pytest.fail("no debe entrenar"))
+        assert vlm.main(orden) == 1
+        assert vlm.main([*orden, "--salida", str(resultado_por_defecto)]) == 1
+    assert "--repetir" in capsys.readouterr().out and resultado_por_defecto.read_bytes() == primero
+    assert vlm.main([*orden, "--repetir"]) == 0
+    segundo = json.loads(resultado_por_defecto.read_text(encoding="utf-8"))
+    assert [h["sha256"] for h in segundo["repeticiones_anteriores"]] == [huella_primero]
+    assert segundo["repeticiones_anteriores"][0]["ejecutado"] == json.loads(primero)["procedencia"]["ejecutado"]
+    assert vlm.main([*orden, "--repetir"]) == 0
+    tercero = json.loads(resultado_por_defecto.read_text(encoding="utf-8"))
+    assert len(tercero["repeticiones_anteriores"]) == 2
+
+
+@pytest.mark.parametrize("zona", list(LOCATIONS))
+def test_basta_una_zona_sin_tiempo_de_viaje_para_no_ejecutar(paquete, resultado_por_defecto, monkeypatch, capsys, zona):
+    """Se midió que el filtro ORS conserva las siete zonas: si una se queda sin dato el supuesto dejó de valer."""
+    original = data_access.load_zone_table
+
+    def con_hueco(db):
+        zonas = original(db)
+        zonas.loc[zona, "tiempo_viaje_prom"] = np.nan
+        return zonas
+
+    monkeypatch.setattr(data_access, "load_zone_table", con_hueco)
+    monkeypatch.setattr(validation, "evaluate", lambda *a, **k: pytest.fail("no debe entrenar"))
+    assert vlm.main(["--db", str(paquete), *_RAPIDO]) == 1
+    assert f"zonas sin tiempo de viaje: {zona}" in capsys.readouterr().out and not resultado_por_defecto.exists()

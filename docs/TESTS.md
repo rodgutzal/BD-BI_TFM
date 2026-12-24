@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**69 archivos · 1516 funciones de test · 1802 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**69 archivos · 1520 funciones de test · 1810 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -46,7 +46,7 @@
 | [`tests/test_medallion.py`](#teststest_medallionpy) | 20 | 20 |
 | [`tests/test_merge_legacy_data.py`](#teststest_merge_legacy_datapy) | 1 | 1 |
 | [`tests/test_migrations.py`](#teststest_migrationspy) | 18 | 18 |
-| [`tests/test_ml_arbol.py`](#teststest_ml_arbolpy) | 21 | 27 |
+| [`tests/test_ml_arbol.py`](#teststest_ml_arbolpy) | 25 | 35+ |
 | [`tests/test_ml_coast.py`](#teststest_ml_coastpy) | 14 | 14 |
 | [`tests/test_ml_context.py`](#teststest_ml_contextpy) | 37 | 39+ |
 | [`tests/test_ml_grid.py`](#teststest_ml_gridpy) | 19 | 22 |
@@ -1142,6 +1142,10 @@
 - `test_la_puerta_no_se_fia_de_un_manifiesto_que_declara_ors_sin_tiempos_de_viaje` — Un paquete exportado con la versión que tenía el fallo declara `ors` estando vacío: la puerta mira los datos.
 - `test_pedir_a_mano_la_ruta_oficial_exige_las_condiciones_del_protocolo` ×4 — Regresión de code-review: `--target food_drink --salida <oficial>` pisaba el resultado de dos objetivos con uno de uno solo y salía con 0.
 - `test_el_conjunto_reenvia_los_bloques_para_que_el_arbol_sea_el_validado` — Regresión de code-review: sin reenviar `bloques`, cada árbol del conjunto caía en la profundidad 3 fija en vez de la elegida por la CV interna.
+- `test_el_resultado_oficial_exige_cada_parametro_preregistrado` ×5 — §3.N fija 10 repeticiones, 5 pliegues, 2.000 réplicas, semilla 0 y k = 50: con el paquete bueno, cambiar uno solo de ellos no puede escribir el archivo oficial, ni siquiera llegar a entrenar.
+- `test_la_orden_del_protocolo_sin_parametros_pasa_la_puerta` — La contraparte: con el paquete bueno y sin más argumentos, los valores por defecto son los preregistrados y la puerta deja pasar. Se corta antes de entrenar.
+- `test_una_segunda_ejecucion_no_sobrescribe_sin_declararla` — Sobrescribir en silencio borraría la evidencia de la repetición: sin --repetir se para antes de entrenar, y con --repetir el archivo nuevo guarda la huella de los que sustituye.
+- `test_basta_una_zona_sin_tiempo_de_viaje_para_no_ejecutar` — Se midió que el filtro ORS conserva las siete zonas: si una se queda sin dato el supuesto dejó de valer.
 
 ## `tests/test_ml_coast.py`
 

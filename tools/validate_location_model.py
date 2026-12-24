@@ -13,8 +13,9 @@ mejor que algo trivial.
 El resultado agregado se guarda en docs/RESULTADO_ARBOL_CONTRA_RED.json solo cuando la ejecución es la del protocolo en
 lo que la herramienta puede comprobar: paquete de entrada verificado, con su contexto y los dos objetivos. Con cualquier
 otra entrada no se escribe nada, salvo que se pida con --salida a otro archivo. Para escribir ese archivo, también si su
-ruta se pide a mano, hacen falta además que el manifiesto declare rutas solo de ORS y que haya tiempos de viaje; si no se
-cumple algo de esto, la herramienta sale con error ANTES de entrenar.
+ruta se pide a mano, hacen falta además que el manifiesto declare rutas solo de ORS, tiempos de viaje en todas las zonas y
+los parámetros preregistrados; y si el archivo ya existe, --repetir. Si no se cumple algo de esto, la herramienta sale con
+error ANTES de entrenar.
 
 Además calcula la BRECHA DE OFERTA fuera de muestra (esperado − observado: cada celda se predice con un modelo que no
 vio su bloque) y la contrasta con Foursquare, una fuente independiente:
@@ -61,6 +62,8 @@ RESULTADO_POR_DEFECTO = ROOT / "docs" / "RESULTADO_ARBOL_CONTRA_RED.json"
 # Bonferroni sobre los candidatos (§3.N): 98,33 % con tres. El descriptivo del contexto no es candidato y va al 95 %.
 NIVEL_IC = 1 - 0.05 / len(models.CANDIDATOS)
 NIVEL_DESCRIPTIVO = 0.95
+# Parámetros preregistrados (§3.N): son los valores por defecto y los únicos con los que se escribe el resultado oficial.
+PARAMETROS_PROTOCOLO = {"repeats": 10, "folds": 5, "boot": 2000, "seed": 0, "k": 50}
 # Qué categorías de Foursquare se corresponden con cada objetivo de Overpass (contraste aproximado).
 FSQ_MAP = {"food_drink": ("restaurant",), "business": ("retail", "services")}
 
@@ -162,14 +165,16 @@ def zona_mas_cercana(fila, col) -> str:
     return min(LOCATIONS, key=lambda z: grid.haversine_m(LOCATIONS[z].latitude, LOCATIONS[z].longitude, lat, lon))
 
 
-def faltas_para_el_resultado_oficial(args, con_contexto: bool, zonas: pd.DataFrame) -> list:
+def faltas_para_el_resultado_oficial(args, con_contexto: bool, zonas: pd.DataFrame, destino: Path) -> list:
     """Qué impide escribir el resultado oficial (§3.N); lista vacía si nada.
 
-    Los tiempos de viaje se miran en los datos además de en el manifiesto: si no hay ninguno, `fit_predict` descarta la
-    accesibilidad por ser toda NaN y el modelo correría sin una variable preregistrada sin avisar."""
+    Los tiempos de viaje se miran en los datos además de en el manifiesto: sin ninguno, `fit_predict` descarta la
+    accesibilidad por ser toda NaN, sin avisar. Se exigen las siete zonas porque se midió que el filtro ORS las conserva
+    todas: si una falta, ese supuesto dejó de valer y hay que parar, no seguir con huecos."""
     es_paquete = inputs_bundle.is_bundle(args.db)
     manifiesto = inputs_bundle.read_manifest(args.db) if es_paquete else {}
-    condiciones = (
+    sin_tiempo = list(zonas.index[zonas["tiempo_viaje_prom"].isna()])
+    condiciones = [
         (es_paquete, "la entrada no es un paquete verificado"),
         (
             con_contexto and not args.contexto,
@@ -180,8 +185,17 @@ def faltas_para_el_resultado_oficial(args, con_contexto: bool, zonas: pd.DataFra
             manifiesto.get(inputs_bundle.CLAVE_FUENTE_RUTAS) == inputs_bundle.FUENTE_ORS,
             "el manifiesto no declara rutas solo de ORS (vuelve a exportar con tools/export_ml_inputs.py)",
         ),
-        (zonas["tiempo_viaje_prom"].notna().any(), "no hay ningún tiempo de viaje: la accesibilidad quedaría vacía"),
-    )
+        (not sin_tiempo, f"zonas sin tiempo de viaje: {', '.join(sin_tiempo)}"),
+        # Sobrescribir en silencio borraría la evidencia de que hubo una repetición, que §3.N obliga a declarar.
+        (
+            args.repetir or not destino.exists(),
+            "ya existe un resultado oficial: si hay que repetirlo, decláralo con --repetir",
+        ),
+    ]
+    condiciones += [
+        (getattr(args, nombre) == valor, f"el protocolo fija --{nombre} {valor}")
+        for nombre, valor in PARAMETROS_PROTOCOLO.items()
+    ]
     return [falta for cumple, falta in condiciones if not cumple]
 
 
@@ -212,6 +226,20 @@ def agregados(r: dict) -> dict:
     }
 
 
+def repeticiones_anteriores(destino: Path) -> list:
+    """Huellas de los resultados que este sustituye, para que la repetición quede declarada en el propio archivo y no
+    solo en el historial de git."""
+    if not destino.exists():
+        return []
+    huella = {"sha256": inputs_bundle.file_hash(destino), "ejecutado": None}
+    try:
+        previo = json.loads(destino.read_text(encoding="utf-8"))
+        huella["ejecutado"] = previo["procedencia"]["ejecutado"]
+        return previo.get("repeticiones_anteriores", []) + [huella]
+    except (ValueError, KeyError, TypeError):  # ilegible: se anota igualmente que había algo
+        return [huella]
+
+
 def guardar_resultado(destino: Path, args, con_contexto: bool, objetivos: dict) -> None:
     """Escribe el JSON de agregados con los sha256 de las entradas, que es lo que permite reproducirlo."""
     spec = importlib.util.spec_from_file_location("export_ml_inputs", ROOT / "tools" / "export_ml_inputs.py")
@@ -236,6 +264,7 @@ def guardar_resultado(destino: Path, args, con_contexto: bool, objetivos: dict) 
             "con_contexto": con_contexto,
             "contexto_de_directorio": bool(args.contexto),
         },
+        "repeticiones_anteriores": repeticiones_anteriores(destino),
         "objetivos": objetivos,
     }
     destino.parent.mkdir(parents=True, exist_ok=True)
@@ -344,11 +373,17 @@ def main(argv=None) -> int:
         help=f"ruta de la base o del paquete de entrada de " f"tools/export_ml_inputs.py (default: {DEFAULT_DB})",
     )
     ap.add_argument("--target", choices=TARGETS + ("all",), default="all")
-    ap.add_argument("--repeats", type=int, default=10, help="repeticiones de la validación espacial")
-    ap.add_argument("--folds", type=int, default=5)
-    ap.add_argument("--boot", type=int, default=2000, help="remuestreos del bootstrap de bloques")
-    ap.add_argument("--k", type=int, default=50, help="k de la precisión@k y del análisis de la brecha")
-    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument(
+        "--repeats", type=int, default=PARAMETROS_PROTOCOLO["repeats"], help="repeticiones de la validación espacial"
+    )
+    ap.add_argument("--folds", type=int, default=PARAMETROS_PROTOCOLO["folds"])
+    ap.add_argument(
+        "--boot", type=int, default=PARAMETROS_PROTOCOLO["boot"], help="remuestreos del bootstrap de bloques"
+    )
+    ap.add_argument(
+        "--k", type=int, default=PARAMETROS_PROTOCOLO["k"], help="k de la precisión@k y del análisis de la brecha"
+    )
+    ap.add_argument("--seed", type=int, default=PARAMETROS_PROTOCOLO["seed"])
     ap.add_argument(
         "--contexto",
         default=None,
@@ -358,8 +393,11 @@ def main(argv=None) -> int:
     ap.add_argument(
         "--salida",
         default=None,
-        help="archivo JSON de agregados (default: docs/RESULTADO_ARBOL_CONTRA_RED.json, solo con un paquete "
-        "verificado con su contexto y los dos objetivos)",
+        help="archivo JSON de agregados (default: docs/RESULTADO_ARBOL_CONTRA_RED.json, solo si la ejecución es la "
+        "del protocolo §3.N)",
+    )
+    ap.add_argument(
+        "--repetir", action="store_true", help="declara una repetición y permite sustituir el resultado oficial"
     )
     args = ap.parse_args(argv)
 
@@ -391,7 +429,7 @@ def main(argv=None) -> int:
         destino = RESULTADO_POR_DEFECTO if args.target == "all" else None
     # Las condiciones se exigen también si la ruta oficial se pide a mano: si no, una pasada parcial la pisaría.
     if destino and destino.resolve() == RESULTADO_POR_DEFECTO.resolve():
-        faltas = faltas_para_el_resultado_oficial(args, con_contexto, zonas)
+        faltas = faltas_para_el_resultado_oficial(args, con_contexto, zonas, destino)
         if faltas:
             print("No se ejecuta, esto no es la ejecución del protocolo:\n  " + "\n  ".join(faltas))
             print("Para una pasada de prueba, usa --salida con otro archivo.")
