@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**69 archivos · 1525 funciones de test · 1818 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**69 archivos · 1532 funciones de test · 1826 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -29,7 +29,7 @@
 | [`tests/test_config.py`](#teststest_configpy) | 4 | 4 |
 | [`tests/test_dashboards_executive_maps.py`](#teststest_dashboards_executive_mapspy) | 41 | 52+ |
 | [`tests/test_data_profile.py`](#teststest_data_profilepy) | 15 | 15 |
-| [`tests/test_database.py`](#teststest_databasepy) | 5 | 5 |
+| [`tests/test_database.py`](#teststest_databasepy) | 8 | 8 |
 | [`tests/test_database_windows.py`](#teststest_database_windowspy) | 12 | 12 |
 | [`tests/test_demographics.py`](#teststest_demographicspy) | 15 | 15 |
 | [`tests/test_download_osm_history.py`](#teststest_download_osm_historypy) | 128 | 170+ |
@@ -68,7 +68,7 @@
 | [`tests/test_query_measurements_polyline.py`](#teststest_query_measurements_polylinepy) | 8 | 8 |
 | [`tests/test_recommendation_dashboard.py`](#teststest_recommendation_dashboardpy) | 51 | 51 |
 | [`tests/test_recommendation_interpretacion_ui.py`](#teststest_recommendation_interpretacion_uipy) | 8 | 8 |
-| [`tests/test_recommendation_panorama_ui.py`](#teststest_recommendation_panorama_uipy) | 89 | 90+ |
+| [`tests/test_recommendation_panorama_ui.py`](#teststest_recommendation_panorama_uipy) | 93 | 95+ |
 | [`tests/test_sectores.py`](#teststest_sectorespy) | 17 | 21+ |
 | [`tests/test_streamlit_media_gzip.py`](#teststest_streamlit_media_gzippy) | 5 | 5+ |
 | [`tests/test_strip_panorama_gap.py`](#teststest_strip_panorama_gappy) | 16 | 16 |
@@ -676,6 +676,9 @@
 - `test_save_records_to_csv` — Verifica que se guardan registros en CSV.
 - `test_save_records_to_sqlite` — Verifica que se guardan registros en SQLite.
 - `test_query_measurements` — Verifica que se pueden consultar mediciones.
+- `test_las_estadisticas_de_todas_las_rutas_salen_solo_del_indice` — `get_all_routes_statistics` es casi todo el coste del puntaje por zona y la fila de `route_measurements` es ancha. Se exige el plan de la consulta REAL: un índice al que le falte una columna leída se usa igual, pero volviendo a la tabla fila a fila, que medido es más lento que no tenerlo. También debe aparecer en una base que ya existía.
+- `test_un_indice_con_el_mismo_nombre_y_menos_columnas_se_recrea` — Regresión de code-review: `CREATE INDEX IF NOT EXISTS` mira el nombre, no las columnas, y un índice de cuatro se quedaba para siempre; medido, es más lento que no tener índice. Uno ya correcto no se toca: reconstruirlo en cada arranque bloquearía al recolector.
+- `test_con_la_base_bloqueada_las_lecturas_siguen_aunque_no_se_cree_el_indice` — Regresión de code-review: si otro proceso retiene el candado de escritura al crear el índice, el `database is locked` salía de `init_sqlite` y tiraba la pantalla. Se lee sin índice, se avisa en el log y lo crea la siguiente apertura.
 
 ## `tests/test_database_windows.py`
 
@@ -1906,6 +1909,10 @@
 - `test_un_negocio_reconocido_dice_su_sector`
 - `test_los_plurales_se_entienden_en_la_pantalla` — El fallo de fondo que se arreglo: antes «varias farmacias» no se reconocia.
 - `test_los_controles_en_columnas_del_panorama_saltan_de_linea` — Regresión de la subida a Streamlit 1.69: sin `wrap=True`, los multiselect y el interruptor puestos en una columna se quedan en una fila (opciones escondidas y «Ver toda la isla» cortado en ventanas estrechas).
+- `test_mover_un_deslizador_no_vuelve_a_calcular_las_features` — Las features (rutas y POIs) son casi todo el coste y no dependen de los pesos: mover un deslizador debe cambiar el puntaje sin reconstruirlas, y los criterios ofrecidos y el puntaje deben compartir la misma copia. Con los pesos en la clave de caché cada movimiento las rehacía.
+- `test_una_ejecucion_de_la_pantalla_pide_las_features_una_sola_vez` — Regresión de code-review: los criterios, los controles y el puntaje consultaban la caché por separado. Con un TTL que venciera entre medias, se reconstruían a media pantalla y los deslizadores salían de otra copia que la tabla.
+- `test_puntuar_sobre_las_features_cacheadas_da_lo_mismo_que_recommend_for_category` ×2 — El cambio es de dónde se gasta el tiempo, no de resultado: celda a celda, la tabla de la pantalla es la de `recommend_for_category` con las mismas lentes y pesos, también cuando sale de la caché.
+- `test_sin_demografia_la_pantalla_sigue_dejando_el_aviso_en_el_log` — La pantalla ya no pasa por `recommend_for_category`, que era quien avisaba de que la demanda entra neutral para todas las zonas: el aviso tiene que salir igual desde donde ahora se construyen las features.
 
 ## `tests/test_sectores.py`
 

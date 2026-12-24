@@ -6,6 +6,7 @@ cada dimensión.
 """
 
 import html
+import logging
 import sys
 from pathlib import Path
 from typing import Optional
@@ -24,7 +25,7 @@ from src.location_scoring import (
     criterios_disponibles,
     filter_zones,
     pesos_por_defecto,
-    recommend_for_category,
+    score_zones,
     sensibilidad_de_pesos,
 )
 from src.locations import LOCATIONS
@@ -35,6 +36,8 @@ from src.sectores import SECTORES, nombre_sector, sector_de
 from streamlit_app.dashboards import panorama_section as ps
 from streamlit_app.dashboards.maps_dashboard import POI_CATEGORY_STYLE
 from streamlit_app.dashboards.panorama_section import render_panorama_section
+
+logger = logging.getLogger(__name__)
 
 _CACHE_TTL = 60
 # Solo para poder enseñar los controles ANTES de que haya un negocio escrito. Qué criterios hay depende de la
@@ -73,17 +76,24 @@ def _medianas_por_zona(categoria: str):
     return pv.zone_lens_medians(pv.compute_view(counts, DEFAULT_PROFILES[categoria], guardado, categoria))
 
 
-@st.cache_data(ttl=_CACHE_TTL, show_spinner="Calculando puntajes por zona...")
-def _cached_recommend(_db, categoria: str, pesos: tuple):
-    """Envuelve recommend_for_category() para que Streamlit lo cachee por categoría y pesos. Los pesos van como una
-    tupla de pares (clave, peso) y no como dict: un dict no sirve como parte de la clave de caché de forma confiable."""
-    return recommend_for_category(_db, categoria, weights=dict(pesos), medianas=_medianas_por_zona(categoria))
+@st.cache_data(ttl=_CACHE_TTL, show_spinner="Calculando los datos por zona...")
+def _features_por_zona(_db, categoria: str):
+    """Los criterios crudos por zona, cacheados SOLO por categoría.
+
+    Los pesos quedan fuera de la clave a propósito: no cambian ni una celda de esta tabla, y es donde está casi todo el
+    coste (rutas y POIs; el puntaje encima son milisegundos). Con los pesos en la clave, cada movimiento de un deslizador
+    la rehacía entera. `main` la pide UNA vez por ejecución y saca de esa copia los criterios que ofrece y el puntaje:
+    pidiéndola para cada cosa, el TTL podía vencer entre medias y puntuar una tabla distinta de la de los controles.
+    El aviso de demografía vacía es el de `recommend_for_category`, que la pantalla ya no usa."""
+    features = build_zone_features(_db, categoria, medianas=_medianas_por_zona(categoria))
+    if features["demanda"].isna().all():
+        logger.warning("Ninguna zona tiene demografía cargada — el score de demanda será neutral (0.5) para todas")
+    return features
 
 
-@st.cache_data(ttl=_CACHE_TTL, show_spinner=False)
-def _criterios(_db, categoria: str):
+def _criterios(db, categoria: str):
     """Los criterios que se pueden puntuar hoy para esta categoría. Sin `data/ml/` son los tres de la base."""
-    return criterios_disponibles(build_zone_features(_db, categoria, medianas=_medianas_por_zona(categoria)))
+    return criterios_disponibles(_features_por_zona(db, categoria))
 
 
 def etiqueta_categoria(categoria: str) -> str:
@@ -950,9 +960,9 @@ def main():
     destino_ajustes = st.container()
     buscar = st.button("🔍 Buscar mejor ubicación", type="primary")
 
-    def ajustes(cat: str):
+    def ajustes(criterios_ofrecidos):
         with destino_ajustes:
-            return render_weight_controls(_criterios(db, cat))
+            return render_weight_controls(criterios_ofrecidos)
 
     # Los resultados persisten al tocar los controles del panorama por celda (cada cambio vuelve a ejecutar la página y
     # `buscar` sería False): se recuerda el texto con que se buscó, y solo cambia al volver a pulsar el botón.
@@ -960,18 +970,18 @@ def main():
         if not texto or not texto.strip():
             st.session_state.pop("reco_texto", None)
             st.warning("Escribe una descripción del negocio primero.")
-            ajustes(CATEGORIA_INICIAL)
+            ajustes(_criterios(db, CATEGORIA_INICIAL))
             return
         st.session_state["reco_texto"] = texto.strip()
     texto = st.session_state.get("reco_texto")
     if not texto:
-        ajustes(CATEGORIA_INICIAL)
+        ajustes(_criterios(db, CATEGORIA_INICIAL))
         return
 
     interpretacion = interpretar(texto, get_text_model())
     if interpretacion.fuera is not None:
         render_fuera_de_alcance(texto, interpretacion.fuera)
-        ajustes(CATEGORIA_INICIAL)
+        ajustes(_criterios(db, CATEGORIA_INICIAL))
         return
     if interpretacion.categoria is None:
         st.error(
@@ -981,15 +991,16 @@ def main():
         st.info(
             "Prueba con palabras más concretas: restaurante, farmacia, gimnasio, escuela, centro comercial, tienda de ropa..."
         )
-        ajustes(CATEGORIA_INICIAL)
+        ajustes(_criterios(db, CATEGORIA_INICIAL))
         return
 
     categoria = render_interpretacion(texto, interpretacion)
-    criterios = _criterios(db, categoria)
-    weights = ajustes(categoria)
+    features = _features_por_zona(db, categoria)
+    criterios = criterios_disponibles(features)
+    weights = ajustes(criterios)
     # Se puntúan SIEMPRE las 7 zonas y después se filtran: así el puntaje de cada una sigue midiendo su posición entre
     # todas, y elegir zonas solo quita filas en vez de cambiar las notas de las que quedan.
-    todas = _cached_recommend(db, categoria, tuple(sorted(weights.items())))
+    todas = score_zones(features, dict(sorted(weights.items())))  # ordenados: fijan el orden de las columnas
     out = filter_zones(todas, zonas)
     if out.empty:
         # Hoy no se alcanza (el filtro solo ofrece las zonas conocidas y, si se vacía, vuelve a todas), pero leer la

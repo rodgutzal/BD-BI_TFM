@@ -14,7 +14,9 @@ from streamlit.testing.v1 import AppTest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from src import location_scoring as ls  # noqa: E402
 from src.database import RouteDatabase  # noqa: E402
+from src.location_scoring import recommend_for_category  # noqa: E402
 from src.locations import LOCATIONS  # noqa: E402
 from src.ml import business_profiles as bp  # noqa: E402
 from streamlit_app.dashboards import recommendation_dashboard as rd  # noqa: E402
@@ -1254,7 +1256,7 @@ def test_el_resumen_dice_cuantos_factores_muestra_de_los_que_hay(pagina):
     db = rd.get_database()  # el de la pantalla: la fixture lo inyecta
     criterios = rd._criterios(db, "food_drink")
     pesos = rd.normalize_weights({c.clave: c.peso_defecto for c in criterios}, criterios)
-    out = rd._cached_recommend(db, "food_drink", tuple(sorted(pesos.items())))
+    out = rd.score_zones(rd._features_por_zona(db, "food_drink"), dict(sorted(pesos.items())))
     resumen = rd.build_summary(out, criterios, zona=out.index[0])
     con_dato = [f for f in resumen["factores"] if not f["sin_dato"]]
     esperados = min(len(con_dato), rd.FACTORES_RESUMEN)
@@ -1330,3 +1332,80 @@ def test_los_controles_en_columnas_del_panorama_saltan_de_linea(pagina):
     en_columnas += [w for w in pagina.toggle if w.label == "Ver toda la isla"]
     assert len(en_columnas) == 3
     assert all(w.proto.HasField("wrap") and w.proto.wrap for w in en_columnas), [w.label for w in en_columnas]
+
+
+# ---- las features se cachean por categoría, no por pesos ----------------------------------------------------------
+def _contar_features(monkeypatch):
+    """Anota cada construcción de features, la pida la pantalla o `recommend_for_category` por dentro, y delega en la
+    función real. Hay que espiar los dos nombres: con solo el de la pantalla, un recálculo por dentro no se vería."""
+    llamadas = []
+    original = ls.build_zone_features
+
+    def espia(db, categoria, *args, **kwargs):
+        llamadas.append(categoria)
+        return original(db, categoria, *args, **kwargs)
+
+    monkeypatch.setattr(ls, "build_zone_features", espia)
+    monkeypatch.setattr(rd, "build_zone_features", espia)
+    return llamadas
+
+
+def test_mover_un_deslizador_no_vuelve_a_calcular_las_features(pagina, monkeypatch):
+    """Las features (rutas y POIs) son casi todo el coste y no dependen de los pesos: mover un deslizador debe cambiar
+    el puntaje sin reconstruirlas, y los criterios ofrecidos y el puntaje deben compartir la misma copia. Con los pesos
+    en la clave de caché cada movimiento las rehacía."""
+    llamadas = _contar_features(monkeypatch)
+    pagina.run()
+    pagina.text_input[0].set_value("un restaurante")
+    next(b for b in pagina.button if "Buscar" in b.label).click().run()
+    antes = next(m for m in pagina.metric if "Zona recomendada" in m.label).delta
+    assert llamadas == ["food_drink"]  # una sola para los controles y el puntaje
+
+    for i, deslizador in enumerate(pagina.slider):
+        if deslizador.label == "Población (censo)":
+            pagina.slider[i].set_value(deslizador.max).run()
+            break
+    assert not pagina.exception, [e.value for e in pagina.exception]
+    assert next(m for m in pagina.metric if "Zona recomendada" in m.label).delta != antes  # los pesos sí llegaron
+    assert llamadas == ["food_drink"]
+
+
+def test_una_ejecucion_de_la_pantalla_pide_las_features_una_sola_vez(pagina, monkeypatch):
+    """Regresión de code-review: los criterios, los controles y el puntaje consultaban la caché por separado. Con un TTL
+    que venciera entre medias, se reconstruían a media pantalla y los deslizadores salían de otra copia que la tabla."""
+    consultas = []
+    original = rd._features_por_zona
+
+    def espia(db, categoria):
+        consultas.append(categoria)
+        return original(db, categoria)
+
+    monkeypatch.setattr(rd, "_features_por_zona", espia)
+    pagina.run()
+    pagina.text_input[0].set_value("un restaurante")
+    consultas.clear()
+    next(b for b in pagina.button if "Buscar" in b.label).click().run()
+    assert not pagina.exception, [e.value for e in pagina.exception]
+    assert consultas == ["food_drink"]
+
+
+@pytest.mark.parametrize("categoria", ["food_drink", "hospital"])
+def test_puntuar_sobre_las_features_cacheadas_da_lo_mismo_que_recommend_for_category(pagina, categoria):
+    """El cambio es de dónde se gasta el tiempo, no de resultado: celda a celda, la tabla de la pantalla es la de
+    `recommend_for_category` con las mismas lentes y pesos, también cuando sale de la caché."""
+    db = rd.get_database()
+    criterios = rd._criterios(db, categoria)
+    for factor in (1, 3):
+        crudos = {c.clave: c.peso_defecto * (factor if c.clave == "demanda" else 1) for c in criterios}
+        pesos = tuple(sorted(rd.normalize_weights(crudos, criterios).items()))
+        esperado = recommend_for_category(db, categoria, weights=dict(pesos), medianas=rd._medianas_por_zona(categoria))
+        obtenido = rd.score_zones(rd._features_por_zona(db, categoria), dict(pesos))
+        pd.testing.assert_frame_equal(obtenido, esperado, check_exact=True)
+
+
+def test_sin_demografia_la_pantalla_sigue_dejando_el_aviso_en_el_log(tmp_path, caplog):
+    """La pantalla ya no pasa por `recommend_for_category`, que era quien avisaba de que la demanda entra neutral para
+    todas las zonas: el aviso tiene que salir igual desde donde ahora se construyen las features."""
+    db = RouteDatabase(tmp_path / "t.csv", tmp_path / "t.db")
+    rd._features_por_zona(db, "food_drink")
+    assert "Ninguna zona tiene demografía cargada" in caplog.text
