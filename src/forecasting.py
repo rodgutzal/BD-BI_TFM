@@ -65,8 +65,10 @@ def profile_forecast(series: pd.Series, horizon_index: pd.DatetimeIndex) -> pd.S
 def fit_sarima(series: pd.Series, max_gap_hours: int = 3):
     """Ajusta el SARIMA sobre `series` (0-1, con NaN) y devuelve el resultado de statsmodels.
 
-    Solo se interpolan huecos de hasta `max_gap_hours` horas seguidas; los demás siguen siendo NaN y el
-    modelo de espacio de estados los trata como datos faltantes (no se rellenan).
+    Antes de ajustar se rellenan las primeras `max_gap_hours` horas de CADA hueco, sea corto o largo
+    (`interpolate(limit=max_gap_hours)`): en línea recta hasta el siguiente dato o, si el hueco cierra la
+    serie, repitiendo el último. El resto del hueco sigue siendo NaN, igual que las horas anteriores al primer
+    dato, y el modelo de espacio de estados lo trata como datos faltantes.
 
     La optimización (lo que gasta memoria) se hace con low_memory=True: mismo pronóstico y ~la mitad de
     memoria (~405 MB en vez de ~870 MB). PERO low_memory=True deja el intervalo de confianza del pronóstico

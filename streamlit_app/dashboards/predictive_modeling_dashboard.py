@@ -486,6 +486,95 @@ def _texto_arbol(n_arboles: int, max_depth_rf, info: dict, max_depth_view: int) 
     )
 
 
+def _texto_roc(n_test: int, auc_rf: float, auc_logit: float) -> str:
+    """Pie de la ROC: los AUC del test y, después, cómo se lee la curva y qué sería un fallo.
+
+    Las cifras solas no decían qué mide la curva, y sin la referencia del azar (0,5) un lector no sabe desde
+    dónde un AUC es malo.
+    """
+    return (
+        f"AUC en el test ({n_test:,} filas, sin validación cruzada): "
+        f"Random Forest **{_formatear_auc(auc_rf)}** · Regresión logística **{_formatear_auc(auc_logit)}**.\n\n"
+        "**Cómo se lee:** la curva enfrenta los verdaderos positivos (demoras detectadas) con los falsos positivos "
+        "(falsas alarmas) al mover el umbral de decisión; cuanto más arriba a la izquierda, mejor. La diagonal es el "
+        "azar (AUC 0,5): una curva pegada a ella (AUC ≈ 0,5) sería un mal modelo."
+    )
+
+
+def _texto_importancia_rf(importances: pd.Series, n_dibujadas: int) -> str:
+    """Pie de las importancias del Random Forest (reducción media de impureza, `feature_importances_`).
+
+    Se avisa del sesgo de la medida porque una barra larga invita a leer causa: este proyecto ya interpretó un
+    efecto de la temperatura que era confusión por la ruta (`tools/analyze_weather_effect.py`).
+    """
+    return (
+        "**Qué mide:** cuánto reduce de media cada columna la impureza (Gini) en los cortes del bosque, sobre el "
+        f"entrenamiento. Se dibujan {n_dibujadas} de {len(importances)} columnas, que suman 1; la primera, "
+        f"`{importances.idxmax()}`, se lleva el {importances.max():.1%}. **No es un efecto causal** (aquí un «efecto» "
+        "de la temperatura resultó ser confusión por la ruta). Cada categórica se reparte en una columna por nivel "
+        "(`get_dummies`): sumadas, las de muchos niveles atraen importancia por construcción. Mala señal: que mande "
+        "algo que no se sabría antes de viajar."
+    )
+
+
+def _texto_confusion(cm: np.ndarray) -> str:
+    """Pie de la matriz de confusión (filas = real, columnas = predicho, clase 1 = «Alta demora»).
+
+    Se dice el umbral porque es fijo (0,5) mientras la ROC de arriba los recorre todos: sin decirlo, la matriz
+    parece contradecir al AUC.
+    """
+    (tn, fp), (fn, tp) = cm
+    texto = (
+        f"La diagonal son los aciertos ({tn:,} normales y {tp:,} demoras detectadas); fuera quedan {fp:,} falsas "
+        f"alarmas (arriba a la derecha) y {fn:,} demoras no detectadas (abajo a la izquierda), todo en filas del test. "
+        "Usa el **umbral fijo de 0,5** sobre la probabilidad, no los umbrales que recorre la ROC. Sería malo ver mucho "
+        "fuera de la diagonal, o una columna entera a cero: el modelo nunca predice esa clase."
+    )
+    for clase, total in zip(CLASES_ARBOL, (tn + fn, fp + tp)):
+        if total == 0:
+            texto += f" **Aquí ocurre:** nunca predice «{clase}»."
+    return texto
+
+
+def _corredores_principales(importances: pd.Series, d: pd.DataFrame, n: int = 2) -> list[str]:
+    """Las columnas de `origin`/`destination` más importantes, como ejemplos de identidad del corredor.
+
+    Los nombres se derivan de los valores que toman esas dos columnas (como los forma `get_dummies`). Filtrar por el
+    prefijo `origin_`/`destination_` colaba la temperatura, la humedad y el grupo de clima de cada extremo, que no
+    identifican a ningún corredor.
+    """
+    dummies = {f"{col}_{valor}" for col in ("origin", "destination") for valor in d[col].dropna().unique()}
+    return [c for c in importances.sort_values(ascending=False).index if c in dummies][:n]
+
+
+# «Casi perfecto» = menos de 1 de cada 100 pares (demora, no demora) del test mal ordenado.
+AUC_CASI_PERFECTO = 0.99
+
+
+def _texto_aviso_auc(auc_rf: float, rutas: list[str]) -> str:
+    """Aviso de por qué el AUC del panel no debe leerse como capacidad de anticipar congestión.
+
+    «Casi perfecto» solo se dice si lo es: se mira el AUC en el test del Random Forest, porque es el modelo del que
+    salen las importancias de al lado (y los ejemplos) y porque el test es posterior en el tiempo; el de la validación
+    cruzada mide dentro del entrenamiento y el de la logística es la línea base. El fondo del aviso no depende de la
+    cifra: el bloque 5 confirmó que la etiqueta, al salir de un umbral de 20 min, es en buena medida un proxy de la
+    longitud del trayecto.
+    """
+    ejemplos = f"(p. ej. {', '.join(rutas)})"
+    proxy = "Con ese umbral, «Alta demora» es en buena medida un proxy de la longitud del trayecto, más que una señal de congestión."
+    if auc_rf >= AUC_CASI_PERFECTO:
+        return (
+            f"⚠️ El AUC casi perfecto del Random Forest ({_formatear_auc(auc_rf)} en el test) refleja que varios "
+            "corredores caen sistemáticamente en un solo lado del umbral de 20 min (ver EDA del .Rmd): la identidad "
+            f"del corredor {ejemplos} ya es muy informativa por sí sola. {proxy}"
+        )
+    return (
+        f"⚠️ No leas el AUC del Random Forest ({_formatear_auc(auc_rf)} en el test) como capacidad de anticipar "
+        f"congestión: la etiqueta sale de un umbral de 20 min y la identidad del corredor {ejemplos} ya informa sobre "
+        f"ella por sí sola. {proxy}"
+    )
+
+
 def _png_arbol(fig) -> bytes:
     """PNG del árbol (dpi 200, recorte al contenido), a tamaño natural.
 
@@ -546,16 +635,14 @@ def render_classification(d: pd.DataFrame) -> None:
     with col_roc:
         fig = _figura_roc(y_test, [("Random Forest", res["prob_rf"]), ("Regresión logística", res["prob_logit"])])
         st.plotly_chart(fig, width="stretch")
-        st.caption(
-            f"AUC en el test ({res['n_test']:,} filas, sin validación cruzada): "
-            f"Random Forest **{_formatear_auc(m_rf['AUC'])}** · Regresión logística **{_formatear_auc(m_logit['AUC'])}**."
-        )
+        st.caption(_texto_roc(res["n_test"], m_rf["AUC"], m_logit["AUC"]))
 
     with col_imp:
         top = res["importances"].head(12).sort_values()
         fig = go.Figure(go.Bar(x=top.values, y=top.index, orientation="h", marker_color="#2c7fb8"))
         fig.update_layout(title="Importancia de variables — Random Forest", template="plotly_dark", height=420)
         st.plotly_chart(fig, width="stretch")
+        st.caption(_texto_importancia_rf(res["importances"], len(top)))
 
     with st.expander("Matriz de confusión — Random Forest"):
         pred_rf = (res["prob_rf"] >= 0.5).astype(int)
@@ -566,14 +653,11 @@ def render_classification(d: pd.DataFrame) -> None:
             columns=["Pred: Movilidad normal", "Pred: Alta demora"],
         )
         st.dataframe(cm_df, width="stretch")
+        st.caption(_texto_confusion(cm))
 
-    top_routes = res["importances"][res["importances"].index.str.startswith(("origin_", "destination_"))].head(3)
-    if not top_routes.empty:
-        st.caption(
-            "⚠️ El AUC casi perfecto refleja que varios corredores caen sistemáticamente en un "
-            "solo lado del umbral de 20 min (ver EDA del .Rmd): la identidad del corredor "
-            f"(p. ej. {', '.join(top_routes.index[:2])}) ya es muy informativa por sí sola."
-        )
+    rutas = _corredores_principales(res["importances"], d)
+    if rutas:
+        st.caption(_texto_aviso_auc(m_rf["AUC"], rutas))
 
     with st.expander("🌳 Expresión gráfica del Random Forest (árbol de ejemplo)"):
         max_depth_view = st.slider(
@@ -649,6 +733,56 @@ def _fit_regression(d: pd.DataFrame):
     }
 
 
+def _texto_regresion(lineal: dict, gbr: dict) -> str:
+    """Explica RMSE, MAE y R² en sus unidades y compara el Gradient Boosting con la línea base.
+
+    La referencia de 1,25 es el cociente RMSE/MAE de unos errores normales (√(π/2)): se usa en vez de un umbral
+    inventado para decir cuándo el RMSE «es mucho mayor» que el MAE.
+    """
+    cociente = f"{gbr['RMSE'] / gbr['MAE']:.2f} veces" if gbr["MAE"] > 0 else "no definido (MAE 0)"
+    antes, despues = f"{lineal['MAE']:.2f}", f"{gbr['MAE']:.2f}"
+    if antes == despues:
+        cambio = f"deja el MAE igual ({despues} min)"
+    else:
+        verbo = "baja" if gbr["MAE"] < lineal["MAE"] else "**empeora**: sube"
+        cambio = f"{verbo} el MAE de {antes} a {despues} min"
+    texto = (
+        "**En minutos:** MAE es el error medio; RMSE pesa más los errores grandes (con errores normales rondaría 1,25 "
+        f"veces el MAE; en el Gradient Boosting es {cociente}: mucho más delata unos pocos muy malos). R² es la "
+        "fracción de la varianza explicada; **negativo = peor que predecir siempre la media** del test.\n\n"
+        f"Frente a la línea base lineal, el Gradient Boosting {cambio}, con R² {gbr['R2']:.3f} frente a "
+        f"{lineal['R2']:.3f}."
+    )
+    for nombre, m in (("la regresión lineal", lineal), ("el Gradient Boosting", gbr)):
+        if m["R2"] < 0:
+            texto += f" **Aquí {nombre} tiene R² negativo.**"
+    return texto
+
+
+def _texto_real_vs_predicho() -> str:
+    """Cómo leer la nube: lo que delata un mal ajuste es su forma, no cuánto se dispersa."""
+    return (
+        "Cada punto es una medición del test; la línea roja discontinua es la predicción perfecta. Más que la "
+        "dispersión, mira la **forma**: un abanico que se abre (el error crece con la duración), una curva (falta un "
+        "término no lineal) o una nube horizontal (predice la media pase lo que pase) son malos resultados."
+    )
+
+
+def _texto_importancia_gbr(importances: pd.Series, n_dibujadas: int) -> str:
+    """Pie de las importancias del Gradient Boosting.
+
+    `feature_importances_` aquí es la reducción del error cuadrático en los cortes, promediada sobre los árboles
+    (no la Gini del clasificador, y tampoco una permutación sobre el test).
+    """
+    return (
+        "**Qué mide:** cuánto reduce cada columna el error cuadrático en los cortes, promediado entre los árboles, "
+        f"sobre el entrenamiento. Se dibujan {n_dibujadas} de {len(importances)} columnas, que suman 1; la primera, "
+        f"`{importances.idxmax()}`, se lleva el {importances.max():.1%}. **No es un efecto causal** ni dice si la "
+        "variable alarga o acorta el viaje; las categóricas se reparten por niveles (`get_dummies`) y con muchos "
+        "atraen importancia por construcción. Mala señal: que mande algo que no se sabría antes de viajar."
+    )
+
+
 def render_regression(d: pd.DataFrame) -> None:
     st.subheader("⏱️ Regresión: `travel_time_min`")
     st.caption("`mobility_level` se excluye de los predictores (es función determinista del propio target).")
@@ -664,6 +798,8 @@ def render_regression(d: pd.DataFrame) -> None:
         st.markdown("**Gradient Boosting**")
         m = res["metrics_gbr"]
         st.write(f"RMSE: `{m['RMSE']:.2f}` · MAE: `{m['MAE']:.2f}` · R²: `{m['R2']:.3f}`")
+
+    st.caption(_texto_regresion(res["metrics_lm"], res["metrics_gbr"]))
 
     col_scatter, col_imp = st.columns(2)
 
@@ -687,12 +823,14 @@ def render_regression(d: pd.DataFrame) -> None:
             height=420,
         )
         st.plotly_chart(fig, width="stretch")
+        st.caption(_texto_real_vs_predicho())
 
     with col_imp:
         top = res["importances"].head(12).sort_values()
         fig = go.Figure(go.Bar(x=top.values, y=top.index, orientation="h", marker_color="#d95f02"))
         fig.update_layout(title="Importancia de variables — Gradient Boosting", template="plotly_dark", height=420)
         st.plotly_chart(fig, width="stretch")
+        st.caption(_texto_importancia_gbr(res["importances"], len(top)))
 
 
 # --------------------------------------------------------------------------
@@ -700,8 +838,12 @@ def render_regression(d: pd.DataFrame) -> None:
 # --------------------------------------------------------------------------
 
 
+# Horas seguidas de un hueco que se interpolan (para el ajuste y para la línea dibujada).
+MAX_HUECO_HORAS = 3
+
+
 @st.cache_resource(show_spinner="Ajustando el modelo de series temporales...", **_CACHE_MODELO)
-def _fit_temporal(d: pd.DataFrame, max_gap_hours: int = 3):
+def _fit_temporal(d: pd.DataFrame, max_gap_hours: int = MAX_HUECO_HORAS):
     s = forecasting.hourly_share(
         d.assign(alta=(d["mobility_level"] == "Alta demora").astype(int)).set_index("timestamp")["alta"]
     )
@@ -723,8 +865,15 @@ def _fit_temporal(d: pd.DataFrame, max_gap_hours: int = 3):
     # src/forecasting.py, que también usa tools/validate_forecast.py: lo que se valida es lo que se muestra.
     fc = forecasting.forecast_sarima(s_block, steps=forecasting.HORIZON, max_gap_hours=max_gap_hours)
 
+    # La misma interpolación que aplica `forecasting.fit_sarima` antes de ajustar. Las horas observadas se cuentan
+    # ANTES: contarlas sobre la serie interpolada daba por medidas horas que no lo están.
+    dibujada = s_block.interpolate(limit=max_gap_hours)
+    observadas = int(s_block.notna().sum())
+
     return {
-        "series": s_block.interpolate(limit=max_gap_hours),
+        "series": dibujada,
+        "observed_hours": observadas,
+        "interpolated_hours": int(dibujada.notna().sum()) - observadas,
         "order": forecasting.ORDER,
         "seasonal_order": forecasting.SEASONAL_ORDER,
         "forecast_mean": fc["mean"],
@@ -737,11 +886,56 @@ def _fit_temporal(d: pd.DataFrame, max_gap_hours: int = 3):
     }
 
 
+def _horas_de_historia(media: pd.Series) -> int:
+    """Historia que acompaña al pronóstico en la vista inicial: lo que se pronostica más un ciclo estacional.
+
+    Con la serie entera a la vista las horas pronosticadas quedaban en unos pocos píxeles del borde derecho (medido
+    en el navegador) y no se podía comparar el SARIMA con la media horaria ni juzgar la banda.
+    """
+    return len(media) + forecasting.SEASONAL_PERIOD
+
+
+def _texto_forecast(media: pd.Series, intervalo: pd.DataFrame, referencia: pd.Series) -> str:
+    """Cómo leer la gráfica del pronóstico: el eje, la banda y la línea base.
+
+    Las tres series vienen en fracción (0-1) y el eje las rotula en %; el ancho y la separación se dan en puntos
+    porcentuales. El 80% es el
+    `alpha=0.2` por defecto de `forecasting.forecast_sarima`, el mismo que rotula la leyenda. No repite los pies ni
+    la nota de validación que la pantalla ya muestra.
+    """
+    ancho = 100 * float((intervalo.iloc[:, 1] - intervalo.iloc[:, 0]).mean())
+    separacion = 100 * float((media - referencia).abs().mean())
+    return (
+        "**Cómo leer la gráfica:** el eje es el porcentaje de mediciones en «Alta demora» de cada hora. La "
+        f"banda es el intervalo de predicción al 80% del SARIMA (de media, {ancho:.1f} puntos porcentuales de ancho): "
+        "cuanto más ancha, menos dice el pronóstico. La «media por hora del día» es la línea base a batir: si el "
+        f"SARIMA va pegado a ella (aquí se separan {separacion:.1f} puntos de media), no ha encontrado estructura que "
+        f"la media horaria no tuviera. La vista arranca en el pronóstico y las {_horas_de_historia(media)} h "
+        "anteriores; con «Autoscale», en la barra de la gráfica, se ve toda la serie."
+    )
+
+
+def _texto_huecos(n_total: int, n_observadas: int, n_interpoladas: int, max_hueco: int) -> str:
+    """Cuántas horas están medidas y qué se hace con las demás.
+
+    `interpolate(limit=n)` rellena hasta n horas de CADA hueco, también las primeras de uno más largo, y lo hacen
+    igual la línea dibujada y `forecasting.fit_sarima`: por eso no se dice que solo se rellenan los huecos cortos ni
+    que el modelo no recibe ninguna hora rellenada.
+    """
+    return (
+        f"Modelado sobre {n_total:,} horas de calendario, de las cuales {n_observadas:,} tienen mediciones "
+        f"({n_observadas / n_total:.0%}). De cada hueco de la recolección se interpolan en línea recta hasta "
+        f"{max_hueco} horas seguidas ({n_interpoladas:,} horas en total), tanto en la línea azul como en la serie que "
+        "recibe el modelo; el resto queda como datos faltantes."
+    )
+
+
 def render_temporal(d: pd.DataFrame) -> None:
     st.subheader("📈 Forecasting horario de congestión (extensión)")
     st.caption(
         "Serie horaria de % 'Alta demora'. Se ajusta un SARIMA con diferenciación estacional de 24 h sobre toda "
-        "la serie: las horas sin dato (equipo apagado) no se rellenan, el modelo las trata como datos faltantes."
+        f"la serie: de cada hueco (equipo apagado) solo se interpolan hasta {MAX_HUECO_HORAS} horas; el resto el "
+        "modelo lo trata como datos faltantes."
     )
 
     res = _fit_temporal(d)
@@ -749,7 +943,11 @@ def render_temporal(d: pd.DataFrame) -> None:
     fig = go.Figure()
     fig.add_trace(
         go.Scatter(
-            x=res["series"].index, y=res["series"].values, mode="lines", name="Observado", line=dict(color="#2c7fb8")
+            x=res["series"].index,
+            y=res["series"].values,
+            mode="lines",
+            name="Observado (con interpolación)",
+            line=dict(color="#2c7fb8"),
         )
     )
     fig.add_trace(
@@ -785,21 +983,24 @@ def render_temporal(d: pd.DataFrame) -> None:
     fig.update_layout(
         title=f"SARIMA{(p, dd, q)}x{res['seasonal_order']} — pronóstico a 24 h frente a la referencia",
         xaxis_title=None,
+        # Solo el rango inicial: las trazas llevan la serie completa.
+        xaxis_range=[
+            res["forecast_mean"].index[0] - pd.Timedelta(hours=_horas_de_historia(res["forecast_mean"])),
+            res["forecast_mean"].index[-1],
+        ],
         yaxis_title="% Alta demora",
+        yaxis_tickformat="~%",  # las series van de 0 a 1; `~` evita marcas repetidas si el rango es estrecho
+        yaxis_hoverformat=".1%",
         template="plotly_dark",
         height=450,
     )
     st.plotly_chart(fig, width="stretch")
-    n_total = len(res["series"])
-    n_con_dato = int(res["series"].notna().sum())
+    st.caption(_texto_forecast(res["forecast_mean"], res["forecast_ci"], res["baseline"]))
     iteraciones = res["iterations"]
     estado = "convergió" if res["converged"] else "**NO convergió**"
     detalle = f" en {iteraciones} iteraciones" if iteraciones else ""
-    st.caption(
-        f"Modelado sobre {n_total:,} horas de calendario, de las cuales {n_con_dato:,} tienen dato "
-        f"({n_con_dato / n_total:.0%}); el resto son huecos de la recolección que el modelo trata como datos "
-        f"faltantes, sin rellenarlos. El ajuste {estado}{detalle}."
-    )
+    huecos = _texto_huecos(len(res["series"]), res["observed_hours"], res["interpolated_hours"], MAX_HUECO_HORAS)
+    st.caption(f"{huecos} El ajuste {estado}{detalle}.")
     if not res["converged"]:
         st.warning("El optimizador no convergió en este ajuste: tómese el pronóstico como orientativo.")
     st.info(forecasting.VALIDATION_NOTE)
@@ -989,6 +1190,57 @@ def _texto_silueta(siluetas: dict[int, float], k: int) -> str:
     )
 
 
+def _texto_codo(wss: list[float], k: int) -> str:
+    """Pie del codo: qué es la inercia, por qué su mínimo no sirve y cuánto baja en el k elegido.
+
+    El codo no se calcula (es un juicio visual), así que no se afirma qué k señala ni si discrepa de la silueta:
+    para eso está `_texto_silueta`, que compara el k elegido.
+    """
+    texto = (
+        "WSS (inercia) es la suma de distancias al cuadrado de cada corredor al centro de su grupo, en variables "
+        "estandarizadas. **Siempre baja** al añadir grupos: se busca dónde deja de compensar, y es un juicio, no un "
+        "criterio; una bajada casi recta, sin codo, sería mala señal (no hay grupos claros)."
+    )
+    if 2 <= k <= len(wss) and wss[k - 2] > 0:
+        texto += f" De k={k - 1} a k={k} baja un {1 - wss[k - 1] / wss[k - 2]:.0%}"
+        if k < len(wss) and wss[k - 1] > 0:
+            texto += f"; de {k} a {k + 1}, un {1 - wss[k] / wss[k - 1]:.0%}"
+        texto += "."
+    return texto + " Contrástalo con la silueta (texto bajo las dos gráficas)."
+
+
+def _texto_cargas() -> str:
+    """Pie de la tabla de cargas; el signo de una componente es arbitrario y es lo que más se malinterpreta."""
+    return (
+        "Una **carga** es el peso de cada variable estandarizada en la componente: cuanto más lejos de 0, más mueve el "
+        f"eje (desde ±{CARGA_RELEVANTE} se nombra en las frases de arriba). **El signo de una componente es "
+        "arbitrario**: valen los signos relativos dentro de la columna (iguales van juntas, opuestos se contraponen). "
+        "El error sería leer «+» como «alto» o «bueno»."
+    )
+
+
+def _texto_medias_reales(tamanos: pd.Series) -> str:
+    """Pie de las medias por grupo: arriba el perfil va en z y aquí en unidades, y sin decirlo confunde."""
+    texto = (
+        "Las mismas cuatro variables del gráfico z, ahora **en unidades reales** (km, min, km/h y % de mediciones en "
+        "alta demora). Cada fila promedia los corredores del grupo, contando cada corredor una vez; `corredores` es "
+        "cuántos son."
+    )
+    solos = int((tamanos == 1).sum())
+    if solos:
+        texto += f" Ojo: {solos} grupo(s) con un solo corredor, cuya «media» es ese corredor, no un patrón."
+    return texto
+
+
+def _texto_tabla_corredores(n_corredores: int) -> str:
+    """Pie de la tabla de corredores: los nombres de columna son los internos y no llevan unidades."""
+    return (
+        f"Los {n_corredores} corredores ordenados por grupo, sin estandarizar: `distancia_media` en km, "
+        "`duracion_media` en minutos, `velocidad_media` en km/h, `pct_alta_demora` en % de sus mediciones y `n` es "
+        "cuántas mediciones tiene (con pocas, sus medias son frágiles)."
+    )
+
+
 def _color_cluster(c: str) -> str:
     return PALETA_CLUSTER[int(c) % len(PALETA_CLUSTER)]
 
@@ -996,7 +1248,18 @@ def _color_cluster(c: str) -> str:
 def render_clustering(d: pd.DataFrame) -> None:
     st.subheader("🧭 Clustering de corredores urbanos")
 
-    k = st.slider("Número de clusters (k)", 2, 6, 3, key="pm_cluster_k")
+    k = st.slider(
+        "Número de clusters (k)",
+        2,
+        6,
+        3,
+        key="pm_cluster_k",
+        help=(
+            "En cuántos grupos reparte k-means los corredores. Al cambiarlo cambian las etiquetas, los colores, los "
+            "perfiles y las tablas; las curvas del codo y la silueta y la posición de los puntos no (solo se mueve la "
+            "línea naranja)."
+        ),
+    )
     res = _fit_clustering(d, k)
     agg = res["agg"]
     if res["motivo"]:
@@ -1013,6 +1276,7 @@ def render_clustering(d: pd.DataFrame) -> None:
             title="Método del codo", xaxis_title="k", yaxis_title="WSS", template="plotly_dark", height=340
         )
         st.plotly_chart(fig, width="stretch")
+        st.caption(_texto_codo(res["wss"], k))
     with col_sil:
         if res["siluetas"]:
             fig = go.Figure(go.Scatter(x=list(res["siluetas"]), y=list(res["siluetas"].values()), mode="lines+markers"))
@@ -1064,6 +1328,7 @@ def render_clustering(d: pd.DataFrame) -> None:
         for nombre, v in zip(["PC1", "PC2"], var):
             st.markdown("- " + _interpretar_componente(nombre, res["cargas"][nombre], float(v)))
         st.dataframe(res["cargas"].rename(index=CLUSTER_ETIQUETAS).style.format("{:+.3f}"), width="stretch")
+        st.caption(_texto_cargas())
 
     if not res["agrupado"]:
         return
@@ -1126,6 +1391,7 @@ def render_clustering(d: pd.DataFrame) -> None:
         ),
         width="stretch",
     )
+    st.caption(_texto_medias_reales(res["tamanos"]))
 
     display_cols = ["ruta", *res["feats"], "n", "cluster"]
     st.dataframe(
@@ -1140,8 +1406,10 @@ def render_clustering(d: pd.DataFrame) -> None:
             }
         ),
         width="stretch",
+        height="content",  # todas las filas a la vista: el pie las cuenta (el alto por defecto enseña diez)
         hide_index=True,
     )
+    st.caption(_texto_tabla_corredores(len(agg)))
 
 
 # --------------------------------------------------------------------------
@@ -1178,6 +1446,49 @@ def _solicitado(key: str) -> bool:
     return False
 
 
+NOMBRE_FUENTE = {"tomtom": "TomTom", "ors": "ORS"}
+
+
+def _texto_procedencia(fuentes, fuentes_completas) -> str:
+    """Con qué datos se entrena: `fuentes` son las de las filas cargadas y `fuentes_completas` las de los casos
+    completos.
+
+    `load_modeling_data` filtra solo por fecha, así que los proveedores llegan mezclados, y `_design_matrix` mete
+    `data_source` como categórica (el clustering y el forecast no la usan). Las dos cosas se derivan por separado
+    porque clasificación y regresión se ajustan sobre `_complete_cases`: si el clima faltara justo en las filas de un
+    proveedor, habría mezcla en la carga y ninguna columna de proveedor en esos dos modelos.
+    """
+    nombres, en_modelo = (
+        sorted(NOMBRE_FUENTE.get(f, str(f)) for f in set(grupo)) for grupo in (fuentes, fuentes_completas)
+    )
+    base = f"**Con qué datos se entrena:** las mediciones desde {DATE_CUTOFF}, filtradas por fecha y no por fuente. "
+    if len(nombres) == 1:
+        return base + (
+            f"Hoy todas son de {nombres[0]}: no hay mezcla, y el proveedor no entra como variable en ningún modelo."
+        )
+    mezcla = f"**Se mezclan {', '.join(nombres[:-1])} y {nombres[-1]}.** "
+    consecuencia = "así que ahí una diferencia entre corredores u horas puede deberse a quién midió."
+    if len(en_modelo) > 1:
+        return (
+            base
+            + mezcla
+            + (
+                "Clasificación y regresión reciben el proveedor como variable; el clustering y el forecast no, "
+                + consecuencia
+            )
+        )
+    completas = f"todas de {en_modelo[0]}" if en_modelo else "ninguna"
+    return (
+        base
+        + mezcla
+        + (
+            f"Las filas con clima completo, con las que se ajustan clasificación y regresión, son {completas}: ahí el "
+            "proveedor no entra como variable. El clustering y el forecast usan todas y tampoco lo reciben, "
+            + consecuencia
+        )
+    )
+
+
 def render() -> None:
     st.markdown("## 🧠 Modelado Predictivo")
     st.caption(
@@ -1197,12 +1508,35 @@ def render() -> None:
 
     n_days = (d["timestamp"].max() - d["timestamp"].min()).days
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Registros modelados", f"{len(d):,}")
-    c2.metric("Corredores", d[["origin", "destination"]].drop_duplicates().shape[0])
-    c3.metric("Rango temporal", f"{n_days} días")
-    c4.metric("% Alta demora", f"{(d['mobility_level'] == 'Alta demora').mean():.1%}")
+    c1.metric(
+        "Registros modelados",
+        f"{len(d):,}",
+        help=(
+            f"Mediciones (una por corredor, ciclo y proveedor) desde {DATE_CUTOFF}. Incluye las que no tienen clima, "
+            "que clasificación y regresión descartan."
+        ),
+    )
+    c2.metric(
+        "Corredores",
+        d[["origin", "destination"]].drop_duplicates().shape[0],
+        help="Pares origen → destino distintos; ida y vuelta cuentan como dos.",
+    )
+    c3.metric(
+        "Rango temporal",
+        f"{n_days} días",
+        help="Días completos entre la primera y la última medición; no son días con datos: puede haber huecos.",
+    )
+    c4.metric(
+        "% Alta demora",
+        f"{(d['mobility_level'] == 'Alta demora').mean():.1%}",
+        help=(
+            "Porcentaje de los registros modelados cuyo viaje pasa de 20 min. Cuenta registros, no corredores, y "
+            "junta todas las fuentes."
+        ),
+    )
 
-    n_sin_clima = len(d) - len(_complete_cases(d))
+    completas = _complete_cases(d)
+    n_sin_clima = len(d) - len(completas)
     if n_sin_clima:
         st.caption(
             f"ℹ️ {n_sin_clima:,} registros sin dato de clima (OpenWeather no respondió en ese ciclo) "
@@ -1221,6 +1555,7 @@ def render() -> None:
         "equipo con varios núcleos y varios minutos con 1 CPU** (p. ej. dentro de Docker); después "
         "queda en caché."
     )
+    st.caption(_texto_procedencia(d["data_source"].unique(), completas["data_source"].unique()))
     if st.button("▶ Entrenar y mostrar los cuatro modelos", key="pm_btn_all"):
         for key in SECCIONES:
             st.session_state[_flag(key)] = True
