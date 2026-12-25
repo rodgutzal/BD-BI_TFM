@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from src.fuentes import FUENTE_ACCESIBILIDAD, filtro_fuente
 from src.locations import LOCATIONS
 
 
@@ -27,15 +28,14 @@ def _read(db_path, sql: str) -> pd.DataFrame:
 def filtro_ors(db_path) -> str:
     """Cláusula WHERE que deja solo las mediciones de OpenRouteService, o cadena vacía si no hay columna de fuente.
 
-    La base completa mezcla ORS y TomTom, cuya licencia el proyecto decidió no exponer (§3.N). La condición es
-    obligatoria: la tabla `route_measurements` del paquete de entrada ya viene agregada y SIN `data_source` (se filtró
-    al construirlo), y un WHERE incondicional fallaría contra él."""
+    La base completa mezcla ORS y TomTom, cuya licencia el proyecto decidió no exponer (§3.N). Por qué la condición
+    depende de la columna: ver `src.fuentes.filtro_fuente`."""
     conn = _connect(db_path)
     try:
-        columnas = [fila[1] for fila in conn.execute("PRAGMA table_info(route_measurements)")]
+        condicion = filtro_fuente(conn, FUENTE_ACCESIBILIDAD)
     finally:
         conn.close()
-    return " WHERE data_source = 'ors'" if "data_source" in columnas else ""
+    return f" WHERE {condicion}" if condicion else ""
 
 
 def load_pois(db_path) -> pd.DataFrame:

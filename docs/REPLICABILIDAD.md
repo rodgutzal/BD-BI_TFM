@@ -130,8 +130,8 @@ tiempo de reloj.
 
 Conviene además no idealizar el histórico que sí existe. En Malta, medido el 6 de noviembre de 2026 sobre
 82 días, la recolección corrió el **55 % de los ciclos esperados** (6.765 de unos 12.300) y hubo 22 huecos
-de más de dos horas que suman el **47,5 % de la ventana** (`README.md:911`). **No es un fallo**: el equipo
-anfitrión se apaga a propósito porque el volumen acumulado se considera suficiente (`README.md:919`). Pero
+de más de dos horas que suman el **47,5 % de la ventana** (`README.md:937`). **No es un fallo**: el equipo
+anfitrión se apaga a propósito porque el volumen acumulado se considera suficiente (`README.md:945`). Pero
 sí significa que «meses de histórico» es, en la práctica, bastante menos cobertura de la que la frase
 sugiere, y que una ciudad nueva heredaría el mismo problema operativo.
 
@@ -179,7 +179,7 @@ se corrige dividiendo por `FOOD_DRINK_OSM_COVERAGE = 0.611` (`src/location_scori
 
 Conviene decir con precisión qué significa ese 61,1 %, porque es fácil contarlo mal —y esta misma sección
 lo contó mal en un borrador—. El código dice que Overpass ve «~61 % de los restaurantes reales **que ve
-Foursquare**» (`src/location_scoring.py:18-19`). **La referencia es Foursquare, no la realidad.** Que
+Foursquare**» (`src/location_scoring.py:20-21`). **La referencia es Foursquare, no la realidad.** Que
 Foursquare vea todos los locales que existen no está establecido en ninguna parte del proyecto, así que la
 corrección no convierte el conteo en el número verdadero de restaurantes: lo lleva a la escala de otro
 censo, también parcial.

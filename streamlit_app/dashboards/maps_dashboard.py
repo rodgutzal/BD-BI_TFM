@@ -13,6 +13,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT_DIR))
 
 from src.database import RouteDatabase
+from src.fuentes import FUENTE_TRAFICO
 from src.locations import LOCATIONS, ROUTES
 from streamlit_app.dashboards.aislado import render_aislado
 
@@ -37,8 +38,11 @@ def _fetch_all_routes_statistics(_db, hours: int = 1):
     """Ver nota equivalente en operations_dashboard.py — mismo fix, mismo
     método reusado. render_route_map y render_route_status_table hacían,
     cada una por su cuenta, `for origin, destination in selected_routes:
-    db.get_route_statistics(...)` (una consulta por ruta, x2 funciones)."""
-    return _db.get_all_routes_statistics(hours=hours)
+    db.get_route_statistics(...)` (una consulta por ruta, x2 funciones).
+
+    Solo TomTom: es la única fuente que mide tráfico. El retraso ya salía de ella (ORS lo deja vacío y AVG ignora los
+    nulos), pero el tiempo de viaje que se enseña al lado mezclaba las dos."""
+    return _db.get_all_routes_statistics(hours=hours, fuente=FUENTE_TRAFICO)
 
 
 @st.cache_data(ttl=_CACHE_TTL, show_spinner=False)
@@ -465,6 +469,10 @@ def main():
 
     st.markdown("# 🗺️ Mapa de Rutas")
     st.markdown("Visualización geográfica de las rutas monitorizadas y su estado de tráfico actual")
+    st.caption(
+        "Retraso y tiempo de viaje de las rutas: solo mediciones de TomTom de la última hora. "
+        "OpenRouteService no mide tráfico y no entra en estas cifras."
+    )
 
     db = get_database()
 

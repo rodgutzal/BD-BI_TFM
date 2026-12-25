@@ -24,6 +24,7 @@ from typing import Dict, List, Optional
 
 import pandas as pd
 
+from src.fuentes import filtro_fuente, validar_fuente
 from src.poi_client import CATEGORY_TAGS
 
 logger = logging.getLogger(__name__)
@@ -145,31 +146,49 @@ class RouteDatabase:
         self._sqlite_initialized = True
 
     def _asegurar_indice_rutas(self, cursor: sqlite3.Cursor) -> None:
-        """Deja `idx_ruta_par_tiempo` cubriendo get_all_routes_statistics, o la base sin tocar si ahora no se puede.
+        """Deja `idx_ruta_par_tiempo_fuente` cubriendo get_all_routes_statistics; si no se puede, no quita nada.
 
         La fila es ancha (polyline y clima) y filtrar por `timestamp` no ahorraba leerla. `origin, destination` van
         primero para que el GROUP BY salga ya ordenado; las demás están para no volver a la tabla. Tienen que estar
         TODAS las que lee la consulta: medido, sin `traffic_delay_min` ni `average_speed_kmh` el planificador usa el
-        índice igual y va fila a fila, más lento que sin él. Por eso se miran las columnas y no solo el nombre:
-        `IF NOT EXISTS` daría por bueno para siempre uno incompleto.
+        índice igual y va fila a fila, más lento que sin él.
+
+        `data_source` va la ÚLTIMA: la primera cubriría la consulta filtrada pero dejaría sin cubrir la que no filtra
+        (medido: 46 -> 403 ms). Al final sirve a las dos, con el filtro escrito como `+data_source`.
+
+        **El nombre cambia cuando cambian las columnas.** `IF NOT EXISTS` mira solo el nombre, así que reutilizarlo
+        daría por bueno para siempre el índice viejo; y rehacerlo con DROP + CREATE es peor, porque `sqlite3` no abre
+        transacción para DDL: el DROP se confirma solo y, si el CREATE falla (candado, disco lleno, proceso matado), la
+        base se queda sin ninguno. Por eso se crea primero el nuevo y el viejo se borra solo cuando aquel ya existe.
+        Un `BEGIN IMMEDIATE` también sería atómico, pero con código anterior corriendo a la vez (contenedor sin
+        reconstruir) ese código vuelve a borrar el índice de su nombre para dejar el suyo de seis columnas; con nombre
+        propio, el nuevo no lo toca. Mientras conviven ocupan unos 8 MB más (medido, 97 mil filas).
 
         Es una optimización y no puede impedir abrir la base. No se crea en un esquema reducido, y si otro proceso
         retiene el candado más que `busy_timeout` se registra y se sigue sin él, en vez de devolver a los lectores el
         `database is locked` ya corregido una vez (README, solución de problemas). No se reintenta en esta instancia:
         cada lectura volvería a esperar el timeout entero. Lo creará el siguiente proceso que abra la base."""
-        cubiertas = ("origin", "destination", "timestamp", "travel_time_min", "traffic_delay_min", "average_speed_kmh")
+        cubiertas = (
+            "origin",
+            "destination",
+            "timestamp",
+            "travel_time_min",
+            "traffic_delay_min",
+            "average_speed_kmh",
+            "data_source",
+        )
         columnas = {fila[1] for fila in cursor.execute("PRAGMA table_info(route_measurements)")}
         if not columnas.issuperset(cubiertas):
             return
         try:
-            actuales = tuple(fila[2] for fila in cursor.execute("PRAGMA index_info(idx_ruta_par_tiempo)"))
-            if actuales and actuales != cubiertas:
-                cursor.execute("DROP INDEX IF EXISTS idx_ruta_par_tiempo")
             cursor.execute(
-                f"CREATE INDEX IF NOT EXISTS idx_ruta_par_tiempo ON route_measurements({', '.join(cubiertas)})"
+                f"CREATE INDEX IF NOT EXISTS idx_ruta_par_tiempo_fuente ON route_measurements({', '.join(cubiertas)})"
             )
+            cursor.execute("DROP INDEX IF EXISTS idx_ruta_par_tiempo")
         except sqlite3.OperationalError as e:
-            logger.warning(f"No se pudo crear idx_ruta_par_tiempo, se sigue sin él (consultas más lentas): {e}")
+            logger.warning(
+                f"No se pudo renovar el índice de rutas, se sigue con lo que hubiera (consultas más lentas): {e}"
+            )
 
     def save_records_to_sqlite(self, records: List[dict]) -> None:
         """Guarda registros en SQLite, evitando duplicados exactos."""
@@ -789,14 +808,23 @@ class RouteDatabase:
             conn.close()
         return df
 
-    def get_all_routes_statistics(self, hours: int = 24) -> pd.DataFrame:
-        """Obtiene estadísticas agregadas para todas las rutas."""
+    def get_all_routes_statistics(self, hours: int = 24, fuente: Optional[str] = None) -> pd.DataFrame:
+        """Obtiene estadísticas agregadas para todas las rutas.
+
+        `fuente` ("ors" o "tomtom", ver src/fuentes.py) limita a un proveedor; None mezcla los dos, como siempre.
+
+        El filtro va como `+data_source`: sin el `+`, SQLite (no hay ANALYZE) prefiere `idx_data_source` y agrupa en un
+        árbol temporal volviendo a la tabla, 145 ms frente a 37 ms con el índice cubriente (97 mil filas)."""
+        validar_fuente(fuente)
         self.init_sqlite()
         conn = self._connect()
 
         start_time = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
 
-        query = """
+        try:
+            condicion = filtro_fuente(conn, fuente)
+            filtro = f"AND +{condicion}" if condicion else ""
+            query = f"""
         SELECT
             origin,
             destination,
@@ -808,12 +836,10 @@ class RouteDatabase:
             ROUND(AVG(average_speed_kmh), 2) as avg_speed,
             MAX(timestamp) as last_measurement
         FROM route_measurements
-        WHERE timestamp >= ?
+        WHERE timestamp >= ? {filtro}
         GROUP BY origin, destination
         ORDER BY origin, destination
         """
-
-        try:
             df = pd.read_sql_query(query, conn, params=[start_time])
         except pd.errors.DatabaseError as e:
             logger.error(f"Database query error: {e}")

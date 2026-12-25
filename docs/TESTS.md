@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**69 archivos · 1532 funciones de test · 1826 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**70 archivos · 1541 funciones de test · 1843 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -27,9 +27,9 @@
 | [`tests/test_coast_filter.py`](#teststest_coast_filterpy) | 12 | 13 |
 | [`tests/test_collector.py`](#teststest_collectorpy) | 38 | 38+ |
 | [`tests/test_config.py`](#teststest_configpy) | 4 | 4 |
-| [`tests/test_dashboards_executive_maps.py`](#teststest_dashboards_executive_mapspy) | 41 | 52+ |
+| [`tests/test_dashboards_executive_maps.py`](#teststest_dashboards_executive_mapspy) | 42 | 53+ |
 | [`tests/test_data_profile.py`](#teststest_data_profilepy) | 15 | 15 |
-| [`tests/test_database.py`](#teststest_databasepy) | 8 | 8 |
+| [`tests/test_database.py`](#teststest_databasepy) | 11 | 13+ |
 | [`tests/test_database_windows.py`](#teststest_database_windowspy) | 12 | 12 |
 | [`tests/test_demographics.py`](#teststest_demographicspy) | 15 | 15 |
 | [`tests/test_download_osm_history.py`](#teststest_download_osm_historypy) | 128 | 170+ |
@@ -37,9 +37,10 @@
 | [`tests/test_forecasting.py`](#teststest_forecastingpy) | 9 | 9 |
 | [`tests/test_formatter_pins.py`](#teststest_formatter_pinspy) | 4 | 4 |
 | [`tests/test_foursquare_client.py`](#teststest_foursquare_clientpy) | 12 | 28 |
+| [`tests/test_fuentes.py`](#teststest_fuentespy) | 4 | 10 |
 | [`tests/test_hybrid_scheduler.py`](#teststest_hybrid_schedulerpy) | 3 | 3 |
 | [`tests/test_license.py`](#teststest_licensepy) | 4 | 4 |
-| [`tests/test_location_scoring.py`](#teststest_location_scoringpy) | 47 | 47 |
+| [`tests/test_location_scoring.py`](#teststest_location_scoringpy) | 48 | 48 |
 | [`tests/test_locations.py`](#teststest_locationspy) | 5 | 5 |
 | [`tests/test_mapa_por_percentil.py`](#teststest_mapa_por_percentilpy) | 16 | 18 |
 | [`tests/test_maps_capas.py`](#teststest_maps_capaspy) | 19 | 25+ |
@@ -617,6 +618,7 @@
 - `test_los_rotulos_de_ubicaciones_del_mapa_llevan_color_oscuro_y_peso_alto` — Regresión del mismo fallo en la traza de ubicaciones (markers+text sin textfont): su texto heredaba el casi blanco del tema oscuro y se perdía sobre las teselas claras. Falla si se quita el color o el peso.
 - `test_el_mapa_ignora_rutas_con_ubicaciones_desconocidas` — El mapa ignora las rutas con ubicaciones que no existen.
 - `test_maps_abre_con_datos_y_la_tabla_de_estado_cubre_todas_las_rutas` — Maps se abre con datos y su tabla de estado cubre todas las rutas con el estado correcto: flujo libre, moderado o denso.
+- `test_maps_usa_solo_tomtom_y_lo_dice_en_pantalla` — Color, tooltip y tabla salen solo de TomTom: ORS no mide tráfico y su tiempo de viaje no debe promediarse con el de TomTom ni hacer pasar por medida una ruta sin dato de tráfico. La pantalla declara la fuente.
 - `test_los_limites_de_los_estados_de_la_tabla_son_1_y_4_minutos_de_retraso` — <=1 libre, <=4 moderado, >4 denso (los mismos umbrales que el color del mapa).
 - `test_maps_con_la_base_vacia_marca_todas_las_rutas_sin_dato` — Con una base vacía, Maps marca todas las rutas como «Sin dato».
 - `test_maps_sin_rutas_seleccionadas_avisa` — Si no se selecciona ninguna ruta, Maps avisa de que hay que elegir al menos una.
@@ -676,9 +678,12 @@
 - `test_save_records_to_csv` — Verifica que se guardan registros en CSV.
 - `test_save_records_to_sqlite` — Verifica que se guardan registros en SQLite.
 - `test_query_measurements` — Verifica que se pueden consultar mediciones.
-- `test_las_estadisticas_de_todas_las_rutas_salen_solo_del_indice` — `get_all_routes_statistics` es casi todo el coste del puntaje por zona y la fila de `route_measurements` es ancha. Se exige el plan de la consulta REAL: un índice al que le falte una columna leída se usa igual, pero volviendo a la tabla fila a fila, que medido es más lento que no tenerlo. También debe aparecer en una base que ya existía.
-- `test_un_indice_con_el_mismo_nombre_y_menos_columnas_se_recrea` — Regresión de code-review: `CREATE INDEX IF NOT EXISTS` mira el nombre, no las columnas, y un índice de cuatro se quedaba para siempre; medido, es más lento que no tener índice. Uno ya correcto no se toca: reconstruirlo en cada arranque bloquearía al recolector.
+- `test_las_estadisticas_de_todas_las_rutas_salen_solo_del_indice` ×3 — `get_all_routes_statistics` es casi todo el coste del puntaje por zona y la fila de `route_measurements` es ancha. Se exige el plan de la consulta REAL: un índice al que le falte una columna leída se usa igual, pero volviendo a la tabla fila a fila, que medido es más lento que no tenerlo. También debe aparecer en una base que ya existía.
+- `test_el_indice_anterior_de_una_base_existente_se_sustituye_por_el_de_la_fuente` — Es el estado real de `data/mobility.db` antes de este cambio (seis columnas) y el de la regresión de code-review (cuatro): con `IF NOT EXISTS` sobre el mismo nombre se quedarían para siempre y las consultas filtradas volverían a la tabla. Las columnas se escriben literales: quien las cambie tiene que cambiar también el nombre del índice. Una base ya al día no se toca: reconstruirlo en cada arranque bloquearía al recolector.
+- `test_si_crear_el_indice_nuevo_falla_la_tabla_conserva_el_anterior` — Regresión de code-review: el `DROP` se confirmaba solo y un `CREATE` fallido dejaba la base sin índice, con los dashboards en recorrido completo (peor que antes de intentarlo). El fallo es un error real de SQLite, no un doble: `max_page_count` impide crecer al fichero, así que el índice de siete columnas no cabe aunque se libere antes el de seis.
 - `test_con_la_base_bloqueada_las_lecturas_siguen_aunque_no_se_cree_el_indice` — Regresión de code-review: si otro proceso retiene el candado de escritura al crear el índice, el `database is locked` salía de `init_sqlite` y tiraba la pantalla. Se lee sin índice, se avisa en el log y lo crea la siguiente apertura.
+- `test_el_filtro_de_fuente_solo_cuenta_las_mediciones_de_esa_fuente` — Sin `fuente` se mezclan las dos, como hasta ahora; con ella, ni los recuentos ni las medias ven la otra.
+- `test_una_fuente_invalida_se_rechaza_sin_abrir_la_base` — Regresión de code-review: la fuente se validaba después de `_connect` y fuera del `try`, así que cada llamada errónea dejaba una conexión abierta (en Windows con WAL retiene `-wal` y `-shm`). Se exige que no se abra ninguna: así falla en cuanto la validación vuelva a quedar detrás de la conexión.
 
 ## `tests/test_database_windows.py`
 
@@ -930,6 +935,15 @@
 - `test_descarta_lugares_sin_id_o_sin_coordenadas` — Un lugar sin identificador o sin coordenadas se descarta.
 - `test_cliente_exige_api_key` — Crear el cliente con una clave de API vacía lanza `ValueError`.
 
+## `tests/test_fuentes.py`
+
+> Pruebas de `src/fuentes.py`: qué fuentes se admiten y cómo se filtra por ellas.
+
+- `test_validar_fuente_admite_las_dos_fuentes_y_sin_filtrar` ×3 — None es «sin filtrar» y lo usan las pantallas que mezclan proveedores: rechazarlo las rompería.
+- `test_validar_fuente_rechaza_lo_demas_y_dice_cuales_valen` ×4 — La fuente va escrita dentro del SQL, así que solo pasa la coincidencia exacta; el mensaje nombra las válidas para que quien se equivoque no tenga que abrir el código.
+- `test_filtro_fuente_solo_filtra_si_la_tabla_tiene_la_columna` ×2 — El paquete de entrada del ML trae `route_measurements` ya agregada y sin `data_source`: una condición incondicional haría fallar su lectura.
+- `test_las_estadisticas_con_fuente_invalida_no_llegan_a_abrir_sqlite` — Regresión de code-review: la fuente se validaba con la conexión ya abierta y fuera del `try`, y quedaba sin cerrar. Se espía `sqlite3.connect` y no `_connect` para ver también una apertura que no pase por él, y se cuentan aperturas en vez de esperar un `ResourceWarning`, que depende de la recolección de basura. La llamada válida del principio demuestra que el espía intercepta: sin ella, una lista vacía no probaría nada.
+
 ## `tests/test_hybrid_scheduler.py`
 
 > Pruebas para HybridScheduler: cada fuente debe dispararse en su propio
@@ -966,6 +980,7 @@
 - `test_competencia_food_drink_se_corrige_por_cobertura_de_osm` — En restauración y bares, la competencia se corrige dividiendo entre la cobertura de OpenStreetMap y lo indica en el método.
 - `test_competencia_sin_pois_es_cero` — Sin POIs, la competencia de todas las zonas es 0.
 - `test_accesibilidad_promedia_rutas_que_tocan_la_zona` — La accesibilidad de una zona es el tiempo de viaje medio de las rutas que la tocan; una zona sin rutas queda en NaN.
+- `test_la_accesibilidad_no_mezcla_fuentes` — La accesibilidad sale solo de ORS: las mediciones de TomTom no mueven el valor ni rellenan una zona sin ORS. Si alguien vuelve a mezclar, el valor de cada zona pasa a depender de cuántas mediciones haya de cada proveedor.
 - `test_pesos_por_defecto_suman_uno` — Los seis criterios tienen peso de fábrica y suman 1. Los tres de la base pesan más que las tres lentes del panorama: la población y la competencia son medidas directas, las lentes son proxies de OpenStreetMap.
 - `test_pesos_que_no_suman_uno_lanzan_error` — Unos pesos que no suman 1 lanzan `ValueError`.
 - `test_mas_demanda_mejora_el_puntaje` — A igualdad de lo demás, más demanda mejora el puntaje de la zona.

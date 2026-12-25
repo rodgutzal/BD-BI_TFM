@@ -363,6 +363,26 @@ def test_maps_abre_con_datos_y_la_tabla_de_estado_cubre_todas_las_rutas(base):
     assert tabla.loc["Msida → Gzira", "Tiempo de viaje (1h)"] == "10.0 min"
 
 
+def test_maps_usa_solo_tomtom_y_lo_dice_en_pantalla(base):
+    """Color, tooltip y tabla salen solo de TomTom: ORS no mide tráfico y su tiempo de viaje no debe promediarse con el
+    de TomTom ni hacer pasar por medida una ruta sin dato de tráfico. La pantalla declara la fuente."""
+    db, _ = base
+    ahora = datetime.now(timezone.utc) - timedelta(minutes=5)
+    ors = [
+        {**_registro(ahora, o, de, 40.0, 0.0), "data_source": "ors", "traffic_delay_min": None}
+        for o, de in (("Msida", "Gzira"), ("Msida", "Sliema"))
+    ]
+    db.save_records_to_sqlite(ors + [_registro(ahora, "Msida", "Gzira", 10.0, 6.0)])
+    at = _abrir(APP_MAPS)
+    assert not at.exception, [e.value for e in at.exception]
+    tabla = at.dataframe[0].value.set_index("Ruta")
+    assert tabla.loc["Msida → Gzira", "Tiempo de viaje (1h)"] == "10.0 min"
+    assert tabla.loc["Msida → Sliema", "Tiempo de viaje (1h)"] == "Sin dato"
+    assert any("solo mediciones de TomTom" in c.value for c in at.caption)
+    ruta = mp.render_route_map(db, [("Msida", "Gzira")]).data[0]
+    assert "Tiempo de viaje (1h): 10.0 min" in ruta.hovertemplate
+
+
 def test_los_limites_de_los_estados_de_la_tabla_son_1_y_4_minutos_de_retraso(base):
     """<=1 libre, <=4 moderado, >4 denso (los mismos umbrales que el color del mapa)."""
     db, _ = base
