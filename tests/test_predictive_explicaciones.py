@@ -19,6 +19,7 @@ pytest.importorskip("streamlit")
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from statsmodels.tsa.arima import model as modelo_arima
 from streamlit.testing.v1 import AppTest
 
 from streamlit_app.dashboards import predictive_modeling_dashboard as pm
@@ -161,9 +162,17 @@ def test_las_explicaciones_llegan_a_la_pantalla(llamadas):  # noqa: F811
     ):
         assert fragmento in captions, fragmento
     ayudas = {m.label: m.help for m in at.metric}
-    for etiqueta in ("Registros modelados", "Corredores", "Rango temporal", "% Alta demora"):
-        assert ayudas[etiqueta], etiqueta
-    assert "k-means" in at.slider(key="pm_cluster_k").help
+    for etiqueta, fragmentos in {
+        "Registros modelados": ("una por corredor, ciclo y proveedor", pm.DATE_CUTOFF, "las que no tienen clima"),
+        "Corredores": ("origen → destino distintos", "ida y vuelta cuentan como dos"),
+        "Rango temporal": ("entre la primera y la última medición", "no son días con datos"),
+        "% Alta demora": ("pasa de 20 min", "Cuenta registros, no corredores", "todas las fuentes"),
+    }.items():
+        for fragmento in fragmentos:
+            assert fragmento in ayudas[etiqueta], (etiqueta, fragmento)
+    ayuda_k = at.slider(key="pm_cluster_k").help
+    assert "los pies del codo y la silueta" in ayuda_k
+    assert "no cambian las cargas del PCA" in ayuda_k
 
 
 def test_el_clima_de_un_extremo_nunca_sale_como_identidad_del_corredor():
@@ -202,10 +211,12 @@ def test_por_debajo_del_umbral_se_mantiene_el_aviso_sin_exagerar_el_auc():
     assert "identidad del corredor" in texto and "proxy de la longitud" in texto
 
 
-def test_las_horas_interpoladas_no_cuentan_como_medidas():
+def test_las_horas_interpoladas_no_cuentan_como_medidas(monkeypatch):
     """Regresión de revisión: el recuento se hacía sobre la serie ya interpolada, bajo un «sin rellenarlos».
 
-    Serie sintética de 6 días con un hueco de 2 h y otro de 8 h: faltan 10 horas, se interpolan 2 + 3.
+    Serie sintética de 6 días con un hueco de 2 h y otro de 8 h: faltan 10 horas, se interpolan 2 + 3. Se espía lo que
+    recibe el ARIMA porque el tablero interpola por su cuenta: si `fit_sarima` dejara de hacerlo, el texto de la
+    pantalla («en la serie que recibe el modelo») pasaría a ser falso sin que nada más lo notara.
     """
     horas = pd.date_range("2026-09-01", periods=144, freq="h", tz="UTC")
     faltan = set(horas[30:32]) | set(horas[60:68])
@@ -213,7 +224,19 @@ def test_las_horas_interpoladas_no_cuentan_como_medidas():
     d = pd.DataFrame(
         {"timestamp": medidas, "mobility_level": ["Alta demora" if h.hour in (7, 8) else "Normal" for h in medidas]}
     )
+    recibidas = []
+    arima = modelo_arima.ARIMA
+
+    def espia(y, *args, **kwargs):
+        recibidas.append(y.copy())
+        return arima(y, *args, **kwargs)
+
+    monkeypatch.setattr(modelo_arima, "ARIMA", espia)  # `fit_sarima` lo importa en cada llamada
+    pm._fit_temporal.clear()  # con el ajuste en caché el espía no vería nada
     res = pm._fit_temporal(d)
+    assert len(recibidas) == 1
+    np.testing.assert_allclose(recibidas[0].to_numpy(), res["series"].to_numpy() * pm.forecasting.SCALE)
+    assert int(recibidas[0].isna().sum()) == 5  # las 5 últimas horas del hueco largo
     assert len(res["series"]) == 144
     assert res["observed_hours"] == 134 and res["interpolated_hours"] == 5
     assert int(res["series"].notna().sum()) == 139
@@ -232,7 +255,11 @@ def test_el_eje_del_pronostico_se_lee_en_porcentaje(llamadas):  # noqa: F811
     figura = json.loads(at.get("plotly_chart")[0].proto.spec)
     assert figura["layout"]["yaxis"]["tickformat"] == "~%"
     assert figura["layout"]["yaxis"]["hoverformat"] == ".1%"
-    assert not any(t.get("name") == "Observado" for t in figura["data"])
+    assert figura["data"][0]["name"] == "Observado (con interpolación)"
+    subtitulo = next(c.value for c in at.caption if c.value.startswith("Serie horaria"))
+    assert f"solo se interpolan hasta {pm.MAX_HUECO_HORAS} horas" in subtitulo
+    assert "el resto el modelo lo trata como datos faltantes" in subtitulo
+    assert "no se rellenan" not in subtitulo
 
 
 def test_si_los_casos_completos_traen_un_solo_proveedor_no_se_dice_que_los_modelos_lo_reciben(
@@ -302,3 +329,19 @@ def test_la_tabla_de_corredores_ensena_todas_las_filas_que_su_pie_cuenta(llamada
     assert not at.exception, [e.value for e in at.exception]
     assert pedidas == [(12, "content")]
     assert any("Los 12 corredores" in c.value for c in at.caption)
+
+
+def test_una_columna_de_corredor_sin_importancia_no_sirve_de_ejemplo():
+    """Regresión de revisión: con importancia 0 el aviso decía que una columna que no aporta «informa por sí sola»."""
+    d = pd.DataFrame({"origin": ["Msida", "Valletta"], "destination": ["Gzira", "Sliema"]})
+    importancias = pd.Series({"distance_km": 0.9, "origin_Valletta": 0.1, "destination_Sliema": 0.0})
+    assert pm._corredores_principales(importancias, d) == ["origin_Valletta"]
+
+
+def test_sin_ningun_ejemplo_de_corredor_el_aviso_no_se_muestra():
+    """Si ninguna columna de corredor aporta, no hay aviso: ni un «(p. ej. )» vacío ni una afirmación sin apoyo."""
+    d = pd.DataFrame({"origin": ["Msida"], "destination": ["Gzira"]})
+    rutas = pm._corredores_principales(pd.Series({"distance_km": 1.0, "origin_Msida": 0.0}), d)
+    assert rutas == []
+    for auc in (0.81, 0.9996):
+        assert pm._texto_aviso_auc(auc, rutas) == ""

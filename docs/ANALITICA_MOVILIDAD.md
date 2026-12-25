@@ -325,7 +325,7 @@ hallazgo publicable y hay que reorientarlo (§5, límite 2).
   filtro en `predictive_modeling_dashboard.py:84`. Dentro de esa última hay un matiz que conviene no perder: su
   matriz de diseño **sí** mete `data_source` como variable categórica (`:153`), así que los modelos de
   clasificación y regresión al menos *saben* de qué proveedor viene cada fila; el **clustering de corredores**
-  (`:1067-1078`) promedia `average_speed_kmh` sin distinguir, y ese es el que de verdad mezcla a ciegas. Se decide
+  (`:1074-1085`) promedia `average_speed_kmh` sin distinguir, y ese es el que de verdad mezcla a ciegas. Se decide
   midiendo qué cambia en cada una, no por adelantado — que es justamente lo que este bloque hizo con Maps y Recomendación y lo que evitó publicar una
   constante llamándola tráfico. **Modelado Predictivo ya lo declara** en pantalla (qué fuentes
   hay en las filas cargadas y qué modelos reciben el proveedor); **Operations, la capa de analítica y Executive

@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**71 archivos · 1561 funciones de test · 1863 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**71 archivos · 1563 funciones de test · 1865 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -64,7 +64,7 @@
 | [`tests/test_ors_null_fields.py`](#teststest_ors_null_fieldspy) | 2 | 2 |
 | [`tests/test_poi_extraction.py`](#teststest_poi_extractionpy) | 23 | 23 |
 | [`tests/test_predictive_arbol_roc_auc.py`](#teststest_predictive_arbol_roc_aucpy) | 21 | 32+ |
-| [`tests/test_predictive_explicaciones.py`](#teststest_predictive_explicacionespy) | 20 | 20+ |
+| [`tests/test_predictive_explicaciones.py`](#teststest_predictive_explicacionespy) | 22 | 22+ |
 | [`tests/test_predictive_modeling_dashboard.py`](#teststest_predictive_modeling_dashboardpy) | 13 | 13 |
 | [`tests/test_predictive_modeling_ondemand.py`](#teststest_predictive_modeling_ondemandpy) | 6 | 6 |
 | [`tests/test_query_measurements_polyline.py`](#teststest_query_measurements_polylinepy) | 8 | 8 |
@@ -1728,6 +1728,8 @@
 - `test_si_los_casos_completos_traen_un_solo_proveedor_no_se_dice_que_los_modelos_lo_reciben` — Regresión de revisión: la carga mezcla fuentes, pero el clima falta en todas las filas de una.
 - `test_el_pronostico_arranca_acercado_sin_recortar_la_serie` — La vista inicial abarca el pronóstico y un tramo de historia derivado de él; las trazas llevan todo.
 - `test_la_tabla_de_corredores_ensena_todas_las_filas_que_su_pie_cuenta` — Regresión de revisión: el pie contaba doce corredores y la tabla enseñaba diez con desplazamiento.
+- `test_una_columna_de_corredor_sin_importancia_no_sirve_de_ejemplo` — Regresión de revisión: con importancia 0 el aviso decía que una columna que no aporta «informa por sí sola».
+- `test_sin_ningun_ejemplo_de_corredor_el_aviso_no_se_muestra` — Si ninguna columna de corredor aporta, no hay aviso: ni un «(p. ej. )» vacío ni una afirmación sin apoyo.
 
 ## `tests/test_predictive_modeling_dashboard.py`
 

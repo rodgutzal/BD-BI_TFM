@@ -541,10 +541,12 @@ def _corredores_principales(importances: pd.Series, d: pd.DataFrame, n: int = 2)
 
     Los nombres se derivan de los valores que toman esas dos columnas (como los forma `get_dummies`). Filtrar por el
     prefijo `origin_`/`destination_` colaba la temperatura, la humedad y el grupo de clima de cada extremo, que no
-    identifican a ningún corredor.
+    identifican a ningún corredor. Se exige importancia mayor que cero: una columna que el bosque no usa no puede
+    ponerse de ejemplo de algo «informativo».
     """
     dummies = {f"{col}_{valor}" for col in ("origin", "destination") for valor in d[col].dropna().unique()}
-    return [c for c in importances.sort_values(ascending=False).index if c in dummies][:n]
+    usadas = importances[importances > 0].sort_values(ascending=False)
+    return [c for c in usadas.index if c in dummies][:n]
 
 
 # «Casi perfecto» = menos de 1 de cada 100 pares (demora, no demora) del test mal ordenado.
@@ -559,7 +561,12 @@ def _texto_aviso_auc(auc_rf: float, rutas: list[str]) -> str:
     cruzada mide dentro del entrenamiento y el de la logística es la línea base. El fondo del aviso no depende de la
     cifra: el bloque 5 confirmó que la etiqueta, al salir de un umbral de 20 min, es en buena medida un proxy de la
     longitud del trayecto.
+
+    Sin `rutas` devuelve "" y no se muestra nada, en vez de dejar el aviso sin ejemplos: lo que afirma es que la
+    identidad del corredor informa por sí sola, y si ninguna columna de corredor aporta al bosque eso no se sostiene.
     """
+    if not rutas:
+        return ""
     ejemplos = f"(p. ej. {', '.join(rutas)})"
     proxy = "Con ese umbral, «Alta demora» es en buena medida un proxy de la longitud del trayecto, más que una señal de congestión."
     if auc_rf >= AUC_CASI_PERFECTO:
@@ -655,9 +662,9 @@ def render_classification(d: pd.DataFrame) -> None:
         st.dataframe(cm_df, width="stretch")
         st.caption(_texto_confusion(cm))
 
-    rutas = _corredores_principales(res["importances"], d)
-    if rutas:
-        st.caption(_texto_aviso_auc(m_rf["AUC"], rutas))
+    aviso = _texto_aviso_auc(m_rf["AUC"], _corredores_principales(res["importances"], d))
+    if aviso:
+        st.caption(aviso)
 
     with st.expander("🌳 Expresión gráfica del Random Forest (árbol de ejemplo)"):
         max_depth_view = st.slider(
@@ -1255,9 +1262,9 @@ def render_clustering(d: pd.DataFrame) -> None:
         3,
         key="pm_cluster_k",
         help=(
-            "En cuántos grupos reparte k-means los corredores. Al cambiarlo cambian las etiquetas, los colores, los "
-            "perfiles y las tablas; las curvas del codo y la silueta y la posición de los puntos no (solo se mueve la "
-            "línea naranja)."
+            "En cuántos grupos reparte k-means los corredores. Cambian los colores, los perfiles, las tablas de medias "
+            "y de corredores y los pies del codo y la silueta; no cambian las cargas del PCA, la posición de los puntos "
+            "ni las curvas (en ellas solo se mueve la línea naranja)."
         ),
     )
     res = _fit_clustering(d, k)
