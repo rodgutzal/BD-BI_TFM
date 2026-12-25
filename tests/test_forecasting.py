@@ -55,7 +55,8 @@ def test_el_sarima_aprende_el_ciclo_diario():
 
 
 def test_las_horas_sin_dato_no_se_inventan():
-    """hourly_share deja NaN en las horas sin mediciones; solo se interpolan huecos cortos al ajustar."""
+    """hourly_share deja NaN en las horas sin mediciones; el relleno de las primeras horas de cada hueco es cosa de
+    `fit_sarima`, no de aquí."""
     ts = pd.to_datetime(["2026-09-01 00:10", "2026-09-01 00:40", "2026-09-01 05:20"], utc=True)
     s = forecasting.hourly_share(pd.Series([1, 0, 1], index=ts))
     assert s.iloc[0] == 0.5 and s.iloc[5] == 1.0

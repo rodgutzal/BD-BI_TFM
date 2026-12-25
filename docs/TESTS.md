@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**70 archivos · 1541 funciones de test · 1843 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**71 archivos · 1563 funciones de test · 1865 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -64,6 +64,7 @@
 | [`tests/test_ors_null_fields.py`](#teststest_ors_null_fieldspy) | 2 | 2 |
 | [`tests/test_poi_extraction.py`](#teststest_poi_extractionpy) | 23 | 23 |
 | [`tests/test_predictive_arbol_roc_auc.py`](#teststest_predictive_arbol_roc_aucpy) | 21 | 32+ |
+| [`tests/test_predictive_explicaciones.py`](#teststest_predictive_explicacionespy) | 22 | 22+ |
 | [`tests/test_predictive_modeling_dashboard.py`](#teststest_predictive_modeling_dashboardpy) | 13 | 13 |
 | [`tests/test_predictive_modeling_ondemand.py`](#teststest_predictive_modeling_ondemandpy) | 6 | 6 |
 | [`tests/test_query_measurements_polyline.py`](#teststest_query_measurements_polylinepy) | 8 | 8 |
@@ -896,7 +897,7 @@
 
 - `test_el_sarima_converge_y_pronostica_en_escala_original` — El pronóstico a 24 h converge (antes no lo hacía), queda en la escala 0-1 y el IC lo envuelve.
 - `test_el_sarima_aprende_el_ciclo_diario` — Con un ciclo diario claro, el pronóstico sigue el perfil mejor que una media plana.
-- `test_las_horas_sin_dato_no_se_inventan` — hourly_share deja NaN en las horas sin mediciones; solo se interpolan huecos cortos al ajustar.
+- `test_las_horas_sin_dato_no_se_inventan` — hourly_share deja NaN en las horas sin mediciones; el relleno de las primeras horas de cada hueco es cosa de `fit_sarima`, no de aquí.
 - `test_perfil_horario_y_su_pronostico` — La referencia usa la media de cada hora del día; para una hora sin historia cae a la media global.
 - `test_mae_ignora_las_posiciones_sin_dato` — El MAE salta las posiciones con NaN y devuelve `None` si no queda ninguna con dato.
 - `test_los_cortes_exigen_horizonte_y_pasado_con_datos` — Un corte de validación exige una semana de pasado con datos y un horizonte que no esté vacío; si el horizonte queda en NaN deja de ser elegible.
@@ -1697,6 +1698,38 @@
 - `test_la_pantalla_de_clasificacion_muestra_las_aclaraciones_y_el_auc_del_test` — En la app: el aviso de los dos AUC, el AUC del test bajo la ROC y el pie del árbol con N derivado del modelo.
 - `test_el_aviso_manda_a_train_ensemble_models_y_no_a_train_models` — Con `models/` vacío el aviso nombra `train_ensemble_models.py`, no `train_models.py`.
 - `test_la_pantalla_distingue_modelos_guardados_de_modelos_en_vivo` — La pantalla separa los `*_ensemble.pkl` del disco de los modelos en vivo (cache_resource, no se guardan).
+
+## `tests/test_predictive_explicaciones.py`
+
+> Pruebas de los textos que explican los modelos de la pantalla de Modelado Predictivo.
+>
+> El asesor pidió «entender y explicar los modelos mostrados»: cada gráfica dice qué mide, cómo se lee y qué sería un
+> mal resultado. Aquí se comprueba que las cifras de esos textos salen del objeto que se les pasa, que no afirman lo que
+> el código no hace (en particular, una fuente única de datos) y que llegan a la pantalla. Todos los datos son
+> sintéticos.
+
+- `test_el_texto_de_procedencia_declara_la_mezcla_y_quien_recibe_el_proveedor` — Con dos fuentes nombra ambas y distingue qué modelos reciben el proveedor y cuáles no.
+- `test_el_texto_de_procedencia_no_inventa_una_mezcla_con_una_sola_fuente` — Con una sola fuente no dice que se mezclan ni que el proveedor entra como variable.
+- `test_la_matriz_dice_cada_celda_el_umbral_y_la_clase_que_nunca_se_predice` — Las cuatro cifras van a su celda y, si una columna está a cero, el texto nombra la clase que falta.
+- `test_la_roc_dice_los_auc_recibidos_como_se_lee_y_que_seria_malo` — El pie da los AUC del ajuste y la referencia del azar, sin la que no se sabe desde dónde un AUC es malo.
+- `test_las_importancias_salen_del_modelo_y_no_se_venden_como_causa` — La primera variable, su peso y el número de columnas vienen de las importancias; se niega el efecto causal.
+- `test_cada_modelo_de_importancias_nombra_su_propia_medida` — El bosque clasificador mide impureza Gini y el Gradient Boosting error cuadrático: no son la misma cosa.
+- `test_la_regresion_compara_los_dos_modelos_con_sus_cifras` — La comparación sale de las métricas: si el Gradient Boosting mejora dice que baja, y si no, que empeora.
+- `test_el_pronostico_dice_ancho_de_banda_y_distancia_a_la_referencia` — El ancho del intervalo y la separación respecto a la media horaria se calculan, en puntos porcentuales.
+- `test_el_codo_calcula_la_bajada_en_el_k_elegido_y_no_finge_un_codo` — La bajada de inercia sale de la curva; en los extremos no se inventa la que no existe.
+- `test_las_cargas_avisan_de_que_el_signo_es_arbitrario` — Sin ese aviso un «+» se lee como «mejor»; el umbral citado es el que usan las frases interpretativas.
+- `test_las_medias_reales_avisan_de_los_grupos_de_un_solo_corredor` — Una media de un solo corredor no es un patrón; el aviso sale de los tamaños y no aparece si no los hay.
+- `test_las_explicaciones_llegan_a_la_pantalla` — Con las cuatro secciones entrenadas, cada uno de los textos nuevos está pintado y las ayudas puestas.
+- `test_el_clima_de_un_extremo_nunca_sale_como_identidad_del_corredor` — Regresión de revisión: filtrar por el prefijo `origin_`/`destination_` colaba clima como «corredor».
+- `test_casi_perfecto_solo_se_dice_cuando_el_auc_llega_al_umbral` — En el umbral o por encima el aviso dice «casi perfecto», con la cifra del ajuste.
+- `test_por_debajo_del_umbral_se_mantiene_el_aviso_sin_exagerar_el_auc` — Regresión de revisión: la pantalla decía «casi perfecto» saliera el AUC que saliera.
+- `test_las_horas_interpoladas_no_cuentan_como_medidas` — Regresión de revisión: el recuento se hacía sobre la serie ya interpolada, bajo un «sin rellenarlos».
+- `test_el_eje_del_pronostico_se_lee_en_porcentaje` — Regresión de revisión: el eje decía «% Alta demora» sobre valores de 0 a 1.
+- `test_si_los_casos_completos_traen_un_solo_proveedor_no_se_dice_que_los_modelos_lo_reciben` — Regresión de revisión: la carga mezcla fuentes, pero el clima falta en todas las filas de una.
+- `test_el_pronostico_arranca_acercado_sin_recortar_la_serie` — La vista inicial abarca el pronóstico y un tramo de historia derivado de él; las trazas llevan todo.
+- `test_la_tabla_de_corredores_ensena_todas_las_filas_que_su_pie_cuenta` — Regresión de revisión: el pie contaba doce corredores y la tabla enseñaba diez con desplazamiento.
+- `test_una_columna_de_corredor_sin_importancia_no_sirve_de_ejemplo` — Regresión de revisión: con importancia 0 el aviso decía que una columna que no aporta «informa por sí sola».
+- `test_sin_ningun_ejemplo_de_corredor_el_aviso_no_se_muestra` — Si ninguna columna de corredor aporta, no hay aviso: ni un «(p. ej. )» vacío ni una afirmación sin apoyo.
 
 ## `tests/test_predictive_modeling_dashboard.py`
 
