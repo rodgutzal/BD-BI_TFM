@@ -136,12 +136,12 @@ def test_competencia_sin_pois_es_cero(db):
     assert (zone_competition(db, "business")["competencia"] == 0).all()
 
 
-def _medicion(ts, origin, destination, minutos):
+def _medicion(ts, origin, destination, minutos, fuente="ors"):
     return {
         "timestamp": ts.isoformat(),
         "origin": origin,
         "destination": destination,
-        "data_source": "tomtom",
+        "data_source": fuente,
         "travel_time_min": minutos,
         "distance_km": 3.0,
     }
@@ -161,6 +161,22 @@ def test_accesibilidad_promedia_rutas_que_tocan_la_zona(db):
     assert out.loc["Gzira", "tiempo_viaje_prom"] == pytest.approx(12.0)
     assert out.loc["Msida", "tiempo_viaje_prom"] == pytest.approx(16.0)  # (12 + 20) / 2, como origen
     assert math.isnan(out.loc["Birkirkara", "tiempo_viaje_prom"])
+
+
+def test_la_accesibilidad_no_mezcla_fuentes(db):
+    """La accesibilidad sale solo de ORS: las mediciones de TomTom no mueven el valor ni rellenan una zona sin ORS.
+    Si alguien vuelve a mezclar, el valor de cada zona pasa a depender de cuántas mediciones haya de cada proveedor."""
+    ahora = datetime.now(timezone.utc)
+    db.save_records_to_sqlite(
+        [
+            _medicion(ahora - timedelta(minutes=5), "Msida", "Gzira", 10.0),
+            _medicion(ahora - timedelta(minutes=6), "Msida", "Gzira", 30.0, "tomtom"),
+            _medicion(ahora - timedelta(minutes=5), "Valletta", "Sliema", 25.0, "tomtom"),
+        ]
+    )
+    out = zone_accessibility(db)
+    assert out.loc["Gzira", "tiempo_viaje_prom"] == pytest.approx(10.0)
+    assert math.isnan(out.loc["Valletta", "tiempo_viaje_prom"])
 
 
 # ---------------------------------------------------------------------------

@@ -2,7 +2,10 @@
 
 import sys
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -166,16 +169,20 @@ def test_query_measurements():
         assert result.iloc[0]["origin"] == "Msida"
 
 
-def test_las_estadisticas_de_todas_las_rutas_salen_solo_del_indice():
+@pytest.mark.parametrize("fuente", [None, "ors", "tomtom"])
+def test_las_estadisticas_de_todas_las_rutas_salen_solo_del_indice(fuente):
     """`get_all_routes_statistics` es casi todo el coste del puntaje por zona y la fila de `route_measurements` es ancha.
     Se exige el plan de la consulta REAL: un índice al que le falte una columna leída se usa igual, pero volviendo a la
-    tabla fila a fila, que medido es más lento que no tenerlo. También debe aparecer en una base que ya existía."""
+    tabla fila a fila, que medido es más lento que no tenerlo. También debe aparecer en una base que ya existía.
+
+    Con filtro de fuente no basta con que `data_source` esté en el índice: SQLite prefería `idx_data_source` y la
+    consulta dejaba de estar cubierta; por eso el caso filtrado se exige aparte."""
     import sqlite3
 
     with tempfile.TemporaryDirectory() as tmpdir:
         RouteDatabase(Path(tmpdir) / "t.csv", Path(tmpdir) / "t.db").init_sqlite()
         conn = sqlite3.connect(Path(tmpdir) / "t.db")
-        conn.execute("DROP INDEX IF EXISTS idx_ruta_par_tiempo")  # una base de antes de este índice
+        conn.execute("DROP INDEX IF EXISTS idx_ruta_par_tiempo_fuente")  # una base de antes de este índice
         conn.close()
 
         db = RouteDatabase(Path(tmpdir) / "t.csv", Path(tmpdir) / "t.db")
@@ -189,13 +196,13 @@ def test_las_estadisticas_de_todas_las_rutas_salen_solo_del_indice():
             return c
 
         db._connect = espiar
-        db.get_all_routes_statistics(hours=24)
+        db.get_all_routes_statistics(hours=24, fuente=fuente)
         consulta = next(s for s in ejecutadas if "GROUP BY origin, destination" in s)
 
         conn = sqlite3.connect(Path(tmpdir) / "t.db")
         plan = " | ".join(fila[3] for fila in conn.execute("EXPLAIN QUERY PLAN " + consulta))
         conn.close()
-        assert "USING COVERING INDEX idx_ruta_par_tiempo" in plan and "TEMP B-TREE" not in plan, plan
+        assert "USING COVERING INDEX idx_ruta_par_tiempo_fuente" in plan and "TEMP B-TREE" not in plan, plan
 
 
 def _columnas_del_indice(ruta):
@@ -203,41 +210,93 @@ def _columnas_del_indice(ruta):
 
     conn = sqlite3.connect(ruta)
     try:
-        return [fila[2] for fila in conn.execute("PRAGMA index_info(idx_ruta_par_tiempo)")]
+        return [fila[2] for fila in conn.execute("PRAGMA index_info(idx_ruta_par_tiempo_fuente)")]
     finally:
         conn.close()
 
 
-def test_un_indice_con_el_mismo_nombre_y_menos_columnas_se_recrea(tmp_path):
-    """Regresión de code-review: `CREATE INDEX IF NOT EXISTS` mira el nombre, no las columnas, y un índice de cuatro
-    se quedaba para siempre; medido, es más lento que no tener índice. Uno ya correcto no se toca: reconstruirlo en cada
-    arranque bloquearía al recolector."""
+def _indices_de_rutas(ruta):
+    import sqlite3
+
+    conn = sqlite3.connect(ruta)
+    try:
+        nombres = [fila[1] for fila in conn.execute("PRAGMA index_list(route_measurements)")]
+        return sorted(n for n in nombres if n.startswith("idx_ruta"))
+    finally:
+        conn.close()
+
+
+_SEIS = ["origin", "destination", "timestamp", "travel_time_min", "traffic_delay_min", "average_speed_kmh"]
+
+
+@pytest.mark.parametrize("viejas", [_SEIS, _SEIS[:4]], ids=["seis", "cuatro"])
+def test_el_indice_anterior_de_una_base_existente_se_sustituye_por_el_de_la_fuente(tmp_path, viejas):
+    """Es el estado real de `data/mobility.db` antes de este cambio (seis columnas) y el de la regresión de code-review
+    (cuatro): con `IF NOT EXISTS` sobre el mismo nombre se quedarían para siempre y las consultas filtradas volverían a
+    la tabla. Las columnas se escriben literales: quien las cambie tiene que cambiar también el nombre del índice. Una
+    base ya al día no se toca: reconstruirlo en cada arranque bloquearía al recolector."""
     import sqlite3
 
     ruta = tmp_path / "t.db"
     RouteDatabase(tmp_path / "t.csv", ruta).init_sqlite()
-    buenas = _columnas_del_indice(ruta)
     conn = sqlite3.connect(ruta)
-    conn.execute("DROP INDEX idx_ruta_par_tiempo")
-    conn.execute(
-        "CREATE INDEX idx_ruta_par_tiempo ON route_measurements(origin, destination, timestamp, travel_time_min)"
-    )
+    conn.execute("DROP INDEX idx_ruta_par_tiempo_fuente")
+    conn.execute(f"CREATE INDEX idx_ruta_par_tiempo ON route_measurements({', '.join(viejas)})")
     conn.close()
 
     RouteDatabase(tmp_path / "t.csv", ruta).init_sqlite()
-    assert len(buenas) == 6 and _columnas_del_indice(ruta) == buenas
+    assert _indices_de_rutas(ruta) == ["idx_ruta_par_tiempo_fuente"]
+    assert _columnas_del_indice(ruta) == _SEIS + ["data_source"]
 
-    db, ejecutadas = RouteDatabase(tmp_path / "t.csv", ruta), []
+    def version_del_esquema():
+        conn = sqlite3.connect(ruta)
+        try:
+            return conn.execute("PRAGMA schema_version").fetchone()[0]
+        finally:
+            conn.close()
+
+    antes = version_del_esquema()
+    RouteDatabase(tmp_path / "t.csv", ruta).init_sqlite()
+    assert version_del_esquema() == antes
+
+
+def test_si_crear_el_indice_nuevo_falla_la_tabla_conserva_el_anterior(tmp_path, caplog):
+    """Regresión de code-review: el `DROP` se confirmaba solo y un `CREATE` fallido dejaba la base sin índice, con los
+    dashboards en recorrido completo (peor que antes de intentarlo). El fallo es un error real de SQLite, no un doble:
+    `max_page_count` impide crecer al fichero, así que el índice de siete columnas no cabe aunque se libere antes el de
+    seis."""
+    import sqlite3
+
+    ruta = tmp_path / "t.db"
+    base = RouteDatabase(tmp_path / "t.csv", ruta)
+    base.save_records_to_sqlite(
+        [
+            {"timestamp": f"2026-12-01T00:00:00.{i:06d}", "origin": "A", "destination": "B", "data_source": "tomtom"}
+            for i in range(3000)
+        ]
+    )
+    conn = sqlite3.connect(ruta)
+    conn.execute("DROP INDEX IF EXISTS idx_ruta_par_tiempo_fuente")
+    conn.execute("DROP INDEX IF EXISTS idx_ruta_par_tiempo")
+    conn.execute(f"CREATE INDEX idx_ruta_par_tiempo ON route_measurements({', '.join(_SEIS)})")
+    conn.execute("VACUUM")  # sin paginas libres que el CREATE pudiera reutilizar
+    paginas = conn.execute("PRAGMA page_count").fetchone()[0]
+    assert conn.execute("PRAGMA freelist_count").fetchone()[0] == 0
+    conn.close()
+
+    db = RouteDatabase(tmp_path / "t.csv", ruta)
     conectar = db._connect
 
-    def espiar():
+    def sin_sitio():
         c = conectar()
-        c.set_trace_callback(ejecutadas.append)
+        c.execute(f"PRAGMA max_page_count={paginas}")
         return c
 
-    db._connect = espiar
+    db._connect = sin_sitio
     db.init_sqlite()
-    assert ejecutadas and not any("DROP INDEX" in s for s in ejecutadas)
+
+    assert "database or disk is full" in caplog.text
+    assert _indices_de_rutas(ruta) == ["idx_ruta_par_tiempo"]
 
 
 def test_con_la_base_bloqueada_las_lecturas_siguen_aunque_no_se_cree_el_indice(tmp_path, caplog):
@@ -252,7 +311,7 @@ def test_con_la_base_bloqueada_las_lecturas_siguen_aunque_no_se_cree_el_indice(t
         [{"timestamp": "2026-12-01T00:00:00+00:00", "origin": "A", "destination": "B", "travel_time_min": 5.0}]
     )
     escritor = sqlite3.connect(ruta, isolation_level=None)
-    escritor.execute("DROP INDEX idx_ruta_par_tiempo")
+    escritor.execute("DROP INDEX idx_ruta_par_tiempo_fuente")
     escritor.execute("BEGIN IMMEDIATE")
     try:
         db = RouteDatabase(tmp_path / "t.csv", ruta)
@@ -266,13 +325,51 @@ def test_con_la_base_bloqueada_las_lecturas_siguen_aunque_no_se_cree_el_indice(t
         db._connect = sin_esperar
         stats = db.get_all_routes_statistics(hours=24 * 365 * 10)
         assert len(stats) == 1 and _columnas_del_indice(ruta) == []
-        assert "No se pudo crear idx_ruta_par_tiempo" in caplog.text
+        assert "No se pudo renovar el índice de rutas" in caplog.text
     finally:
         escritor.execute("ROLLBACK")
         escritor.close()
 
     RouteDatabase(tmp_path / "t.csv", ruta).init_sqlite()
-    assert len(_columnas_del_indice(ruta)) == 6
+    assert len(_columnas_del_indice(ruta)) == 7
+
+
+def test_el_filtro_de_fuente_solo_cuenta_las_mediciones_de_esa_fuente(tmp_path):
+    """Sin `fuente` se mezclan las dos, como hasta ahora; con ella, ni los recuentos ni las medias ven la otra."""
+    db = RouteDatabase(tmp_path / "t.csv", tmp_path / "t.db")
+    ahora = datetime.now(timezone.utc).isoformat()
+    db.save_records_to_sqlite(
+        [
+            {"timestamp": ahora, "origin": "Msida", "destination": "Gzira", "data_source": f, "travel_time_min": t}
+            for f, t in (("ors", 10.0), ("tomtom", 30.0))
+        ]
+    )
+
+    def resumen(fuente):
+        fila = db.get_all_routes_statistics(hours=1, fuente=fuente).iloc[0]
+        return int(fila["measurements"]), fila["avg_travel_time"]
+
+    assert resumen(None) == (2, 20.0)
+    assert resumen("ors") == (1, 10.0)
+    assert resumen("tomtom") == (1, 30.0)
+
+
+def test_una_fuente_invalida_se_rechaza_sin_abrir_la_base(tmp_path):
+    """Regresión de code-review: la fuente se validaba después de `_connect` y fuera del `try`, así que cada llamada
+    errónea dejaba una conexión abierta (en Windows con WAL retiene `-wal` y `-shm`). Se exige que no se abra ninguna:
+    así falla en cuanto la validación vuelva a quedar detrás de la conexión."""
+    db = RouteDatabase(tmp_path / "t.csv", tmp_path / "t.db")
+    db.init_sqlite()
+    conectar, abiertas = db._connect, []
+
+    def espiar():
+        abiertas.append(conectar())
+        return abiertas[-1]
+
+    db._connect = espiar
+    with pytest.raises(ValueError):
+        db.get_all_routes_statistics(fuente="ors' OR 1=1 --")
+    assert abiertas == []
 
 
 if __name__ == "__main__":

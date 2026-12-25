@@ -13,7 +13,8 @@ Las 3 dimensiones, con lo que ya existe en el proyecto:
     - competencia:    cuántos POIs de la categoría elegida hay cerca de la
                       zona (tabla `pois`, Overpass)
     - accesibilidad:  qué tan bien conectada está la zona con el resto
-                      (route_measurements, vía get_all_routes_statistics)
+                      (route_measurements, vía get_all_routes_statistics,
+                      solo OpenRouteService: ver src/fuentes.py)
 
 Corrección conocida: Overpass ve ~61% de los restaurantes reales que ve
 Foursquare (FOOD_DRINK_OSM_COVERAGE, más abajo; medido en
@@ -31,6 +32,7 @@ from typing import Dict, Optional, Sequence, Tuple
 
 import pandas as pd
 
+from src.fuentes import FUENTE_ACCESIBILIDAD
 from src.locations import LOCATIONS
 from src.ml.text_hibrido import interpretar
 
@@ -92,7 +94,7 @@ CRITERIOS = (
         "tiempo_viaje_prom",
         True,
         0.20,
-        "Tiempo de viaje medio de las rutas que tocan la zona. Menos es mejor.",
+        "Tiempo de viaje medio, sin tráfico en vivo (OpenRouteService), de las rutas que tocan la zona. Menos es mejor.",
     ),
     Criterio(
         "mercado",
@@ -194,8 +196,12 @@ def zone_accessibility(db, hours: int = DEFAULT_ROUTE_HOURS) -> pd.DataFrame:
     """Tiempo de viaje promedio de las rutas que tocan cada zona (como
     origen o como destino) — un proxy de qué tan conectada está. Se usa
     get_all_routes_statistics(), que ya existe y agrega en una sola
-    consulta (ver la corrección de rendimiento de los dashboards)."""
-    stats = db.get_all_routes_statistics(hours=hours)
+    consulta (ver la corrección de rendimiento de los dashboards).
+
+    Solo ORS: la accesibilidad es estructural (cómo de lejos está la zona), no el atasco del momento, y mezclar
+    fuentes haría depender el valor de la proporción de mediciones que haya de cada una. Una base sin mediciones de ORS
+    deja el criterio sin dato; no se sustituye en silencio por TomTom."""
+    stats = db.get_all_routes_statistics(hours=hours, fuente=FUENTE_ACCESIBILIDAD)
     rows = []
     for zone in LOCATIONS:
         touching = stats[(stats.origin == zone) | (stats.destination == zone)]

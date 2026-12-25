@@ -43,7 +43,7 @@ def _medicion(ts, origin, destination, minutos):
         "timestamp": ts.isoformat(),
         "origin": origin,
         "destination": destination,
-        "data_source": "tomtom",
+        "data_source": "ors",
         "travel_time_min": minutos,
         "distance_km": 3.0,
     }
