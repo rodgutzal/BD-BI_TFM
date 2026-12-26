@@ -26,8 +26,9 @@ import pandas as pd
 
 from src.locations import LOCATIONS
 
-# `src.ml` se importa dentro de las funciones que lo usan: este módulo lo carga src.location_scoring, y arriba arrastraría
-# panorama -> grid (scipy) a todo el que puntúe zonas, además de dejar a un paso un ciclo de importación.
+# `inputs_bundle` se importa dentro de las funciones que lo usan. Este módulo lo carga src.location_scoring: arriba, un
+# fallo al importarlo tumbaría la puntuación entera, también a quien no tiene artefacto, y `read_coste` no podría
+# convertirlo en un aviso.
 
 DIRECTORIO = Path(__file__).resolve().parents[1] / "data" / "ml"
 ARCHIVOS = {"datos": "coste_zona.csv", "manifest": "coste_zona_manifest.json"}
@@ -127,9 +128,9 @@ def read_coste(directorio=None) -> CosteZona:
     directorio = Path(directorio or DIRECTORIO)
     if not any((directorio / nombre).exists() for nombre in ARCHIVOS.values()):
         return CosteZona()
-    from src.ml.panorama import verify_manifest
-
     try:
+        from src.ml.inputs_bundle import verify_manifest
+
         problemas = verify_manifest(directorio, ARCHIVOS["manifest"], [ARCHIVOS["datos"]], FORMATO)
         if problemas:
             return CosteZona(presente=True, problema="; ".join(problemas))
@@ -151,6 +152,8 @@ def read_coste(directorio=None) -> CosteZona:
         indice = pd.to_numeric(tabla["indice"])
         if not indice.index.is_unique or not all(math.isfinite(v) and v > 0 for v in indice):
             return CosteZona(presente=True, problema="hay zonas repetidas o índices que no son números positivos")
+    except ImportError as e:
+        return CosteZona(presente=True, problema=f"no se pudo importar la comprobación de integridad: {e}")
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
         return CosteZona(presente=True, problema=f"no se pudo leer: {e}")
     # Se compara con las zonas de HOY, no con lo que dijera el manifiesto: una zona nueva en el proyecto también cuenta.

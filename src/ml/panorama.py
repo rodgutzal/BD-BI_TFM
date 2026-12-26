@@ -29,7 +29,7 @@ from src.locations import LOCATIONS
 from src.ml import grid
 from src.ml.business_profiles import BusinessProfile
 from src.ml.cell_counts import CellCounts
-from src.ml.inputs_bundle import file_hash
+from src.ml.inputs_bundle import file_hash, verify_manifest
 from src.ml.lenses import compute_lenses
 from src.ml.osm_context import CONTEXTO
 
@@ -157,29 +157,6 @@ def write_outputs(out_dir, panorama: pd.DataFrame, counts: CellCounts, manifiest
 def verify_outputs(out_dir) -> list:
     """Comprueba que los CSV de `out_dir` coinciden con su manifiesto. Devuelve la lista de problemas (vacía = íntegro)."""
     return verify_manifest(out_dir, ARCHIVOS["manifest"], (ARCHIVOS["panorama"], ARCHIVOS["cell_counts"]), FORMATO)
-
-
-def verify_manifest(out_dir, nombre_manifiesto: str, nombres, formato: int) -> list:
-    """La comprobación de `verify_outputs` para cualquier artefacto con la misma forma de manifiesto (`formato` y
-    `archivos.<nombre>.sha256`): la usa también el coste por zona (src/coste_zona.py)."""
-    directorio = Path(out_dir)
-    try:
-        manifiesto = json.loads((directorio / nombre_manifiesto).read_text(encoding="utf-8"))
-    except (OSError, ValueError) as e:
-        return [f"no se pudo leer el manifiesto: {e}"]
-    problemas = []
-    if manifiesto.get("formato") != formato:
-        problemas.append(f"formato {manifiesto.get('formato')!r}, se esperaba {formato}")
-    for nombre in nombres:
-        ruta = directorio / nombre
-        esperado = manifiesto.get("archivos", {}).get(nombre)
-        if not ruta.exists():
-            problemas.append(f"falta {nombre}")
-        elif esperado is None:
-            problemas.append(f"{nombre} no está en el manifiesto")
-        elif file_hash(ruta) != esperado.get("sha256"):
-            problemas.append(f"{nombre}: el contenido no coincide con el hash del manifiesto")
-    return problemas
 
 
 def read_panorama(out_dir, verificar: bool = True) -> pd.DataFrame:

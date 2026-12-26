@@ -19,6 +19,7 @@ constancia de con qué datos y versiones se produjo cada resultado (`provenance`
 """
 
 import hashlib
+import json
 import platform
 import sqlite3
 import sys
@@ -81,6 +82,30 @@ def file_hash(path) -> str:
         for bloque in iter(lambda: f.read(1 << 20), b""):
             h.update(bloque)
     return h.hexdigest()
+
+
+def verify_manifest(out_dir, nombre_manifiesto: str, nombres, formato: int) -> list:
+    """Comprueba los archivos de un artefacto contra su manifiesto (`formato` y `archivos.<nombre>.sha256`) y devuelve la
+    lista de problemas (vacía = íntegro). La usan el panorama y el coste por zona (src/coste_zona.py). Vive aquí y no en
+    el panorama porque aquel arrastra grid y con él scipy, que quien solo comprueba un hash no necesita."""
+    directorio = Path(out_dir)
+    try:
+        manifiesto = json.loads((directorio / nombre_manifiesto).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        return [f"no se pudo leer el manifiesto: {e}"]
+    problemas = []
+    if manifiesto.get("formato") != formato:
+        problemas.append(f"formato {manifiesto.get('formato')!r}, se esperaba {formato}")
+    for nombre in nombres:
+        ruta = directorio / nombre
+        esperado = manifiesto.get("archivos", {}).get(nombre)
+        if not ruta.exists():
+            problemas.append(f"falta {nombre}")
+        elif esperado is None:
+            problemas.append(f"{nombre} no está en el manifiesto")
+        elif file_hash(ruta) != esperado.get("sha256"):
+            problemas.append(f"{nombre}: el contenido no coincide con el hash del manifiesto")
+    return problemas
 
 
 def library_versions() -> Dict[str, str]:

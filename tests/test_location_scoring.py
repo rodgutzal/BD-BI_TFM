@@ -192,9 +192,11 @@ def _features(**cols):
 
 
 def test_pesos_por_defecto_suman_uno():
-    """Los seis criterios que no dependen del artefacto local de coste suman 1 de fábrica. Los tres de la base pesan más que las tres lentes del
-    panorama: la población y la competencia son medidas directas, las lentes son proxies de OpenStreetMap."""
-    assert sum(v for k, v in DEFAULT_WEIGHTS.items() if k != "coste") == pytest.approx(1.0)
+    """`DEFAULT_WEIGHTS` suma 1 y `score_zones` lo acepta tal cual (code-review: al entrar el coste sumaba 1,15 y lanzaba
+    `ValueError`). Los tres de la base pesan más que las tres lentes del panorama: la población y la competencia son
+    medidas directas, las lentes son proxies de OpenStreetMap."""
+    assert sum(DEFAULT_WEIGHTS.values()) == pytest.approx(1.0, abs=1e-6)
+    assert list(score_zones(_features(), DEFAULT_WEIGHTS).index) == ["C", "B", "A"]
     assert set(DEFAULT_WEIGHTS) == {c.clave for c in ls.CRITERIOS}
     base = DEFAULT_WEIGHTS["demanda"] + DEFAULT_WEIGHTS["competencia"] + DEFAULT_WEIGHTS["accesibilidad"]
     assert base > 0.5

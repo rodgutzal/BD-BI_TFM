@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**74 archivos · 1677 funciones de test · 2018 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**74 archivos · 1679 funciones de test · 2020 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -27,7 +27,7 @@
 | [`tests/test_coast_filter.py`](#teststest_coast_filterpy) | 12 | 13 |
 | [`tests/test_collector.py`](#teststest_collectorpy) | 38 | 38+ |
 | [`tests/test_config.py`](#teststest_configpy) | 4 | 4 |
-| [`tests/test_coste_zona.py`](#teststest_coste_zonapy) | 32 | 52+ |
+| [`tests/test_coste_zona.py`](#teststest_coste_zonapy) | 34 | 54+ |
 | [`tests/test_dashboards_executive_maps.py`](#teststest_dashboards_executive_mapspy) | 42 | 53+ |
 | [`tests/test_data_profile.py`](#teststest_data_profilepy) | 15 | 15 |
 | [`tests/test_database.py`](#teststest_databasepy) | 11 | 13+ |
@@ -624,6 +624,8 @@
 - `test_sin_artefacto_no_hay_nada_que_decir` — Quien no tiene el archivo: ni valores, ni problema, ni zonas que nombrar.
 - `test_un_artefacto_estropeado_se_rechaza_sin_reventar` ×4 — Un CSV tocado a mano no cuadra con su sha256; sin manifiesto o sin año no se puede declarar el dato.
 - `test_un_manifiesto_que_declara_otra_cosa_no_se_interpreta` — QA: con «uso: comercial» editado a mano, la pantalla decía «es comercial, no comercial». El texto fijo solo vale para lo que escribe la herramienta, así que cualquier otra declaración deja el criterio sin usar.
+- `test_si_la_comprobacion_no_se_puede_importar_se_dice_y_no_se_lanza` — Code-review: el import estaba fuera del `try`, así que en un entorno donde `src.ml` no importa, solo quien tenía el artefacto recibía una excepción. Se bloquean el panorama (donde vivía la comprobación) y el módulo donde vive.
+- `test_leer_un_artefacto_presente_no_arrastra_scipy` — Code-review: la comprobación de integridad vivía en el panorama, así que con el artefacto puesto entraban grid y scipy aunque el módulo dijera evitarlos. En un proceso aparte, porque en este ya está todo importado.
 - `test_con_siete_criterios_los_pesos_suman_uno_y_el_coste_pesa_menos_que_los_dos_grandes` — 0,15: por debajo de población y competencia porque es un proxy; renormalizado, todo suma 1.
 - `test_el_readme_da_los_pesos_que_de_verdad_hay` — QA: el README seguía publicando los pesos de cuando había tres criterios. La tabla se compara con `CRITERIOS`.
 - `test_sin_artefacto_utilizable_el_puntaje_es_bit_a_bit_el_de_develop` ×6 — Lo que puntúa la pantalla sin artefacto, con uno al que le falta una zona o con uno roto es EXACTAMENTE lo que daba `develop`: mismos bits y mismo orden. Si la zona sin valor entrara como 0,5, esto fallaría.
@@ -1025,7 +1027,7 @@
 - `test_competencia_sin_pois_es_cero` — Sin POIs, la competencia de todas las zonas es 0.
 - `test_accesibilidad_promedia_rutas_que_tocan_la_zona` — La accesibilidad de una zona es el tiempo de viaje medio de las rutas que la tocan; una zona sin rutas queda en NaN.
 - `test_la_accesibilidad_no_mezcla_fuentes` — La accesibilidad sale solo de ORS: las mediciones de TomTom no mueven el valor ni rellenan una zona sin ORS. Si alguien vuelve a mezclar, el valor de cada zona pasa a depender de cuántas mediciones haya de cada proveedor.
-- `test_pesos_por_defecto_suman_uno` — Los seis criterios que no dependen del artefacto local de coste suman 1 de fábrica. Los tres de la base pesan más que las tres lentes del panorama: la población y la competencia son medidas directas, las lentes son proxies de OpenStreetMap.
+- `test_pesos_por_defecto_suman_uno` — `DEFAULT_WEIGHTS` suma 1 y `score_zones` lo acepta tal cual (code-review: al entrar el coste sumaba 1,15 y lanzaba `ValueError`). Los tres de la base pesan más que las tres lentes del panorama: la población y la competencia son medidas directas, las lentes son proxies de OpenStreetMap.
 - `test_pesos_que_no_suman_uno_lanzan_error` — Unos pesos que no suman 1 lanzan `ValueError`.
 - `test_mas_demanda_mejora_el_puntaje` — A igualdad de lo demás, más demanda mejora el puntaje de la zona.
 - `test_mas_competencia_empeora_el_puntaje` — A igualdad de lo demás, más competencia empeora el puntaje.

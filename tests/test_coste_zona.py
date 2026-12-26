@@ -307,6 +307,30 @@ def test_un_manifiesto_que_declara_otra_cosa_no_se_interpreta(tmp_path, campo):
     assert leido.valores is None and campo in leido.problema
 
 
+def test_si_la_comprobacion_no_se_puede_importar_se_dice_y_no_se_lanza(tmp_path, monkeypatch):
+    """Code-review: el import estaba fuera del `try`, así que en un entorno donde `src.ml` no importa, solo quien tenía
+    el artefacto recibía una excepción. Se bloquean el panorama (donde vivía la comprobación) y el módulo donde vive."""
+    artefacto(tmp_path)
+    for modulo in ("src.ml.panorama", "src.ml.inputs_bundle"):
+        monkeypatch.setitem(sys.modules, modulo, None)
+    leido = cz.read_coste(tmp_path)
+    assert isinstance(leido, cz.CosteZona) and leido.presente and leido.valores is None
+    assert "no se pudo importar" in leido.problema
+
+
+def test_leer_un_artefacto_presente_no_arrastra_scipy(tmp_path):
+    """Code-review: la comprobación de integridad vivía en el panorama, así que con el artefacto puesto entraban grid y
+    scipy aunque el módulo dijera evitarlos. En un proceso aparte, porque en este ya está todo importado."""
+    codigo = (
+        "import sys; from src import coste_zona as cz; leido = cz.read_coste(sys.argv[1]); "
+        "print(leido.valores is not None, "
+        "[m for m in ('scipy', 'src.ml.panorama', 'src.ml.grid') if m in sys.modules])"
+    )
+    orden = [sys.executable, "-c", codigo, str(artefacto(tmp_path))]
+    salida = subprocess.run(orden, cwd=ROOT, capture_output=True, text=True, check=True)
+    assert salida.stdout.strip() == "True []"
+
+
 # ---- el criterio ---------------------------------------------------------------------------------------------------
 def test_con_siete_criterios_los_pesos_suman_uno_y_el_coste_pesa_menos_que_los_dos_grandes():
     """0,15: por debajo de población y competencia porque es un proxy; renormalizado, todo suma 1."""
@@ -322,7 +346,8 @@ def test_el_readme_da_los_pesos_que_de_verdad_hay():
     lineas = (ROOT / "README.md").read_text(encoding="utf-8").splitlines()
     i = next(i for i, linea in enumerate(lineas) if linea.startswith("| demanda | competencia |"))
     claves, _, valores = ([c.strip() for c in linea.strip("|").split("|")] for linea in lineas[i : i + 3])
-    assert dict(zip(claves, map(float, valores))) == ls.DEFAULT_WEIGHTS
+    # La tabla da los pesos «antes de renormalizar»: los de `CRITERIOS`, no `DEFAULT_WEIGHTS`, que ya suma 1.
+    assert dict(zip(claves, map(float, valores))) == {c.clave: c.peso_defecto for c in ls.CRITERIOS}
 
 
 def _tabla_de_referencia():

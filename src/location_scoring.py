@@ -141,7 +141,6 @@ CRITERIOS = (
     ),
 )
 POR_CLAVE = {c.clave: c for c in CRITERIOS}
-DEFAULT_WEIGHTS = {c.clave: c.peso_defecto for c in CRITERIOS}
 
 
 def criterios_disponibles(features: pd.DataFrame) -> Tuple[Criterio, ...]:
@@ -157,6 +156,10 @@ def pesos_por_defecto(criterios: Sequence[Criterio]) -> Dict[str, float]:
     if total <= 0:
         return {c.clave: 1 / len(criterios) for c in criterios} if criterios else {}
     return {c.clave: c.peso_defecto / total for c in criterios}
+
+
+# Renormalizados, para que `score_zones` los acepte: los `peso_defecto` de todos los criterios suman más de 1.
+DEFAULT_WEIGHTS = pesos_por_defecto(CRITERIOS)
 
 
 def _haversine_m(lat1, lon1, lat2, lon2) -> float:
