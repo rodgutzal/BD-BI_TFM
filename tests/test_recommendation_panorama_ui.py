@@ -2,6 +2,7 @@
 versionada en data/ml/. Comprueban lo que promete el diseño: lentes por separado sin puntaje combinado, el perfil usado
 siempre indicado, los controles que recalculan, la brecha etiquetada como exploratoria y que no cambia con el perfil."""
 
+import json
 import shutil
 import sys
 from pathlib import Path
@@ -14,6 +15,7 @@ from streamlit.testing.v1 import AppTest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from src import coste_zona as cz  # noqa: E402
 from src import location_scoring as ls  # noqa: E402
 from src.database import RouteDatabase  # noqa: E402
 from src.location_scoring import recommend_for_category  # noqa: E402
@@ -912,14 +914,19 @@ def test_con_zona_desconocida_no_se_ofrece_la_lente_ni_se_habla_de_celdas():
 
 
 # ---- ajustes: filtro de zonas y seis criterios -------------------------------------------------------------------
-def test_los_ajustes_ofrecen_un_deslizador_por_criterio_disponible(pagina):
+def test_los_ajustes_ofrecen_un_deslizador_por_criterio_disponible(pagina, con_y_sin_coste):
     """Con data/ml hay más de tres factores, y están los tres nuevos. La base de prueba no tiene rutas guardadas, así
-    que accesibilidad no se ofrece: un criterio sin datos no debe salir como si se pudiera usar."""
-    from src import location_scoring as ls
+    que accesibilidad no se ofrece: un criterio sin datos no debe salir como si se pudiera usar.
+
+    Code-review: la etiqueta del coste la pone el manifiesto, no `CRITERIOS`; la aserción anterior solo se sostenía porque
+    ningún test de esta pantalla veía el artefacto."""
+    conocidas = {c.etiqueta for c in ls.CRITERIOS if c.clave != "coste"}
+    del_coste = {cz.etiqueta(con_y_sin_coste)} if con_y_sin_coste else set()
 
     pagina.run()
     etiquetas = {s.label for s in pagina.slider}
-    assert etiquetas <= {c.etiqueta for c in ls.CRITERIOS}
+    assert etiquetas <= conocidas | del_coste
+    assert del_coste <= etiquetas
     assert len(etiquetas) > 3
     assert {"Mercado por segmento (proxy OSM)", "Proveedores cerca", "Diversidad de proveedores"} <= etiquetas
     assert "Accesibilidad" not in etiquetas  # sin rutas en esta base
@@ -966,20 +973,24 @@ def test_dejar_el_filtro_vacio_avisa_y_usa_todas(pagina):
     assert len(tabla.value) == len(LOCATIONS)
 
 
-def test_el_desglose_de_aportacion_sale_en_la_pantalla(pagina):
-    """Cada factor puntuado tiene su columna en el desglose, y las filas suman el puntaje."""
+def test_el_desglose_de_aportacion_sale_en_la_pantalla(pagina, con_y_sin_coste):
+    """Cada factor puntuado tiene su columna en el desglose, y las filas suman el puntaje. Las cabeceras usan el nombre
+    CORTO: en la revisión visual, la etiqueta larga del coste se cortaba y se llevaba el «(peso …)»."""
     pagina.run()
     pagina.text_input[0].set_value("un restaurante")
     next(b for b in pagina.button if "Buscar" in b.label).click().run()
     assert any("De dónde sale cada puntaje" in e.label for e in pagina.expander)
-    etiquetas = {s.label for s in pagina.slider}
+    ofrecidos = {s.key.removeprefix("reco_peso_") for s in pagina.slider}
+    assert ("coste" in ofrecidos) == bool(con_y_sin_coste)
+    cortas = {ls.POR_CLAVE[k].corta for k in ofrecidos}
     columnas = [list(getattr(d.value, "columns", [])) for d in pagina.dataframe]
-    # Cambiado: las cabeceras de aporte llevan ahora el peso («Población (censo) (peso 0.30)»), así que cada etiqueta del
-    # slider es el comienzo de una cabecera, ya no la cabecera entera.
     desglose = next(
-        c for c in columnas if "Puntaje" in c and all(any(h.startswith(f"{e} (peso ") for h in c) for e in etiquetas)
+        c for c in columnas if "Puntaje" in c and all(any(h.startswith(f"{e} (peso ") for h in c) for e in cortas)
     )
     tabla = next(d.value for d in pagina.dataframe if list(d.value.columns) == desglose)
+    # la zona se queda fija al desplazar: si no, en una ventana estrecha el último aporte se lee sin su nombre
+    elemento = next(d for d in pagina.dataframe if list(d.value.columns) == desglose)
+    assert json.loads(elemento.proto.columns)["Zona"]["pinned"] is True
     aportes = tabla[[c for c in desglose if c not in ("Zona", "Puntaje")]]
     assert aportes.sum(axis=1).round(9).equals(tabla["Puntaje"].round(9))
 
@@ -1239,7 +1250,7 @@ rd.render_summary(out, [ls.POR_CLAVE["demanda"]], None, {zona!r})
         assert any(esperado in m.value for m in at.markdown), (zona, esperado)
 
 
-def test_el_resumen_dice_cuantos_factores_muestra_de_los_que_hay(pagina):
+def test_el_resumen_dice_cuantos_factores_muestra_de_los_que_hay(pagina, con_y_sin_coste):
     """Code-review: nombraba 3 de hasta 6 sin decir que eran solo 3.
 
     QA de Codex: el test fijaba «3 de N» a mano, así que fallaría al cambiar los criterios aunque el resumen fuera
@@ -1254,9 +1265,9 @@ def test_el_resumen_dice_cuantos_factores_muestra_de_los_que_hay(pagina):
     linea = next(m for m in textos(pagina.markdown) if m.startswith("Lo que más pesa"))
 
     db = rd.get_database()  # el de la pantalla: la fixture lo inyecta
-    criterios = rd._criterios(db, "food_drink")
+    features, criterios = rd._puntuables(db, "food_drink", cz.read_coste())
     pesos = rd.normalize_weights({c.clave: c.peso_defecto for c in criterios}, criterios)
-    out = rd.score_zones(rd._features_por_zona(db, "food_drink"), dict(sorted(pesos.items())))
+    out = rd.score_zones(features, dict(sorted(pesos.items())))
     resumen = rd.build_summary(out, criterios, zona=out.index[0])
     con_dato = [f for f in resumen["factores"] if not f["sin_dato"]]
     esperados = min(len(con_dato), rd.FACTORES_RESUMEN)
@@ -1390,17 +1401,42 @@ def test_una_ejecucion_de_la_pantalla_pide_las_features_una_sola_vez(pagina, mon
 
 
 @pytest.mark.parametrize("categoria", ["food_drink", "hospital"])
-def test_puntuar_sobre_las_features_cacheadas_da_lo_mismo_que_recommend_for_category(pagina, categoria):
+def test_puntuar_sobre_las_features_cacheadas_da_lo_mismo_que_recommend_for_category(
+    pagina, categoria, con_y_sin_coste
+):
     """El cambio es de dónde se gasta el tiempo, no de resultado: celda a celda, la tabla de la pantalla es la de
-    `recommend_for_category` con las mismas lentes y pesos, también cuando sale de la caché."""
+    `recommend_for_category` con las mismas lentes y pesos, también cuando sale de la caché.
+
+    Code-review: la pantalla añadía el coste por un camino que la API no tenía, y este test no lo veía porque comparaba
+    contra `_features_por_zona`, que `main` ya no usa tal cual. Se compara con lo que `main` puntúa (`_puntuables`)."""
     db = rd.get_database()
-    criterios = rd._criterios(db, categoria)
+    features, criterios = rd._puntuables(db, categoria, cz.read_coste())
+    assert ("coste" in [c.clave for c in criterios]) == bool(con_y_sin_coste)
     for factor in (1, 3):
         crudos = {c.clave: c.peso_defecto * (factor if c.clave == "demanda" else 1) for c in criterios}
         pesos = tuple(sorted(rd.normalize_weights(crudos, criterios).items()))
         esperado = recommend_for_category(db, categoria, weights=dict(pesos), medianas=rd._medianas_por_zona(categoria))
-        obtenido = rd.score_zones(rd._features_por_zona(db, categoria), dict(pesos))
+        obtenido = rd.score_zones(features, dict(pesos))
         pd.testing.assert_frame_equal(obtenido, esperado, check_exact=True)
+
+
+def test_la_tabla_que_se_ve_es_la_que_devuelve_la_api_con_los_pesos_de_los_deslizadores(pagina, con_y_sin_coste):
+    """De punta a punta, sin reconstruir nada de la pantalla: se lee la tabla dibujada y los deslizadores, y la API con
+    esos pesos tiene que dar el mismo orden y los mismos puntajes. Con el artefacto, los pesos incluyen `coste`; si la
+    API no sabe construir esa columna lo descarta, renormaliza el resto y devuelve otro ranking sin ningún error."""
+    _buscar(pagina)
+    crudos = {s.key.removeprefix("reco_peso_"): s.value for s in pagina.slider}
+    assert ("coste" in crudos) == bool(con_y_sin_coste)
+    pesos = rd.normalize_weights(crudos, [])
+    tabla = next(d.value for d in pagina.dataframe if "Datos completos" in " ".join(map(str, d.value.columns)))
+
+    api = recommend_for_category(
+        rd.get_database(), "food_drink", weights=pesos, medianas=rd._medianas_por_zona("food_drink")
+    )
+
+    assert list(api.index) == list(tabla["Zona"])
+    assert api["score"].to_numpy() == pytest.approx(tabla["Puntaje"].to_numpy(), abs=1e-12)
+    assert ("coste_norm" in api) == bool(con_y_sin_coste)
 
 
 def test_sin_demografia_la_pantalla_sigue_dejando_el_aviso_en_el_log(tmp_path, caplog):

@@ -105,3 +105,16 @@ graphify-out/
 .claude/
 .codex/
 
+
+# Coste por zona (NSO Malta): sus condiciones de reutilizacion no se han podido leer y el repositorio es publico, asi
+# que ni el archivo descargado ni lo que sale de el (tools/build_coste_zona.py) se versionan. Ver docs/COSTE_DE_ALQUILER.md.
+# Por NOMBRE y no por ruta: `--out` de la herramienta admite cualquier carpeta y data/ml es solo su valor por defecto.
+coste_zona.csv
+coste_zona_manifest.json
+# Las hojas de calculo, en todo el repositorio y no solo bajo data/: el original descargado puede quedar en cualquier
+# carpeta. Consecuencia asumida: una hoja legitima habria que anadirla con `git add -f`.
+# `xl[st]*` cubre xls, xlsx, xlsm, xlsb y las plantillas xltx/xltm (openpyxl abre xlsm, xltx y xltm; `*.xls*` solo NO
+# alcanza a las plantillas). Las clases [xX] porque en Linux y en Docker el patron distingue mayusculas. `ods` no lo
+# lee la herramienta, pero un original en ese formato tampoco puede subirse.
+*.[xX][lL][sStT]*
+*.[oO][dD][sS]

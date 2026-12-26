@@ -46,3 +46,11 @@ tests
 
 # Paquete de entrada del ML (fase 1c): no va dentro de la imagen del dashboard
 data/ml_inputs*.sqlite
+
+# Coste por zona (NSO): no se hornea en la imagen. El contenedor lo ve por el volumen ./data.
+# Por nombre en cualquier carpeta (`**/`), porque `--out` admite otras ademas de data/ml.
+**/coste_zona.csv
+**/coste_zona_manifest.json
+# Toda hoja de calculo (ver .gitignore: incluye las plantillas xlt*, mayusculas y ods).
+**/*.[xX][lL][sStT]*
+**/*.[oO][dD][sS]

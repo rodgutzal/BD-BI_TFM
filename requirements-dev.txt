@@ -44,6 +44,9 @@ prophet>=1.1
 # falta si se corre src/demographics_extraction.py)
 datacommons-client[Pandas]
 
+# Lectura del XLSX de la NSO (tools/build_coste_zona.py): solo en la maquina que genera el artefacto local
+openpyxl>=3.1
+
 # Documentation
 sphinx>=6.0
 sphinx-rtd-theme>=1.3

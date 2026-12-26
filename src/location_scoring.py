@@ -32,6 +32,7 @@ from typing import Dict, Optional, Sequence, Tuple
 
 import pandas as pd
 
+from src import coste_zona as cz
 from src.fuentes import FUENTE_ACCESIBILIDAD
 from src.locations import LOCATIONS
 from src.ml.text_hibrido import interpretar
@@ -53,9 +54,9 @@ DEFAULT_ROUTE_HOURS = 24 * 365 * 10  # "todo el histórico" (ver analyst_dashboa
 class Criterio:
     """Una dimensión del puntaje: de qué columna sale, hacia dónde es mejor y cómo se le explica al usuario.
 
-    `invertir` dice que MENOS es mejor (competencia, tiempo de viaje). Al normalizar se le da la vuelta, así que las
-    seis columnas acaban orientadas igual —más alto = mejor para el negocio— y los pesos se leen siempre como «cuánto
-    me importa esto», sin convenciones de signo que recordar."""
+    `invertir` dice que MENOS es mejor (competencia, tiempo de viaje, coste). Al normalizar se le da la vuelta, así que
+    todas las columnas acaban orientadas igual —más alto = mejor para el negocio— y los pesos se leen siempre como
+    «cuánto me importa esto», sin convenciones de signo que recordar."""
 
     clave: str
     etiqueta: str  # para el deslizador, donde cabe el matiz
@@ -66,8 +67,10 @@ class Criterio:
     ayuda: str
 
 
-# Las tres primeras salen de la base (demografía, POIs, rutas). Las tres últimas son lentes del panorama por celda,
-# agregadas por zona: existen solo si data/ml/ está disponible, y usan el perfil POR DEFECTO de la categoría.
+# Las tres primeras salen de la base (demografía, POIs, rutas). Las tres siguientes son lentes del panorama por celda,
+# agregadas por zona: existen solo si data/ml/ está disponible, y usan el perfil POR DEFECTO de la categoría. El coste
+# sale de un artefacto local que no se versiona (src/coste_zona.py): sin él no existe. Pesa 0,15, por debajo de
+# población y competencia, porque es un proxy de venta residencial y no el alquiler de un local.
 CRITERIOS = (
     Criterio(
         "demanda",
@@ -123,6 +126,18 @@ CRITERIOS = (
         False,
         0.05,
         "Qué fracción de los tipos de proveedor están presentes. Distingue «muchos de lo mismo» de «surtido completo».",
+    ),
+    # La pantalla sustituye etiqueta y ayuda por las del manifiesto, que llevan el año (coste_zona.con_texto).
+    Criterio(
+        "coste",
+        "Coste bajo: precio de venta residencial, no alquiler (proxy experimental)",
+        # La corta también dice «venta» y «residencial»: es lo que se lee en el resumen, el gráfico y las tablas, antes
+        # de llegar al aviso, y «coste» a secas se entendería como el alquiler del local.
+        "Venta residencial barata (proxy)",
+        cz.COLUMNA,
+        True,
+        0.15,
+        "Nivel relativo de precios de venta de vivienda en la localidad (experimental). No es el alquiler de un local.",
     ),
 )
 POR_CLAVE = {c.clave: c for c in CRITERIOS}
@@ -245,13 +260,22 @@ def build_zone_features(
     return df
 
 
+def unir_coste(features: pd.DataFrame, coste: cz.CosteZona) -> pd.DataFrame:
+    """La tabla por zona con la columna del coste, si el artefacto local está completo; si no, la tabla tal cual. Es el
+    único sitio donde se une, para que la pantalla y `recommend_for_category` no puedan puntuar tablas distintas."""
+    return features if coste.valores is None else features.join(coste.valores)
+
+
 def score_zones(features: pd.DataFrame, weights: Optional[Dict[str, float]] = None) -> pd.DataFrame:
     """Normaliza y combina los criterios disponibles. Los de «menos es mejor» se invierten (1 - normalizado) antes de
     ponderar, así todos quedan orientados igual.
 
     Sin `weights` usa los de fábrica de los criterios disponibles, renormalizados: una tabla sin las lentes del
     panorama se puntúa con los tres de la base, sin que el usuario tenga que saberlo. Con `weights` explícitos, nombrar
-    un criterio que esta tabla no puede puntuar es un error: callarlo daría un puntaje que no es el que se pidió.
+    un criterio que esta tabla no puede puntuar NO es un error: se anota un `warning` en el log, se deja fuera y los
+    demás se reparten su peso, así que el orden puede diferir del que se pidió y quien llama solo lo sabe por el log (o
+    mirando qué columnas `peso_<clave>` vuelven). Sí se lanza `ValueError` si los pesos pedidos no suman 1, si ninguno
+    de los nombrados tiene datos o si los que quedan suman cero.
 
     Añade, por cada criterio puntuado, `<clave>_norm` (0-1, ya orientado) y `aporte_<clave>` (peso × normalizado), para
     que la pantalla pueda enseñar de dónde sale cada puntaje en vez de un número suelto. Añade también `peso_<clave>`:
@@ -436,8 +460,16 @@ def recommend_for_category(
     medianas: Optional[pd.DataFrame] = None,
 ) -> pd.DataFrame:
     """Features por zona y puntaje para una categoría ya decidida (ya sea interpretada del texto o elegida por el
-    usuario). `medianas`: las lentes del panorama por zona, si están disponibles."""
+    usuario). `medianas`: las lentes del panorama por zona, si están disponibles.
+
+    El coste se lee aquí del artefacto local, como hace la pantalla: sin esto, los pesos que ella produce (que incluyen
+    `coste`) perdían ese criterio al pasarlos por aquí y devolvían otro orden."""
     features = build_zone_features(db, category, radius_m, medianas=medianas)
+    coste = cz.read_coste()
+    if coste.presente and coste.valores is None:
+        motivo = coste.problema or f"sin valor: {', '.join(coste.sin_valor)}"
+        logger.warning("El artefacto local de coste no se puede usar (%s): se puntúa sin ese criterio", motivo)
+    features = unir_coste(features, coste)
     if features["demanda"].isna().all():
         logger.warning("Ninguna zona tiene demografía cargada — el score de demanda será neutral (0.5) para todas")
     return score_zones(features, weights)

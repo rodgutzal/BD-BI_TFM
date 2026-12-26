@@ -156,15 +156,21 @@ def write_outputs(out_dir, panorama: pd.DataFrame, counts: CellCounts, manifiest
 
 def verify_outputs(out_dir) -> list:
     """Comprueba que los CSV de `out_dir` coinciden con su manifiesto. Devuelve la lista de problemas (vacía = íntegro)."""
+    return verify_manifest(out_dir, ARCHIVOS["manifest"], (ARCHIVOS["panorama"], ARCHIVOS["cell_counts"]), FORMATO)
+
+
+def verify_manifest(out_dir, nombre_manifiesto: str, nombres, formato: int) -> list:
+    """La comprobación de `verify_outputs` para cualquier artefacto con la misma forma de manifiesto (`formato` y
+    `archivos.<nombre>.sha256`): la usa también el coste por zona (src/coste_zona.py)."""
     directorio = Path(out_dir)
     try:
-        manifiesto = json.loads((directorio / ARCHIVOS["manifest"]).read_text(encoding="utf-8"))
+        manifiesto = json.loads((directorio / nombre_manifiesto).read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         return [f"no se pudo leer el manifiesto: {e}"]
     problemas = []
-    if manifiesto.get("formato") != FORMATO:
-        problemas.append(f"formato {manifiesto.get('formato')!r}, se esperaba {FORMATO}")
-    for nombre in (ARCHIVOS["panorama"], ARCHIVOS["cell_counts"]):
+    if manifiesto.get("formato") != formato:
+        problemas.append(f"formato {manifiesto.get('formato')!r}, se esperaba {formato}")
+    for nombre in nombres:
         ruta = directorio / nombre
         esperado = manifiesto.get("archivos", {}).get(nombre)
         if not ruta.exists():

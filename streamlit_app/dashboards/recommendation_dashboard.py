@@ -18,6 +18,7 @@ import streamlit as st
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT_DIR))
 
+from src import coste_zona as cz
 from src.database import RouteDatabase
 from src.location_scoring import (
     CRITERIOS,
@@ -27,6 +28,7 @@ from src.location_scoring import (
     pesos_por_defecto,
     score_zones,
     sensibilidad_de_pesos,
+    unir_coste,
 )
 from src.locations import LOCATIONS
 from src.ml import panorama_view as pv
@@ -91,9 +93,33 @@ def _features_por_zona(_db, categoria: str):
     return features
 
 
-def _criterios(db, categoria: str):
-    """Los criterios que se pueden puntuar hoy para esta categoría. Sin `data/ml/` son los tres de la base."""
-    return criterios_disponibles(_features_por_zona(db, categoria))
+def _puntuables(db, categoria: str, coste: cz.CosteZona):
+    """La tabla por zona y los criterios que se pueden puntuar hoy con ella. Sin `data/ml/` son los tres de la base.
+
+    El coste se añade FUERA de la caché a propósito: el artefacto lo coloca el usuario a mano y son siete filas, y así
+    los valores y el texto que los declara (año, fuente) salen siempre de la misma lectura."""
+    features = unir_coste(_features_por_zona(db, categoria), coste)
+    criterios = tuple(
+        cz.con_texto(c, coste.manifiesto) if c.columna == cz.COLUMNA else c for c in criterios_disponibles(features)
+    )
+    return features, criterios
+
+
+def _criterios(db, categoria: str, coste: cz.CosteZona):
+    """Los criterios que se pueden puntuar hoy para esta categoría. `coste` es obligatorio: con un valor por defecto, quien
+    llamaba sin él veía una pantalla sin ese criterio que `main` ya no enseña."""
+    return _puntuables(db, categoria, coste)[1]
+
+
+def render_aviso_coste(coste: cz.CosteZona):
+    """Quien puso el artefacto tiene que saber por qué no sale el criterio. Sin artefacto no se dice nada."""
+    if coste.problema:
+        st.warning(f"No se ofrece el criterio de **coste**: el archivo local no es de fiar ({coste.problema}).")
+    elif coste.sin_valor:
+        st.warning(
+            f"No se ofrece el criterio de **coste**: falta el valor de **{', '.join(coste.sin_valor)}**. Puntuar esas "
+            "zonas como si tuvieran un precio medio cambiaría el orden del ranking."
+        )
 
 
 def etiqueta_categoria(categoria: str) -> str:
@@ -207,7 +233,9 @@ def render_weight_controls(criterios) -> dict:
                 help=criterio.ayuda,
                 key=f"reco_peso_{criterio.clave}",
             )
-        faltan = [c.corta for c in CRITERIOS if c.clave not in {x.clave for x in criterios}]
+        # El coste no entra en esta lista: sin su artefacto local no existe, y con uno incompleto lo dice su propio aviso.
+        ofrecidos = {x.clave for x in criterios}
+        faltan = [c.corta for c in CRITERIOS if c.clave not in ofrecidos and c.columna != cz.COLUMNA]
         if faltan:
             st.caption(
                 f"No se ofrecen **{', '.join(faltan)}**: no hay datos de eso para este negocio, y un factor que no se "
@@ -224,18 +252,19 @@ def render_weight_controls(criterios) -> dict:
 
 
 def cabecera_aporte(out, criterio) -> str:
-    """Cabecera de la columna de aporte: la etiqueta y el peso con que se puntuó, p. ej. «Población (peso 0.30)». Así la
+    """Cabecera de la columna de aporte: el nombre corto y el peso con que se puntuó, p. ej. «Población (peso 0.30)». El
+    corto y no la etiqueta del deslizador: la del coste, con su matiz completo, se cortaba y se llevaba el peso. Así la
     tabla enseña «0.30 × normalizado = este número» sin una columna extra. El peso se lee de `peso_<clave>`, la columna
     que `score_zones` deja precisamente para esto (peso efectivo, ya renormalizado): recalcularlo aquí podría discrepar
     del que de verdad puntuó. Punto decimal, como el resto de la interfaz."""
     columna = f"peso_{criterio.clave}"
     if columna not in out or out.empty:
-        return criterio.etiqueta
-    return f"{criterio.etiqueta} (peso {float(out[columna].iloc[0]):.2f})"
+        return criterio.corta
+    return f"{criterio.corta} (peso {float(out[columna].iloc[0]):.2f})"
 
 
 def build_contributions_table(out, criterios):
-    """Qué aportó cada criterio al puntaje de cada zona. Con seis pesos, el número final solo es creíble si se puede
+    """Qué aportó cada criterio al puntaje de cada zona. Con tantos pesos, el número final solo es creíble si se puede
     abrir: cada columna es peso × valor normalizado, y la suma de la fila es el puntaje."""
     columnas = {f"aporte_{c.clave}": cabecera_aporte(out, c) for c in criterios if f"aporte_{c.clave}" in out}
     tabla = out[["score"] + list(columnas)].rename(columns={"score": "Puntaje", **columnas})
@@ -303,7 +332,13 @@ def render_contributions(out, criterios):
     mascara = build_neutral_mask(out, criterios, tabla)
     # Abierto por defecto: es la respuesta a «¿de dónde sale este número?», y plegado había que saber que existía.
     with st.expander("🔍 De dónde sale cada puntaje", expanded=True):
-        st.dataframe(style_contributions(tabla, mascara), width="stretch", hide_index=True)
+        # «Zona» fija: con siete factores la tabla se desplaza, y a 1024 px el aporte se leía sin saber de qué zona era.
+        st.dataframe(
+            style_contributions(tabla, mascara),
+            width="stretch",
+            hide_index=True,
+            column_config={"Zona": st.column_config.Column(pinned=True)},
+        )
         st.caption(
             "Cada columna es **peso × valor normalizado (0-1)** de ese factor; la fila suma el puntaje. Un factor sin "
             "dato en una zona entra como neutral (0,5 × su peso), no como el peor caso: esas celdas van en **gris y "
@@ -311,13 +346,14 @@ def render_contributions(out, criterios):
         )
 
 
-# Para los tres criterios de la base, el valor CRUDO también se enseña: son magnitudes que una persona reconoce
-# (habitantes, locales, minutos). Los tres del panorama son índices medianos de celdas, que en bruto no dicen nada:
-# de esos se enseña solo el 0-1 ya orientado.
+# Para los tres criterios de la base y el coste, el valor CRUDO también se enseña: son magnitudes que una persona
+# reconoce (habitantes, locales, minutos, precio frente a la media del país). Los tres del panorama son índices medianos
+# de celdas, que en bruto no dicen nada: de esos se enseña solo el 0-1 ya orientado.
 CRUDAS = {
     "demanda": ("demanda", "Población"),
     "competencia": ("competencia", "Competencia (ajustada)"),
     "accesibilidad": ("tiempo_viaje_prom", "Tiempo de viaje prom. (min)"),
+    "coste": (cz.COLUMNA, "Precio de venta residencial (nacional = 100)"),
 }
 
 
@@ -351,6 +387,7 @@ def render_results_table(out, criterios):
         "Competencia (conteo real)": "{:,.0f}",
         "Competencia (ajustada)": "{:.1f}",
         "Tiempo de viaje prom. (min)": "{:.1f}",
+        CRUDAS["coste"][1]: "{:.1f}",
     }
     formato.update({c: "{:.2f}" for c in tabla.columns if c.endswith("(0-1)")})
     st.dataframe(
@@ -960,9 +997,13 @@ def main():
     destino_ajustes = st.container()
     buscar = st.button("🔍 Buscar mejor ubicación", type="primary")
 
+    coste = cz.read_coste()
+
     def ajustes(criterios_ofrecidos):
         with destino_ajustes:
-            return render_weight_controls(criterios_ofrecidos)
+            pesos = render_weight_controls(criterios_ofrecidos)
+            render_aviso_coste(coste)
+            return pesos
 
     # Los resultados persisten al tocar los controles del panorama por celda (cada cambio vuelve a ejecutar la página y
     # `buscar` sería False): se recuerda el texto con que se buscó, y solo cambia al volver a pulsar el botón.
@@ -970,18 +1011,18 @@ def main():
         if not texto or not texto.strip():
             st.session_state.pop("reco_texto", None)
             st.warning("Escribe una descripción del negocio primero.")
-            ajustes(_criterios(db, CATEGORIA_INICIAL))
+            ajustes(_criterios(db, CATEGORIA_INICIAL, coste))
             return
         st.session_state["reco_texto"] = texto.strip()
     texto = st.session_state.get("reco_texto")
     if not texto:
-        ajustes(_criterios(db, CATEGORIA_INICIAL))
+        ajustes(_criterios(db, CATEGORIA_INICIAL, coste))
         return
 
     interpretacion = interpretar(texto, get_text_model())
     if interpretacion.fuera is not None:
         render_fuera_de_alcance(texto, interpretacion.fuera)
-        ajustes(_criterios(db, CATEGORIA_INICIAL))
+        ajustes(_criterios(db, CATEGORIA_INICIAL, coste))
         return
     if interpretacion.categoria is None:
         st.error(
@@ -991,12 +1032,11 @@ def main():
         st.info(
             "Prueba con palabras más concretas: restaurante, farmacia, gimnasio, escuela, centro comercial, tienda de ropa..."
         )
-        ajustes(_criterios(db, CATEGORIA_INICIAL))
+        ajustes(_criterios(db, CATEGORIA_INICIAL, coste))
         return
 
     categoria = render_interpretacion(texto, interpretacion)
-    features = _features_por_zona(db, categoria)
-    criterios = criterios_disponibles(features)
+    features, criterios = _puntuables(db, categoria, coste)
     weights = ajustes(criterios)
     # Se puntúan SIEMPRE las 7 zonas y después se filtran: así el puntaje de cada una sigue midiendo su posición entre
     # todas, y elegir zonas solo quita filas en vez de cambiar las notas de las que quedan.
@@ -1028,6 +1068,13 @@ def main():
 
     st.markdown("#### Desglose por zona")
     render_results_table(out, criterios)
+    # A la vista y no solo en la ayuda del deslizador, que está plegado: quien lee «coste» tiene que saber de qué. Texto
+    # normal y no `caption`, que en tema claro no llega a 4,5:1 (3,89:1 medido): esto es la declaración del dato.
+    if "coste_norm" in out:
+        st.markdown(
+            f"⚠️ **Coste es un proxy, no el alquiler de un local.** {cz.declaracion(coste.manifiesto)} Es un valor de "
+            "toda la localidad, no de una calle."
+        )
     render_contributions(out, criterios)
     destino_zonas = st.container()
 

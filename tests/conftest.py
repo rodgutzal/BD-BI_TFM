@@ -29,6 +29,40 @@ def artefactos_de_modelado_aislados(tmp_path_factory, monkeypatch):
 
 
 @pytest.fixture(scope="session")
+def carpeta_sin_coste(tmp_path_factory):
+    """Una carpeta vacía para toda la sesión: nadie escribe en ella, así que no hace falta una por test."""
+    return tmp_path_factory.mktemp("sin_coste")
+
+
+@pytest.fixture(autouse=True)
+def coste_por_zona_aislado(carpeta_sin_coste, monkeypatch):
+    """El coste por zona es un archivo local que cada usuario puede tener o no en `data/ml/`: sin esto, los tests de la
+    pantalla y de la API darían un resultado distinto en la máquina que lo tiene. Quien quiera probar CON artefacto pide
+    `con_y_sin_coste`."""
+    try:
+        from src import coste_zona
+    except ImportError:  # que un fallo de importación lo digan los tests que lo usan, no el setup de toda la suite
+        return
+    monkeypatch.setattr(coste_zona, "DIRECTORIO", carpeta_sin_coste)
+
+
+@pytest.fixture(params=[False, True], ids=["sin_coste", "con_coste"])
+def con_y_sin_coste(request, tmp_path, monkeypatch, coste_por_zona_aislado):
+    """Los dos estados en que puede estar la pantalla en la máquina de un usuario. Devuelve None sin artefacto y el
+    manifiesto con él; los índices son SINTÉTICOS (ninguna cifra de la NSO puede entrar en el repositorio)."""
+    if not request.param:
+        return None
+    from src import coste_zona
+    from src.locations import LOCATIONS
+
+    directorio = tmp_path / "con_coste"
+    filas = {zona: (zona, 60.0 + 17 * i) for i, zona in enumerate(LOCATIONS)}
+    manifiesto = coste_zona.write_coste(directorio, filas, {"anio": 2041, "sin_valor": {}})
+    monkeypatch.setattr(coste_zona, "DIRECTORIO", directorio)
+    return manifiesto
+
+
+@pytest.fixture(scope="session")
 def datos_ml_con_brecha(tmp_path_factory):
     """Una copia de `data/ml/` con una brecha de oferta SINTÉTICA (solo food_drink y business), para probar el comportamiento
     de la capa opcional de brecha. La tabla versionada ya NO publica brecha (docs/DATOS_Y_LICENCIAS.md): estos valores no son

@@ -169,7 +169,7 @@ def test_la_tabla_solo_trae_los_factores_que_se_puntuaron(out, criterios):
 def test_el_desglose_dice_cuanto_puso_cada_factor_y_suma_el_puntaje(out, criterios):
     """Con varios pesos el número final solo es creíble si se puede abrir: cada columna es peso × normalizado."""
     tabla = build_contributions_table(out, criterios).set_index("Zona")
-    cabeceras = [f"{c.etiqueta} (peso {out[f'peso_{c.clave}'].iloc[0]:.2f})" for c in criterios]
+    cabeceras = [f"{c.corta} (peso {out[f'peso_{c.clave}'].iloc[0]:.2f})" for c in criterios]
     assert list(tabla.columns) == ["Puntaje"] + cabeceras  # cambiado: la cabecera lleva ahora el peso
     aportes = tabla[cabeceras]
     assert aportes.sum(axis=1).round(9).equals(tabla["Puntaje"].round(9))
@@ -348,15 +348,15 @@ def test_el_estilo_neutral_no_lleva_ningun_color_fijo_que_presuponga_un_tema(out
 
 
 def test_la_cabecera_del_aporte_lleva_el_peso_que_trae_la_columna_y_no_uno_recalculado(out, criterios):
-    """Hallazgo 2 del code-review: `peso_<clave>` no lo leía nadie. La cabecera «Etiqueta (peso 0.30)» deja ver
+    """Hallazgo 2 del code-review: `peso_<clave>` no lo leía nadie. La cabecera «Nombre corto (peso 0.30)» deja ver
     «peso × normalizado = aporte» sin columna extra, y el peso sale de `peso_<clave>`: si esa columna dice otra cosa, la
     cabecera la sigue (un recálculo desde los pesos por defecto no lo haría)."""
     manipulado = out.copy()
     manipulado["peso_demanda"] = 0.77  # un valor que ningún recálculo produciría
     tabla = build_contributions_table(manipulado, criterios)
-    assert f"{POR_CLAVE['demanda'].etiqueta} (peso 0.77)" in tabla.columns
+    assert f"{POR_CLAVE['demanda'].corta} (peso 0.77)" in tabla.columns
     for c in criterios:
-        assert cabecera_aporte(out, c) == f"{c.etiqueta} (peso {out[f'peso_{c.clave}'].iloc[0]:.2f})"
+        assert cabecera_aporte(out, c) == f"{c.corta} (peso {out[f'peso_{c.clave}'].iloc[0]:.2f})"
     assert "," not in "".join(cabecera_aporte(out, c).split("(peso")[1] for c in criterios)  # punto decimal
 
 
