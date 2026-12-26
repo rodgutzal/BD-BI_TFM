@@ -820,7 +820,9 @@ publicaban *valores* de un modelo; aquí se publicaría *el modelo*. Ver
    Dos precisiones para no afirmar de más. **Primera:** el mensaje de aquel commit da un segundo motivo además
    de la licencia —el modelo de brecha **no estaba validado**—, así que el precedente no se sostiene solo en la
    11.6.1. **Segunda:** cómo debe interpretarse esa cláusula es una de las **preguntas abiertas con el asesor**
-   (ver §7 y la nota de `notas_locales/`), así que lo que aquí se afirma no es «la 11.6.1 prohíbe esto», sino
+   —están recogidas en el tercero de los avisos de [`PLAN_REUNION_ASESOR_20261220.md`](PLAN_REUNION_ASESOR_20261220.md),
+   y las cuatro preguntas concretas en una nota local **fuera del control de versiones**, de modo que quien lea
+   solo el repositorio no las encontrará—, así que lo que aquí se afirma no es «la 11.6.1 prohíbe esto», sino
    algo más modesto y más defendible: es la interpretación que este proyecto **ya aplicó una vez a su costa**, y
    mientras la consulta siga abierta se mantiene la lectura conservadora. Si la respuesta la relaja, lo que
    cambia es qué se puede publicar; nada de lo construido en el paso 5 depende de ello, porque no versiona nada.
@@ -858,12 +860,22 @@ texto no la lleva—, y conviene no redondear la frase a costa de un detalle com
 control de versiones —lo que `.gitignore` y `.dockerignore` ignoran son **patrones** dentro de `models/` y
 `src/models/trained/` (los `.pkl`, sus manifiestos y sus temporales), no las carpetas—, y con **la procedencia
 dentro del propio archivo**: el artefacto es un solo fichero con una cabecera que lleva el manifiesto y el
-sha256 de todo lo que va detrás, de modo que guardarlo es un único `os.replace` y no existe ninguna ventana en
-la que un corte destruya el modelo anterior. La copia legible que queda al lado es informativa: si falta o está
+sha256 de todo lo que va detrás, de modo que guardarlo es un único `os.replace`, precedido de `flush` y
+`fsync`, y un corte no deja el modelo anterior destruido: o queda el nuevo o queda el viejo entero, nunca uno a
+medias. Dos matices que conviene no callar, porque el primero se midió y el segundo no: el `fsync` cuesta entre
+0,03 y 0,2 s en el montaje que usa la app, que es aceptable para algo que solo ocurre al entrenar; y la garantía
+depende de que el sistema de archivos lo cumpla, cosa que **no se ha comprobado** ni cortando la corriente ni en
+el montaje de Docker sobre Windows. La carpeta en sí no se sincroniza, así que un corte justo después de guardar
+puede devolver el modelo anterior en vez del nuevo. La copia legible que queda al lado es informativa: si falta o está
 rancia, se anota y el modelo se sigue usando, porque quien manda es la cabecera. Conviene decir con precisión
 qué arregla eso y qué no: **no hace portable el pickle** —sigue atado a su versión de scikit-learn— sino
 **auditable**. El desajuste de versión, o un artefacto escrito por otra versión del código,
-dejan de ser una excepción a mitad de pantalla y pasan a ser una negativa que dice por qué; y la antigüedad del
+dejan de ser una excepción a mitad de pantalla y pasan a ser una negativa que dice por qué —y conviene acotar
+hasta dónde llega eso, porque el QA independiente lo midió sustituyendo funciones una a una: la huella ve la
+preparación de variables, el objetivo, el umbral, el estimador y sus hiperparámetros, pero **no** ve
+`_fit_classification`, `_fit_regression`, `_matriz_del_modelo`, `_categorias`, `_filas_de_evaluacion`,
+`_particion_cronologica` ni `load_modeling_data`, y los *ensembles* y los modelos simples **no llevan esquema en
+absoluto**—; y la antigüedad del
 modelo deja de ser invisible, que era el riesgo de verdad de guardar predicciones: una pantalla que enseña un
 modelo de hace semanas junto a datos de hoy **sin avisar**.
 
