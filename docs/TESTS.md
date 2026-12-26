@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**73 archivos · 1641 funciones de test · 1962 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**73 archivos · 1642 funciones de test · 1963 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -59,7 +59,7 @@
 | [`tests/test_ml_places.py`](#teststest_ml_placespy) | 31 | 31 |
 | [`tests/test_ml_text_classifier.py`](#teststest_ml_text_classifierpy) | 44 | 57 |
 | [`tests/test_ml_validation.py`](#teststest_ml_validationpy) | 31 | 33+ |
-| [`tests/test_model_manifest.py`](#teststest_model_manifestpy) | 54 | 67+ |
+| [`tests/test_model_manifest.py`](#teststest_model_manifestpy) | 55 | 68+ |
 | [`tests/test_normalize_bronze_timestamps.py`](#teststest_normalize_bronze_timestampspy) | 15 | 15 |
 | [`tests/test_operations_dashboard.py`](#teststest_operations_dashboardpy) | 7 | 7+ |
 | [`tests/test_operations_status.py`](#teststest_operations_statuspy) | 11 | 16 |
@@ -1628,6 +1628,7 @@
 - `test_la_clasificacion_de_disco_no_dice_que_el_test_es_el_20_por_ciento` — Con la base crecida el test ya no es «el 20 % más reciente»: el texto lo dice como es.
 - `test_entrenar_la_otra_seccion_no_cambia_el_texto_de_la_primera` ×2 — Regresión de revisión visual: al entrenar una sección, el aviso de partición de la otra pasaba de «las más recientes» a «las posteriores», con las mismas cifras, y parecía otra partición. Tampoco cambia en otra sesión.
 - `test_el_boton_reentrena_y_rehace_el_artefacto` — Cargar de disco no impide rehacerlo: el botón entrena con los datos de hoy y sustituye el manifiesto.
+- `test_la_nube_de_puntos_no_se_dibuja_hasta_que_se_pide` — Regresión de revisión visual: con el modelo en disco, cada apertura dibujaba un punto SVG por fila del test en una pestaña oculta y el navegador se congelaba. Apagado no se manda ninguno y se dice por qué; encendido van todos, no una muestra.
 - `test_si_no_hay_filas_posteriores_suficientes_la_pantalla_lo_dice_y_ofrece_reentrenar` — Sin evaluación posible no aparecen métricas; sí el motivo y el botón.
 - `test_un_artefacto_truncado_no_se_usa_y_se_dice` — Un archivo a medias no se deserializa, y el fallo no pasa por «no hay modelo».
 - `test_un_modelo_que_no_deserializa_acaba_en_mensaje` — La cabecera puede cuadrar y el pickle del modelo no cargar: se dice en vez de lanzar.

@@ -4,6 +4,7 @@ entrenadores que escriben `.pkl`, que ningún modelo llegue a git, y la pantalla
 Todos los datos son sintéticos.
 """
 
+import base64
 import hashlib
 import json
 import os
@@ -598,6 +599,46 @@ def test_el_boton_reentrena_y_rehace_el_artefacto(pantalla):
     assert mm.leer_manifiesto(pm._ruta_artefacto("reg"))["datos"]["filas"] > antes
 
 
+def _nubes(at):
+    """Puntos de cada traza de marcadores del gráfico real vs. predicho que la pantalla manda dibujar."""
+    figuras = [json.loads(g.proto.spec) for g in at.get("plotly_chart")]
+    return [
+        _largo(t["x"])
+        for f in figuras
+        if f["layout"].get("title", {}).get("text") == "Gradient Boosting: real vs. predicho"
+        for t in f["data"]
+        if t["mode"] == "markers"
+    ]
+
+
+def _largo(valores):
+    """Plotly serializa los arrays de numpy en binario (`bdata`), no como lista."""
+    if isinstance(valores, dict):
+        return len(base64.b64decode(valores["bdata"])) // np.dtype(valores["dtype"]).itemsize
+    return len(valores)
+
+
+def test_la_nube_de_puntos_no_se_dibuja_hasta_que_se_pide(pantalla):
+    """Regresión de revisión visual: con el modelo en disco, cada apertura dibujaba un punto SVG por fila del test en
+    una pestaña oculta y el navegador se congelaba. Apagado no se manda ninguno y se dice por qué; encendido van
+    todos, no una muestra."""
+    datos, _ = pantalla
+    _guardar("reg", _ingenieria(240))
+    datos["n"] = 600
+    at = _abrir()
+    control = at.toggle(key="pm_reg_nube")
+    assert _nubes(at) == [] and control.value is False and "(408 puntos)" in control.label
+    textos = [c.value for c in at.caption]
+    assert any("No se dibuja al abrir" in t for t in textos)
+    assert not any("Cada punto es una medición" in t for t in textos)  # no describe un gráfico que no está
+    assert any("Qué mide" in t and "error cuadrático" in t for t in textos)  # las importancias siguen
+    control.set_value(True).run()
+    assert not at.exception and _nubes(at) == [408]
+    textos = [c.value for c in at.caption]
+    assert any("Cada punto es una medición" in t for t in textos)
+    assert not any("No se dibuja al abrir" in t for t in textos)
+
+
 def test_si_no_hay_filas_posteriores_suficientes_la_pantalla_lo_dice_y_ofrece_reentrenar(pantalla):
     """Sin evaluación posible no aparecen métricas; sí el motivo y el botón."""
     pm._guardar_modelo("reg", pm._fit_regression(_ingenieria(600)))  # entrenado «más allá» de lo que hay hoy
@@ -630,7 +671,8 @@ def test_un_modelo_que_no_deserializa_acaba_en_mensaje(pantalla):
 
 def _rotulos_nombrados(texto):
     """Los botones que un mensaje manda pulsar: van en negrita y empiezan por el icono del botón."""
-    return re.findall(r"\*\*([▶↻][^*]*)\*\*", texto)
+    # el espacio duro tras el icono solo impide el salto de línea: el rótulo nombrado es el del botón
+    return [r.replace("\u00a0", " ") for r in re.findall(r"\*\*([▶↻][^*]*)\*\*", texto)]
 
 
 def _estropear(motivo, monkeypatch):
@@ -665,6 +707,7 @@ def test_un_rechazo_dice_que_boton_pulsar_y_ese_boton_existe(pantalla, monkeypat
     nombrados = _rotulos_nombrados(error)
     assert nombrados and set(nombrados) <= {b.label for b in at.button}, (nombrados, [b.label for b in at.button])
     assert "**sustituye** el artefacto guardado" in error
+    assert "▶\u00a0Entrenar" in error  # regresión visual: a 1920 px el icono quedaba solo al final de la línea
 
 
 def test_un_rechazo_con_la_seccion_ya_pedida_no_manda_pulsar_nada(pantalla):
@@ -873,7 +916,7 @@ def test_un_fallo_al_preparar_la_entrada_degrada_a_un_mensaje(pantalla, monkeypa
     monkeypatch.setattr(pm, "_matriz_del_modelo", falla)
     at = _abrir()
     (error,) = [e.value for e in at.error if "no se pudo evaluar" in e.value]
-    assert "columnas que no casan" in error and "sustituye" in error
+    assert "columnas que no casan" in error and "sustituye" in error and "↻\u00a0Reentrenar" in error
     assert _rotulos_nombrados(error) and set(_rotulos_nombrados(error)) <= {b.label for b in at.button}
     assert {"pm_retrain_reg", "pm_btn_temporal", "pm_btn_cluster"} <= {b.key for b in at.button}
 

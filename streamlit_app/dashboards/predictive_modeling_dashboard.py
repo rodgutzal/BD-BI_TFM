@@ -430,6 +430,12 @@ def _rotulo_reentrenar(clave: str) -> str:
     return f"↻ Reentrenar: {SECCIONES[clave][0]}"
 
 
+def _en_prosa(rotulo: str) -> str:
+    """Rótulo de un botón citado dentro de un párrafo, sin salto de línea posible entre el icono y la primera palabra: a
+    1920 px el «▶» quedaba solo al final de una línea. Solo cambia ese espacio por uno duro; el botón no se toca."""
+    return rotulo.replace(" ", "\u00a0", 1)
+
+
 def _que_hacer_con_el_rechazado(clave: str) -> str:
     """Qué se espera de quien lee un rechazo. El rótulo sale de la misma función que pinta el botón, para que no manden
     pulsar algo que en pantalla se llama de otra manera. Si la sección ya se había pedido en la sesión no hay botón que
@@ -440,7 +446,7 @@ def _que_hacer_con_el_rechazado(clave: str) -> str:
             "**sustituye** el artefacto guardado."
         )
     return (
-        f"Hay que rehacerlo: pulsa **{_rotulo_entrenar(clave)}**, aquí debajo. El modelo nuevo **sustituye** el "
+        f"Hay que rehacerlo: pulsa **{_en_prosa(_rotulo_entrenar(clave))}**, aquí debajo. El modelo nuevo **sustituye** el "
         "artefacto guardado."
     )
 
@@ -487,7 +493,7 @@ def _mostrar_guardado(cabecera, clave: str, huella: tuple, artefacto: dict, mani
     except Exception as e:
         cabecera.error(
             f"El modelo guardado en `models/{ARTEFACTOS[clave]}` **no se pudo evaluar** ({type(e).__name__}: {e}). "
-            f"Hay que rehacerlo: pulsa **{_rotulo_reentrenar(clave)}**, aquí debajo. El modelo nuevo **sustituye** el "
+            f"Hay que rehacerlo: pulsa **{_en_prosa(_rotulo_reentrenar(clave))}**, aquí debajo. El modelo nuevo **sustituye** el "
             "artefacto guardado."
         )
         return None
@@ -1200,6 +1206,42 @@ def _texto_importancia_gbr(importances: pd.Series, n_dibujadas: int) -> str:
     )
 
 
+def _nube_bajo_demanda(res: dict) -> None:
+    """Nube «real vs. predicho» del Gradient Boosting, solo si se pide.
+
+    Lleva un punto SVG por fila del test, que crece con la base. Con el modelo leído de disco se pintaba en cada
+    apertura, sin pedirlo y aun con la pestaña oculta (Streamlit ejecuta todas), y el navegador se quedaba congelado
+    unos segundos. Se usa un interruptor porque su cuerpo no corre apagado, al contrario que el de una pestaña o un
+    expander plegado. No se dibuja una muestra: quien lo pide ve todas las mediciones.
+    """
+    if not st.toggle(f"Dibujar la nube real vs. predicho ({len(res['y_test']):,} puntos)", key="pm_reg_nube"):
+        st.caption(
+            "No se dibuja al abrir: lleva un punto por cada medición del test y, con muchas, el navegador se queda unos "
+            "segundos sin responder."
+        )
+        return
+    fig = go.Figure(
+        go.Scatter(
+            x=res["y_test"],
+            y=res["pred_gbr"],
+            mode="markers",
+            marker=dict(color="#2c7fb8", opacity=0.25, size=5),
+            name="Predicciones",
+        )
+    )
+    lims = [float(min(res["y_test"])), float(max(res["y_test"]))]
+    fig.add_trace(go.Scatter(x=lims, y=lims, mode="lines", line=dict(color="red", dash="dash"), name="Ideal"))
+    fig.update_layout(
+        title="Gradient Boosting: real vs. predicho",
+        xaxis_title="Real (min)",
+        yaxis_title="Predicho (min)",
+        template="plotly_dark",
+        height=420,
+    )
+    st.plotly_chart(fig, width="stretch")
+    st.caption(_texto_real_vs_predicho())
+
+
 def render_regression(d: pd.DataFrame) -> None:
     st.subheader("⏱️ Regresión: `travel_time_min`")
     st.caption("`mobility_level` se excluye de los predictores (es función determinista del propio target).")
@@ -1224,26 +1266,7 @@ def render_regression(d: pd.DataFrame) -> None:
     col_scatter, col_imp = st.columns(2)
 
     with col_scatter:
-        fig = go.Figure(
-            go.Scatter(
-                x=res["y_test"],
-                y=res["pred_gbr"],
-                mode="markers",
-                marker=dict(color="#2c7fb8", opacity=0.25, size=5),
-                name="Predicciones",
-            )
-        )
-        lims = [float(min(res["y_test"])), float(max(res["y_test"]))]
-        fig.add_trace(go.Scatter(x=lims, y=lims, mode="lines", line=dict(color="red", dash="dash"), name="Ideal"))
-        fig.update_layout(
-            title="Gradient Boosting: real vs. predicho",
-            xaxis_title="Real (min)",
-            yaxis_title="Predicho (min)",
-            template="plotly_dark",
-            height=420,
-        )
-        st.plotly_chart(fig, width="stretch")
-        st.caption(_texto_real_vs_predicho())
+        _nube_bajo_demanda(res)
 
     with col_imp:
         top = res["importances"].head(12).sort_values()
