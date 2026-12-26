@@ -55,6 +55,9 @@ logs/*
 #     train_ensemble_models.py) ---
 src/models/trained/*.pkl
 models/*.pkl
+# Y sus manifiestos (src/model_manifest.py): describen un modelo entrenado sobre datos que no se pueden redistribuir.
+src/models/trained/*.manifest.json
+models/*.manifest.json
 
 # --- IDE ---
 .vscode/

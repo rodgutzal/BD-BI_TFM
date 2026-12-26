@@ -399,18 +399,16 @@ def test_el_aviso_manda_a_train_ensemble_models_y_no_a_train_models(entorno, sin
 
 
 def test_la_pantalla_distingue_modelos_guardados_de_modelos_en_vivo(entorno, sin_estadistica):  # noqa: F811
-    """La pantalla separa los `*_ensemble.pkl` del disco de los modelos en vivo (cache_resource, no se guardan).
+    """La pantalla separa los `*_ensemble.pkl` del disco de los modelos de Modelado Predictivo, de abajo.
 
     Antes «no hay modelos» y «❌ Not Trained» seguían igual tras entrenar los modelos de abajo: hablaban de cosas
-    distintas y nada lo decía. Ahora cada bloque dice de qué habla, y el de abajo, que no se guarda.
+    distintas y nada lo decía. Ahora cada bloque dice de qué habla, y el de abajo, qué guarda y qué no.
     """
     at = _abrir()
     assert not at.exception, [e.value for e in at.exception]
     texto = _textos(at)
-    assert "Saved ensemble models (on disk)" in texto and "not saved to disk" in texto
-    assert "Live models (trained on request, not saved)" in texto
+    assert "Saved ensemble models (on disk)" in texto and "the forecast and the clustering are not saved" in texto
+    assert "Live models (Modelado Predictivo)" in texto
     assert "Saved-model status by route" in texto
     orden = [m.value for m in at.markdown]
-    assert orden.index("#### Saved ensemble models (on disk)") < orden.index(
-        "#### Live models (trained on request, not saved)"
-    )
+    assert orden.index("#### Saved ensemble models (on disk)") < orden.index("#### Live models (Modelado Predictivo)")

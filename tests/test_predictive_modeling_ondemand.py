@@ -61,6 +61,7 @@ def llamadas(monkeypatch):
             registro.append(_clave)
             return _orig(*args, **kwargs)
 
+        envoltorio.clear = original.clear  # la pantalla vacía la caché del ajuste al guardar el modelo
         monkeypatch.setattr(pm, nombre, envoltorio)
     return registro
 
@@ -116,7 +117,8 @@ def test_el_boton_de_todos_entrena_las_cuatro_secciones(llamadas):
     at.button(key="pm_btn_all").click().run()
     assert not at.exception, [e.value for e in at.exception]
     assert set(llamadas) == set(FIT)
-    assert _botones(at) == {"pm_btn_all"}
+    # clasificación y regresión quedan guardadas en disco y ofrecen rehacerse
+    assert _botones(at) == {"pm_btn_all", "pm_retrain_clf", "pm_retrain_reg"}
 
 
 def test_el_forecast_temporal_funciona_con_low_memory(llamadas):

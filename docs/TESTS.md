@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**72 archivos · 1587 funciones de test · 1895 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**73 archivos · 1609 funciones de test · 1919 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -59,6 +59,7 @@
 | [`tests/test_ml_places.py`](#teststest_ml_placespy) | 31 | 31 |
 | [`tests/test_ml_text_classifier.py`](#teststest_ml_text_classifierpy) | 44 | 57 |
 | [`tests/test_ml_validation.py`](#teststest_ml_validationpy) | 31 | 33+ |
+| [`tests/test_model_manifest.py`](#teststest_model_manifestpy) | 22 | 24+ |
 | [`tests/test_normalize_bronze_timestamps.py`](#teststest_normalize_bronze_timestampspy) | 15 | 15 |
 | [`tests/test_operations_dashboard.py`](#teststest_operations_dashboardpy) | 7 | 7+ |
 | [`tests/test_operations_status.py`](#teststest_operations_statuspy) | 11 | 16 |
@@ -1595,6 +1596,36 @@
 - `test_run_target_devuelve_todo_lo_necesario` — `run_target` devuelve esperado, observado, brecha, variables, resumen y decisión, con la brecha igual a esperado menos observado.
 - `test_la_herramienta_sin_foursquare_no_hace_el_contraste` — Sin datos de Foursquare, la herramienta avisa y no hace el contraste.
 
+## `tests/test_model_manifest.py`
+
+> Tests de los artefactos de modelo con manifiesto (src/model_manifest.py): procedencia y verificación, los dos
+> entrenadores que escriben `.pkl`, que ningún modelo llegue a git, y la pantalla que carga de disco sin fuga.
+>
+> Todos los datos son sintéticos.
+
+- `test_el_manifiesto_lleva_procedencia_y_datos_y_ninguna_metrica` — Los campos son exactamente los acordados: una métrica de más (un RMSE en minutos) sería una cifra derivada de los datos en un archivo que acompaña al modelo.
+- `test_sin_artefacto_no_es_lo_mismo_que_artefacto_roto` — «Nunca se entrenó» y «hay algo y está mal» se distinguen: un manifiesto huérfano cuenta como artefacto roto.
+- `test_cada_defecto_del_artefacto_se_nombra` — Cada forma de estar mal devuelve un problema que dice cuál es, para que la pantalla pueda contarlo.
+- `test_train_ensemble_models_escribe_el_manifiesto` — El entrenador del ensemble deja junto a cada `.pkl` un manifiesto que lo verifica y describe sus filas.
+- `test_train_models_escribe_el_manifiesto` — El entrenador del modelo simple por ruta, igual.
+- `test_ningun_modelo_ni_su_manifiesto_esta_versionado` — El repositorio es público y un modelo entrenado sobre las mediciones es un derivado que no se puede publicar.
+- `test_git_ignora_cada_artefacto_y_su_manifiesto` — Un `.json` dentro de models/ no estaba ignorado: un `git add` de la carpeta lo habría publicado.
+- `test_dockerignore_deja_fuera_de_la_imagen_modelos_y_manifiestos` — `COPY . .` hornearía en la imagen cualquier archivo de modelo que no esté excluido.
+- `test_un_modelo_cargado_no_evalua_ninguna_fila_de_entrenamiento` ×2 — La base crece y el corte 80/20 de hoy avanza sobre filas con las que el modelo guardado se entrenó: evaluarlo así sería fuga. Las filas que llegan a la evaluación son todas, y solo, las posteriores a su `timestamp_max`.
+- `test_recien_guardado_el_modelo_de_disco_da_lo_mismo_que_en_memoria` — Con los mismos datos, lo posterior al entrenamiento es el 20 % de prueba: la codificación y el escalado reconstruidos desde el artefacto deben dar exactamente las mismas predicciones.
+- `test_la_codificacion_no_depende_de_que_niveles_haya_en_las_filas_evaluadas` — Evaluando un solo corredor, `drop_first` quitaría su columna y lo convertiría en el de referencia.
+- `test_un_nivel_que_el_modelo_no_vio_queda_fuera_de_la_evaluacion` — Un corredor nuevo se codificaría en silencio como el de referencia: se excluye y se cuenta.
+- `test_sin_un_ciclo_diario_posterior_no_hay_metricas` — Con pocas horas posteriores se dice por qué, en vez de enseñar un número que no significa nada.
+- `test_al_volver_a_entrar_se_carga_de_disco_sin_reentrenar` — El punto del paso: tras un reinicio (sesión y caché vacías) el modelo se muestra sin entrenar, diciendo que viene de disco y de cuándo es, y con la evaluación limitada a lo posterior.
+- `test_la_clasificacion_de_disco_no_dice_que_el_test_es_el_20_por_ciento` — Con la base crecida el test ya no es «el 20 % más reciente»: el texto lo dice como es.
+- `test_el_boton_reentrena_y_rehace_el_artefacto` — Cargar de disco no impide rehacerlo: el botón entrena con los datos de hoy y sustituye el manifiesto.
+- `test_si_no_hay_filas_posteriores_suficientes_la_pantalla_lo_dice_y_ofrece_reentrenar` — Sin evaluación posible no aparecen métricas; sí el motivo y el botón.
+- `test_un_artefacto_alterado_no_se_usa_y_se_dice` — Un archivo que no cuadra con su manifiesto no se deserializa, y el fallo no pasa por «no hay modelo».
+- `test_un_artefacto_integro_sin_la_estructura_esperada_no_tumba_la_pantalla` — El sha256 puede cuadrar y el contenido ser de otra versión del código: se dice en vez de reventar.
+- `test_si_no_se_puede_guardar_se_avisa_y_el_resultado_se_ve` — Una carpeta no escribible no puede costar el modelo recién entrenado.
+- `test_analyst_muestra_la_procedencia_del_modelo_verificado` — Un modelo íntegro se cuenta como entrenado y dice de cuándo es, con qué datos y cuántas filas por fuente.
+- `test_analyst_dice_por_que_no_usa_un_modelo` ×2 — Un `.pkl` sin manifiesto (o un manifiesto sin su `.pkl`) se nombra como fallo, no como «no hay modelos».
+
 ## `tests/test_normalize_bronze_timestamps.py`
 
 > Pruebas de tools/normalize_bronze_timestamps.py.
@@ -1729,7 +1760,7 @@
 - `test_el_texto_de_los_dos_auc_explica_que_miden_cosas_distintas_sin_numeros_a_fuego` — El texto distingue CV dentro del entrenamiento de AUC sobre el test, y no escribe ningún AUC concreto.
 - `test_la_pantalla_de_clasificacion_muestra_las_aclaraciones_y_el_auc_del_test` — En la app: el aviso de los dos AUC, el AUC del test bajo la ROC y el pie del árbol con N derivado del modelo.
 - `test_el_aviso_manda_a_train_ensemble_models_y_no_a_train_models` — Con `models/` vacío el aviso nombra `train_ensemble_models.py`, no `train_models.py`.
-- `test_la_pantalla_distingue_modelos_guardados_de_modelos_en_vivo` — La pantalla separa los `*_ensemble.pkl` del disco de los modelos en vivo (cache_resource, no se guardan).
+- `test_la_pantalla_distingue_modelos_guardados_de_modelos_en_vivo` — La pantalla separa los `*_ensemble.pkl` del disco de los modelos de Modelado Predictivo, de abajo.
 
 ## `tests/test_predictive_explicaciones.py`
 

@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT_DIR))
 from src.analytics import MobilityAnalytics
 from src.analytics.time_series_analysis import TimeSeriesAnalytics
 from src.database import RouteDatabase
+from src.model_manifest import SUFIJO, leer_manifiesto, verificar_artefacto
 from streamlit_app.dashboards import predictive_modeling_dashboard
 from streamlit_app.dashboards.aislado import render_aislado
 
@@ -40,6 +41,16 @@ _ROUTE_ROW_LIMIT = 100_000
 # cada minuto. Un mismo perfil alimenta las rutas disponibles, los conteos por ruta y el
 # informe de calidad (antes: más de diez consultas, varias repetidas).
 _PROFILE_TTL = 300
+
+
+def _provenance_line(manifest: dict) -> str:
+    """Procedencia de un modelo guardado, en una línea: cuándo se hizo, con qué datos y cuántas filas por fuente."""
+    data, origin = manifest["datos"], manifest["procedencia"]
+    by_source = ", ".join(f"{source}: {rows:,}" for source, rows in data["filas_por_fuente"].items())
+    return (
+        f"trained {origin['ejecutado_utc'][:10]} (commit {origin['commit']}) on {data['filas']:,} rows from "
+        f"{data['timestamp_min'][:10]} to {data['timestamp_max'][:10]} ({by_source})"
+    )
 
 
 @st.cache_resource
@@ -179,25 +190,41 @@ def render_model_performance():
     db = get_database()
 
     # Esta pantalla habla de dos cosas distintas y el usuario las confundía: los modelos GUARDADOS en disco
-    # (models/*_ensemble.pkl, por ruta) y los modelos EN VIVO de más abajo, que se entrenan al pedirlo, viven en
-    # st.cache_resource y no se guardan. Entrenar los segundos no cambia nada de lo primero, y antes el aviso de
-    # «no hay modelos» seguía igual con modelos entrenados justo debajo.
+    # (models/*_ensemble.pkl, por ruta) y los modelos EN VIVO de más abajo, que se entrenan al pedirlo (clasificación
+    # y regresión se guardan en models/modelado_*.pkl). Entrenar los segundos no cambia nada de lo primero, y antes el
+    # aviso de «no hay modelos» seguía igual con modelos entrenados justo debajo.
     st.markdown("#### Saved ensemble models (on disk)")
     st.caption(
         f"Files `models/*_ensemble.pkl`, one per route, written by `{ENSEMBLE_TRAIN_SCRIPT}`. This is not the list of "
-        "models trained in the section below: those are fitted live when you ask for them and are not saved to disk."
+        "models in the section below: those are fitted when you ask for them; classification and regression are kept in "
+        "`models/modelado_*.pkl`, the forecast and the clustering are not saved."
     )
 
     models_dir = ROOT_DIR / "models"
-    model_files = []
+    model_files, unverified = [], []
     if models_dir.exists():
-        model_files = list(models_dir.glob("*_ensemble.pkl"))
-        if model_files:
-            st.write(f"**Available Trained Models:** {len(model_files)}")
-            for model_file in model_files:
-                st.write(f"- {model_file.name}")
-        else:
+        # También los manifiestos huérfanos: un modelo que se perdió no es lo mismo que uno que nunca se entrenó.
+        found = sorted(
+            set(models_dir.glob("*_ensemble.pkl"))
+            | {p.with_name(p.name[: -len(SUFIJO)]) for p in models_dir.glob(f"*_ensemble.pkl{SUFIJO}")}
+        )
+        verified = []
+        for path in found:
+            problems = verificar_artefacto(path)
+            if problems:
+                unverified.append(path)
+                st.error(f"`{path.name}` failed verification and is not counted as trained: {'; '.join(problems)}")
+            else:
+                verified.append((path, leer_manifiesto(path)))
+        model_files = [path for path, _ in verified]
+        if verified:
+            st.write(f"**Available Trained Models:** {len(verified)}")
+            for path, manifest in verified:
+                st.write(f"- {path.name}: {_provenance_line(manifest)}")
+        elif not unverified:
             st.info(f"No saved ensemble models yet. Run `{ENSEMBLE_TRAIN_SCRIPT}` to train and save them.")
+        if unverified:
+            st.caption(f"Run `{ENSEMBLE_TRAIN_SCRIPT}` to replace the files that failed verification.")
     else:
         st.info(f"Models directory not found — run `{ENSEMBLE_TRAIN_SCRIPT}` to create it.")
 
@@ -220,7 +247,11 @@ def render_model_performance():
                     "Model Status": (
                         "✅ Trained"
                         if any(m for m in model_files if f"{origin}_{destination}" in m.name)
-                        else "❌ Not Trained"
+                        else (
+                            "⚠️ Failed verification"
+                            if any(f"{origin}_{destination}" in m.name for m in unverified)
+                            else "❌ Not Trained"
+                        )
                     ),
                     "Samples": samples_by_route.get((origin, destination), 0),
                 }
@@ -231,7 +262,7 @@ def render_model_performance():
             st.dataframe(model_df, width="stretch", hide_index=True)
 
     st.divider()
-    st.markdown("#### Live models (trained on request, not saved)")
+    st.markdown("#### Live models (Modelado Predictivo)")
     predictive_modeling_dashboard.render()
 
 

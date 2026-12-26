@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Dict, Optional, Tuple
 
 from src.database import RouteDatabase
+from src.model_manifest import escribir_manifiesto, resumen_datos
 from src.models.travel_time_model import LAG_WINDOW, TravelTimePredictor
 
 logger = logging.getLogger(__name__)
@@ -55,7 +56,9 @@ class RoutePredictor:
         success = model.train(df)
 
         if success:
-            model.save(self._get_model_path(origin, destination))
+            ruta = self._get_model_path(origin, destination)
+            if model.save(ruta):
+                escribir_manifiesto(ruta, resumen_datos(df))
             logger.info(f"Model trained for {origin} → {destination}")
         else:
             logger.error(f"Failed to train model for {origin} → {destination}")
