@@ -1,6 +1,5 @@
 """Ensemble predictor combining multiple ML paradigms."""
 
-import pickle
 import warnings
 from pathlib import Path
 
@@ -9,6 +8,8 @@ import pandas as pd
 from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
 from sklearn.metrics import r2_score
 from sklearn.preprocessing import StandardScaler
+
+from src.model_manifest import cargar_artefacto, guardar_artefacto
 
 try:
     import xgboost as xgb
@@ -372,20 +373,21 @@ class EnsemblePredictor:
         except Exception as e:
             return {"error": str(e)}
 
-    def save(self):
-        """Guardar modelos."""
+    def save(self, datos: dict | None = None):
+        """Guardar modelos. `datos` (`resumen_datos` de las filas usadas) va como manifiesto dentro del archivo."""
         try:
             model_path = self.models_dir / f"{self.route_name}_ensemble.pkl"
-            with open(model_path, "wb") as f:
-                pickle.dump(
-                    {
-                        "models": self.models,
-                        "scaler": self.scaler,
-                        "weights": self.ensemble_weights,
-                        "is_trained": self.is_trained,
-                    },
-                    f,
-                )
+            guardar_artefacto(
+                model_path,
+                {
+                    "models": self.models,
+                    "scaler": self.scaler,
+                    "weights": self.ensemble_weights,
+                    "is_trained": self.is_trained,
+                },
+                datos,
+                usa_xgboost=self.models.get("xgboost") is not None,
+            )
             return {"status": "saved", "path": str(model_path)}
         except Exception as e:
             return {"error": str(e)}
@@ -395,12 +397,11 @@ class EnsemblePredictor:
         try:
             model_path = self.models_dir / f"{self.route_name}_ensemble.pkl"
             if model_path.exists():
-                with open(model_path, "rb") as f:
-                    data = pickle.load(f)
-                    self.models = data["models"]
-                    self.scaler = data["scaler"]
-                    self.ensemble_weights = data["weights"]
-                    self.is_trained = data["is_trained"]
+                data = cargar_artefacto(model_path)
+                self.models = data["models"]
+                self.scaler = data["scaler"]
+                self.ensemble_weights = data["weights"]
+                self.is_trained = data["is_trained"]
                 return {"status": "loaded", "path": str(model_path)}
             else:
                 return {"error": "Model file not found"}

@@ -19,8 +19,11 @@ sobrestima la calidad con datos futuros.
 
 from __future__ import annotations
 
+import hashlib
+import inspect
 import io
 import sys
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -46,11 +49,13 @@ from sklearn.metrics import (
 from sklearn.model_selection import GridSearchCV, TimeSeriesSplit
 from sklearn.preprocessing import StandardScaler
 from sklearn.tree import plot_tree
+from sklearn.utils.validation import check_is_fitted
 
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT_DIR))
 
-from src import forecasting  # noqa: E402
+from src import forecasting, model_manifest  # noqa: E402
+from src.config import HIGH_DELAY_THRESHOLD_MIN  # noqa: E402
 from src.database import RouteDatabase  # noqa: E402
 
 DATE_CUTOFF = "2026-08-01"  # excluye las pruebas iniciales del pipeline (mayo 2026)
@@ -148,12 +153,381 @@ def _particion_cronologica(d: pd.DataFrame) -> tuple[pd.DataFrame, np.ndarray]:
     return d, (d["timestamp"] < corte).to_numpy()
 
 
+CAT_COLS = ["origin", "destination", "data_source", "origin_weather_grp", "destination_weather_grp"]
+OTHER_COLS = ["hora_sin", "hora_cos", "dia_semana", "es_finde"]
+
+
 def _design_matrix(d: pd.DataFrame) -> pd.DataFrame:
     """One-hot encoding (fullRank, como dummyVars en R) + variables numéricas/cíclicas."""
-    cat_cols = ["origin", "destination", "data_source", "origin_weather_grp", "destination_weather_grp"]
-    other_cols = ["hora_sin", "hora_cos", "dia_semana", "es_finde"]
-    X = pd.get_dummies(d[cat_cols + NUM_COLS + other_cols], columns=cat_cols, drop_first=True)
+    return pd.get_dummies(d[CAT_COLS + NUM_COLS + OTHER_COLS], columns=CAT_COLS, drop_first=True)
+
+
+def _categorias(d: pd.DataFrame) -> dict:
+    """Niveles de cada categórica que el modelo vio al entrenar; se guardan con él (ver _matriz_del_modelo)."""
+    return {c: sorted(d[c].dropna().unique().tolist()) for c in CAT_COLS}
+
+
+# --------------------------------------------------------------------------
+# Modelos guardados en disco (clasificación y regresión)
+# --------------------------------------------------------------------------
+
+# Cuelga directamente de models/ y no de una subcarpeta: .gitignore y .dockerignore ignoran `models/*.pkl` (un solo
+# nivel), y es la carpeta que docker-compose monta como volumen, así que el modelo sobrevive al contenedor.
+DIR_ARTEFACTOS = ROOT_DIR / "models"
+ARTEFACTOS = {"clf": "modelado_clasificacion.pkl", "reg": "modelado_regresion.pkl"}
+CLAVES_ARTEFACTO = {
+    "clf": {"model", "logit", "scaler", "feature_names", "categorias", "best_max_features", "cv_auc", "importances"},
+    "reg": {"model", "lm", "scaler", "feature_names", "categorias", "importances"},
+}
+# Un modelo de disco solo se evalúa con filas posteriores a su entrenamiento. Con menos de un ciclo diario de horas
+# (la estacionalidad dominante del tráfico) la métrica depende de en qué horas cayeron, así que no se enseña.
+MIN_HORAS_EVALUACION = 24
+# Las sesiones de Streamlit son hilos del mismo proceso: sin esto, dos guardados a la vez podían dejar el manifiesto de
+# uno junto al modelo del otro.
+_CANDADO_GUARDADO = threading.Lock()
+
+
+def _ruta_artefacto(clave: str) -> Path:
+    return Path(DIR_ARTEFACTOS) / ARTEFACTOS[clave]
+
+
+def _estimadores(clave: str) -> dict:
+    """Estimadores sin ajustar de cada artefacto. Los usan el entrenamiento, la huella y la comprobación del objeto
+    cargado, para que no puedan decir cosas distintas."""
+    if clave == "clf":
+        return {
+            "scaler": StandardScaler(),
+            "logit": LogisticRegression(max_iter=2000),
+            "model": RandomForestClassifier(n_estimators=300, random_state=42, n_jobs=-1),
+        }
+    return {
+        "scaler": StandardScaler(),
+        "lm": LinearRegression(),
+        "model": GradientBoostingRegressor(n_estimators=250, max_depth=4, learning_rate=0.08, random_state=42),
+    }
+
+
+def _objetivo(clave: str, d: pd.DataFrame) -> np.ndarray:
+    """Qué predice el modelo de `clave`."""
+    if clave == "clf":
+        return (d["mobility_level"] == "Alta demora").astype(int).to_numpy()
+    return d["travel_time_min"].to_numpy()
+
+
+def _esquema(clave: str) -> str:
+    """Huella de todo lo que hace que un modelo guardado siga valiendo para ESTE código: variables, estimadores e
+    hiperparámetros, objetivo y su umbral, fecha de corte y preparación de las filas y de la matriz. Las versiones de
+    las librerías las compara `model_manifest`, para todos los artefactos y con su propio mensaje.
+
+    La preparación (`_engineer_features`, `_complete_cases`, `_design_matrix`) y el objetivo entran como código fuente
+    (`inspect.getsource`). **Cualquier cambio de texto en esas funciones, incluido un comentario, su docstring o un
+    reformateo de `black`, invalida los artefactos guardados y obliga a reentrenar.** Se acepta porque falla hacia el
+    lado seguro: rechazar un modelo bueno en vez de usar uno que ya no encaja.
+
+    El umbral es el del código actual: las filas ya guardadas conservan la etiqueta con que se recogieron.
+    """
+    return model_manifest.huella_esquema(
+        {
+            "numericas": NUM_COLS,
+            "categoricas": CAT_COLS,
+            "otras": OTHER_COLS,
+            "grupos_de_clima": WEATHER_GROUPS,
+            "claves": sorted(CLAVES_ARTEFACTO[clave]),
+            "estimadores": {
+                nombre: [type(e).__name__, {k: repr(v) for k, v in e.get_params(deep=False).items()}]
+                for nombre, e in _estimadores(clave).items()
+            },
+            "busqueda": [REJILLA_RF, N_PLIEGUES_CV] if clave == "clf" else None,
+            "objetivo": inspect.getsource(_objetivo),
+            "umbral_alta_demora_min": HIGH_DELAY_THRESHOLD_MIN,
+            "preparacion": [inspect.getsource(f) for f in (_engineer_features, _complete_cases, _design_matrix)],
+            "columnas_obligatorias": MODEL_FEATURE_COLS,
+            "corte": DATE_CUTOFF,
+        }
+    )
+
+
+def _guardar_modelo(clave: str, res: dict) -> dict | None:
+    """Guarda el artefacto; devuelve su manifiesto, o None (avisando) si no se pudo escribir.
+
+    Se escribe en un temporal y se renombra una sola vez: son cientos de MB, y una interrupción a medias (disco lleno,
+    `docker compose stop`, el límite de memoria) no puede llevarse por delante el modelo que ya valía.
+    """
+    ruta = _ruta_artefacto(clave)
+    try:
+        ruta.parent.mkdir(parents=True, exist_ok=True)
+        with _CANDADO_GUARDADO:
+            return model_manifest.guardar_artefacto(ruta, res["artefacto"], res["datos"], esquema=_esquema(clave))
+    except Exception as e:
+        st.warning(f"El modelo se entrenó pero no se pudo guardar en disco ({type(e).__name__}: {e}).")
+        return None
+
+
+def _forma_inesperada(artefacto, clave: str) -> str | None:
+    """Por qué el objeto cargado no sirve a la pantalla, o None. La huella dice con qué código se guardó, no qué hay
+    dentro; sin esto, un estimador distinto llegaba hasta `estimators_` y el `AttributeError` salía de la sección."""
+    if not isinstance(artefacto, dict):
+        return f"es {type(artefacto).__name__} y se esperaba un diccionario"
+    faltan = CLAVES_ARTEFACTO[clave] - set(artefacto)
+    if faltan:
+        return f"falta {', '.join(sorted(faltan))}"
+    for nombre, esperado in _estimadores(clave).items():
+        if type(artefacto[nombre]) is not type(esperado):
+            return f"`{nombre}` es {type(artefacto[nombre]).__name__} y se esperaba {type(esperado).__name__}"
+        try:
+            check_is_fitted(artefacto[nombre])
+        except Exception:
+            return f"`{nombre}` está sin ajustar"
+    for nombre, tipo in (("importances", pd.Series), ("categorias", dict), ("feature_names", list)):
+        if not isinstance(artefacto[nombre], tipo):
+            return f"`{nombre}` es {type(artefacto[nombre]).__name__} y se esperaba {tipo.__name__}"
+    return None
+
+
+@st.cache_resource(show_spinner="Cargando el modelo guardado en disco...", max_entries=len(ARTEFACTOS))
+def _leer_artefacto(ruta: str, clave: str, huella: tuple, esquema: str):
+    """(artefacto, manifiesto, problemas). Se verifica antes de deserializar el modelo. `huella` (fecha y tamaño de los
+    dos archivos) invalida la caché cuando cambian, sin recalcular el sha256 de cientos de MB en cada rerun."""
+    problemas = model_manifest.verificar_artefacto(ruta, esquema)
+    if problemas:
+        return None, None, problemas
+    try:
+        artefacto = model_manifest.cargar_artefacto(ruta)
+        motivo = _forma_inesperada(artefacto, clave)
+        if motivo:
+            return None, None, [f"el artefacto no tiene la estructura esperada ({motivo})"]
+        manifiesto = model_manifest.leer_manifiesto(ruta)
+        manifiesto["notas"] = [model_manifest.NOTAS[c].format(**v) for c, v in model_manifest.anotar(ruta)]
+    except Exception as e:
+        return None, None, [f"no se pudo deserializar: {type(e).__name__}: {e}"]
+    return artefacto, manifiesto, []
+
+
+def _filas_de_evaluacion(d: pd.DataFrame, categorias: dict, timestamp_max: str) -> tuple[pd.DataFrame, int]:
+    """Filas con las que se puede evaluar un modelo guardado: SOLO las posteriores a su último dato de entrenamiento.
+
+    Repetir la partición 80/20 sobre los datos de hoy metería en la prueba filas con las que el modelo se ajustó (la
+    base crece y el corte avanza), y las métricas saldrían infladas sin que nada lo avisara. Se excluyen además las
+    filas con un nivel categórico que el modelo no vio (un corredor o clima nuevo), que se codificarían en silencio como
+    el nivel de referencia; se devuelve cuántas son.
+    """
+    d = _complete_cases(d)
+    d = d[d["timestamp"] > pd.Timestamp(timestamp_max)].sort_values("timestamp", kind="stable")
+    conocidas = np.ones(len(d), dtype=bool)
+    for columna, niveles in categorias.items():
+        conocidas &= d[columna].isin(niveles).to_numpy()
+    return d[conocidas], int((~conocidas).sum())
+
+
+def _matriz_del_modelo(d: pd.DataFrame, artefacto: dict) -> pd.DataFrame:
+    """Matriz de diseño con las columnas y el escalado del entrenamiento. No sirve `_design_matrix`: su `drop_first`
+    quitaría el primer nivel presente en ESTAS filas, que no tiene por qué ser el de referencia del modelo."""
+    X = pd.get_dummies(d[CAT_COLS + NUM_COLS + OTHER_COLS], columns=CAT_COLS)
+    X = X.reindex(columns=artefacto["feature_names"], fill_value=False)
+    X[NUM_COLS] = artefacto["scaler"].transform(X[NUM_COLS])
     return X
+
+
+def _evaluar_guardado(clave: str, artefacto: dict, manifiesto: dict, d: pd.DataFrame) -> tuple[dict | None, str]:
+    """(resultado con la misma forma que `_fit_*`, "") o (None, por qué no se puede evaluar)."""
+    hasta = manifiesto["datos"]["timestamp_max"]
+    prueba, sin_nivel = _filas_de_evaluacion(d, artefacto["categorias"], hasta)
+    horas = prueba["timestamp"].dt.floor("h").nunique()
+    if horas < MIN_HORAS_EVALUACION:
+        return None, (
+            f"Posteriores a su entrenamiento ({_fecha(hasta)}) hay {len(prueba):,} mediciones evaluables en {horas} "
+            f"horas distintas y hacen falta al menos {MIN_HORAS_EVALUACION} (un ciclo diario). No se muestran métricas: "
+            "evaluarlo con filas anteriores sería medirlo con datos que ya vio. Espera a que haya más o reentrena."
+        )
+    X = _matriz_del_modelo(prueba, artefacto)
+    res = {
+        "n_train": manifiesto["datos"]["filas"],
+        "n_test": len(prueba),
+        "rango_prueba": _rango(prueba),
+        "sin_nivel": sin_nivel,
+        "importances": artefacto["importances"],
+        "model": artefacto["model"],
+        "feature_names": artefacto["feature_names"],
+    }
+    if clave == "clf":
+        y = _objetivo(clave, prueba)
+        if len(np.unique(y)) < 2:
+            return None, (
+                f"Las {len(prueba):,} mediciones posteriores a su entrenamiento ({_fecha(hasta)}) son de una sola "
+                "clase: no hay con qué calcular el AUC. Espera a que haya más o reentrena."
+            )
+        res |= {
+            "y_test": y,
+            "prob_logit": artefacto["logit"].predict_proba(X)[:, 1],
+            "prob_rf": artefacto["model"].predict_proba(X)[:, 1],
+            "best_max_features": artefacto["best_max_features"],
+            "cv_auc": artefacto["cv_auc"],
+        }
+    else:
+        y = _objetivo(clave, prueba)
+        pred_lm, pred_gbr = artefacto["lm"].predict(X), artefacto["model"].predict(X)
+        res |= {
+            "y_test": y,
+            "pred_lm": pred_lm,
+            "pred_gbr": pred_gbr,
+            "metrics_lm": _metricas_regresion(y, pred_lm),
+            "metrics_gbr": _metricas_regresion(y, pred_gbr),
+        }
+    return res, ""
+
+
+@st.cache_resource(show_spinner="Evaluando el modelo guardado...", max_entries=len(ARTEFACTOS))
+def _evaluar_en_cache(clave: str, ruta: str, huella: tuple, d: pd.DataFrame, _artefacto: dict, _manifiesto: dict):
+    """`_evaluar_guardado` una sola vez por modelo y datos: sin caché, predecir con el bosque toda la ventana posterior
+    al corte se repetía en cada clic de la pantalla. El artefacto no se hashea; lo identifica `huella`, así que un
+    modelo nuevo se vuelve a evaluar."""
+    return _evaluar_guardado(clave, _artefacto, _manifiesto, d)
+
+
+def _fecha(iso: str) -> str:
+    return f"{pd.Timestamp(iso):%Y-%m-%d %H:%M} UTC"
+
+
+def _texto_artefacto(clave: str, manifiesto: dict) -> str:
+    """Procedencia del modelo guardado, toda leída de su manifiesto."""
+    datos, origen = manifiesto["datos"], manifiesto["procedencia"]
+    fuentes = ", ".join(f"{NOMBRE_FUENTE.get(f, f)} {n:,}" for f, n in datos["filas_por_fuente"].items())
+    return (
+        f"`models/{ARTEFACTOS[clave]}`, entrenado el {_fecha(origen['ejecutado_utc'])} (commit {origen['commit']}) con "
+        f"{datos['filas']:,} filas de {_fecha(datos['timestamp_min'])} a {_fecha(datos['timestamp_max'])} "
+        f"(filas por fuente: {fuentes})."
+    )
+
+
+def _rango(d: pd.DataFrame) -> tuple[str, str]:
+    """Primera y última marca de tiempo de las filas de prueba."""
+    return d["timestamp"].min().isoformat(), d["timestamp"].max().isoformat()
+
+
+def _texto_particion(res: dict) -> str:
+    """Con cuántas filas se entrenó, con cuántas se evalúa y de cuándo son estas; igual en las dos secciones.
+
+    Una sola redacción para el modelo recién entrenado y el leído de disco. Antes había dos, y en la misma sesión el
+    aviso de una sección cambiaba de palabras, con las mismas cifras, al entrenar la otra (el rerun ya la leía de
+    disco). «Las más antiguas / las posteriores» es cierto en los dos casos.
+    """
+    desde, hasta = res["rango_prueba"]
+    return (
+        f"Partición cronológica: {res['n_train']:,} train (las más antiguas) / {res['n_test']:,} test (las posteriores, "
+        f"de {_fecha(desde)} a {_fecha(hasta)})"
+    )
+
+
+def _marca_de_sesion(clave: str) -> str:
+    return f"pm_trained_{clave}"
+
+
+def _rotulo_entrenar(clave: str) -> str:
+    return f"▶ Entrenar y mostrar: {SECCIONES[clave][0]}"
+
+
+def _rotulo_reentrenar(clave: str) -> str:
+    return f"↻ Reentrenar: {SECCIONES[clave][0]}"
+
+
+def _en_prosa(rotulo: str) -> str:
+    """Rótulo de un botón citado dentro de un párrafo, sin salto de línea posible entre el icono y la primera palabra: a
+    1920 px el «▶» quedaba solo al final de una línea. Solo cambia ese espacio por uno duro; el botón no se toca."""
+    return rotulo.replace(" ", "\u00a0", 1)
+
+
+def _que_hacer_con_el_rechazado(clave: str) -> str:
+    """Qué se espera de quien lee un rechazo. El rótulo sale de la misma función que pinta el botón, para que no manden
+    pulsar algo que en pantalla se llama de otra manera. Si la sección ya se había pedido en la sesión no hay botón que
+    pulsar: se entrena en este mismo momento, y se dice así. El coste no se repite: va junto al botón."""
+    if st.session_state.get(_flag(clave)):
+        return (
+            "Como esta sección ya se pidió en esta sesión, se entrena de nuevo ahora; al guardarse, el modelo nuevo "
+            "**sustituye** el artefacto guardado."
+        )
+    return (
+        f"Hay que rehacerlo: pulsa **{_en_prosa(_rotulo_entrenar(clave))}**, aquí debajo. El modelo nuevo **sustituye** el "
+        "artefacto guardado."
+    )
+
+
+def _resultado(clave: str, d: pd.DataFrame, ajustar) -> dict | None:
+    """Resultado que se enseña en la sección: el modelo guardado si es válido; si no, uno recién entrenado cuando se
+    pide. None si no hay nada que enseñar."""
+    ruta = _ruta_artefacto(clave)
+    reentrenar = _rotulo_reentrenar(clave)
+    if model_manifest.existe_artefacto(ruta):
+        huella = model_manifest.huella_archivos(ruta)
+        artefacto, manifiesto, problemas = _leer_artefacto(str(ruta), clave, huella, _esquema(clave))
+        if problemas:
+            st.error(
+                f"Hay un modelo guardado en `models/{ARTEFACTOS[clave]}`, pero **no se usa**: "
+                + "; ".join(problemas)
+                + ". "
+                + _que_hacer_con_el_rechazado(clave)
+            )
+        else:
+            cabecera = st.empty()  # la procedencia va encima del botón aunque se sepa después si se reentrena
+            if not st.button(reentrenar, key=f"pm_retrain_{clave}"):
+                return _mostrar_guardado(cabecera, clave, huella, artefacto, manifiesto, d)
+            ajustar.clear()  # sin esto, «Reentrenar» con los mismos datos devolvería el objeto cacheado
+            return _entrenar_y_guardar(clave, d, ajustar)
+    elif not st.session_state.get(_flag(clave)):
+        st.info("**No hay ningún modelo guardado** para esta sección. Se entrena al pulsar el botón.")
+    if not _solicitado(clave):
+        return None
+    # Solo se llega con «Reentrenar» pulsado aquí si no se pudo guardar: sin artefacto, el ajuste sigue en caché.
+    if st.session_state.get(f"pm_retrain_{clave}"):
+        ajustar.clear()
+    res = _entrenar_y_guardar(clave, d, ajustar)
+    st.button(reentrenar, key=f"pm_retrain_{clave}")
+    return res
+
+
+def _mostrar_guardado(cabecera, clave: str, huella: tuple, artefacto: dict, manifiesto: dict, d: pd.DataFrame):
+    """Procedencia y evaluación del modelo de disco. Un fallo al preparar la entrada o predecir se dice en la sección:
+    la comprobación del esquema no puede preverlo todo y una excepción se llevaba las pestañas de detrás."""
+    try:
+        res, motivo = _evaluar_en_cache(clave, str(_ruta_artefacto(clave)), huella, d, artefacto, manifiesto)
+        procedencia = _texto_artefacto(clave, manifiesto)
+    except Exception as e:
+        cabecera.error(
+            f"El modelo guardado en `models/{ARTEFACTOS[clave]}` **no se pudo evaluar** ({type(e).__name__}: {e}). "
+            f"Hay que rehacerlo: pulsa **{_en_prosa(_rotulo_reentrenar(clave))}**, aquí debajo. El modelo nuevo **sustituye** el "
+            "artefacto guardado."
+        )
+        return None
+    if st.session_state.get(_marca_de_sesion(clave)) == huella:
+        cabecera.info("💾 **Entrenado en esta sesión y guardado.** " + procedencia)
+    else:
+        cabecera.info(
+            "💾 **Modelo cargado de disco, no se ha reentrenado.** "
+            + procedencia
+            + " La base ha podido crecer desde entonces: solo se evalúa con mediciones posteriores a su último dato de "
+            "entrenamiento."
+        )
+    if manifiesto["notas"]:
+        st.caption(f"Nota: {'; '.join(manifiesto['notas'])}. Manda el manifiesto que va dentro del modelo.")
+    if res is None:
+        st.warning(motivo)
+    elif res["sin_nivel"]:
+        st.caption(
+            f"{res['sin_nivel']:,} mediciones posteriores quedan fuera de la evaluación: traen un corredor, fuente o "
+            "clima que el modelo no vio al entrenar."
+        )
+    return res
+
+
+def _entrenar_y_guardar(clave: str, d: pd.DataFrame, ajustar) -> dict:
+    res = ajustar(d)
+    manifiesto = _guardar_modelo(clave, res)
+    if manifiesto:
+        ajustar.clear()  # el siguiente rerun lee el de disco: no tener dos copias de un bosque de cientos de MB
+        _leer_artefacto.clear()  # ni el modelo sustituido retenido en las cachés de carga y evaluación
+        _evaluar_en_cache.clear()
+        st.session_state[_marca_de_sesion(clave)] = model_manifest.huella_archivos(_ruta_artefacto(clave))
+        st.info("💾 **Entrenado en esta sesión y guardado.** " + _texto_artefacto(clave, manifiesto))
+    return res
 
 
 # --------------------------------------------------------------------------
@@ -168,30 +542,30 @@ def _design_matrix(d: pd.DataFrame) -> pd.DataFrame:
 _CACHE_MODELO = dict(max_entries=1)
 # Pliegues de la validación cruzada temporal con que se elige max_features del Random Forest.
 N_PLIEGUES_CV = 5
+REJILLA_RF = {"max_features": ["sqrt", "log2", 0.3, 0.5]}
 
 
 @st.cache_resource(show_spinner="Entrenando clasificador (regresión logística + Random Forest)...", **_CACHE_MODELO)
 def _fit_classification(d: pd.DataFrame):
     d, es_entrenamiento = _particion_cronologica(_complete_cases(d))
     X = _design_matrix(d)
-    y = (d["mobility_level"] == "Alta demora").astype(int).values
+    y = _objetivo("clf", d)
 
     X_train, X_test = X[es_entrenamiento], X[~es_entrenamiento]
     y_train, y_test = y[es_entrenamiento], y[~es_entrenamiento]
 
-    scaler = StandardScaler()
+    estimadores = _estimadores("clf")
+    scaler, logit, rf = estimadores["scaler"], estimadores["logit"], estimadores["model"]
     X_train_s, X_test_s = X_train.copy(), X_test.copy()
     X_train_s[NUM_COLS] = scaler.fit_transform(X_train[NUM_COLS])
     X_test_s[NUM_COLS] = scaler.transform(X_test[NUM_COLS])
 
-    logit = LogisticRegression(max_iter=2000)
     logit.fit(X_train_s, y_train)
     prob_logit = logit.predict_proba(X_test_s)[:, 1]
 
-    rf = RandomForestClassifier(n_estimators=300, random_state=42, n_jobs=-1)
     grid = GridSearchCV(
         rf,
-        {"max_features": ["sqrt", "log2", 0.3, 0.5]},
+        REJILLA_RF,
         scoring="roc_auc",
         cv=TimeSeriesSplit(
             N_PLIEGUES_CV
@@ -213,8 +587,20 @@ def _fit_classification(d: pd.DataFrame):
         "importances": importances,
         "n_train": len(X_train),
         "n_test": len(X_test),
+        "rango_prueba": _rango(d[~es_entrenamiento]),
         "model": rf_best,
         "feature_names": list(X.columns),
+        "datos": model_manifest.resumen_datos(d[es_entrenamiento]),
+        "artefacto": {
+            "model": rf_best,
+            "logit": logit,
+            "scaler": scaler,
+            "feature_names": list(X.columns),
+            "categorias": _categorias(d[es_entrenamiento]),
+            "best_max_features": grid.best_params_["max_features"],
+            "cv_auc": grid.best_score_,
+            "importances": importances,
+        },
     }
 
 
@@ -414,7 +800,8 @@ def _figura_roc(y_test, curvas: list[tuple[str, np.ndarray]]) -> go.Figure:
         fpr, tpr, _ = roc_curve(y_test, prob)
         fig.add_trace(go.Scatter(x=fpr, y=tpr, mode="lines", name=nombre))
     fig.add_trace(go.Scatter(x=[0, 1], y=[0, 1], mode="lines", line=dict(dash="dash", color="gray"), name="Azar"))
-    fig.update_xaxes(title="1 - Especificidad", range=[0, 1], constrain="domain")
+    # «allow»: la marca «1» cae en el borde del área y, a 1024 px, Plotly la ocultaba por sobresalir.
+    fig.update_xaxes(title="1 - Especificidad", range=[0, 1], constrain="domain", ticklabeloverflow="allow")
     fig.update_yaxes(title="Sensibilidad", range=[0, 1], scaleanchor="x", scaleratio=1, constrain="domain")
     fig.update_layout(
         title="Curva ROC (test)",
@@ -445,15 +832,15 @@ def _texto_dos_auc(n_train: int, n_test: int) -> str:
     """Aclara que los dos AUC de la pantalla son medidas distintas del mismo modelo.
 
     Sin números dentro: el texto sigue siendo cierto cuando los datos cambian. Lo que sí se deriva del ajuste son
-    las filas de cada parte y los pliegues.
+    las filas de cada parte y los pliegues. Tampoco dice «el 20 % más reciente»: con un modelo de disco el test es todo
+    lo posterior a su entrenamiento, y la frase es la misma para los dos (ver `_texto_particion`).
     """
     return (
         "**Hay dos AUC y no miden lo mismo.** El de la tarjeta es la media de la validación cruzada temporal "
-        f"({N_PLIEGUES_CV} pliegues) *dentro del entrenamiento* ({n_train:,} filas, el {FRACCION_ENTRENAMIENTO:.0%} más "
-        "antiguo): sirve para elegir `max_features` y no toca el test. El AUC de la curva ROC (justo bajo la gráfica) "
-        f"se calcula con el modelo ya elegido sobre el *test* ({n_test:,} filas, el {1 - FRACCION_ENTRENAMIENTO:.0%} "
-        "más reciente), sin validación cruzada. Accuracy y Balanced Accuracy también son del test. "
-        "No tienen por qué coincidir."
+        f"({N_PLIEGUES_CV} pliegues) *dentro del entrenamiento* ({n_train:,} filas, las más antiguas): sirve para "
+        "elegir `max_features` y no toca el test. El AUC de la curva ROC (justo bajo la gráfica) se calcula con el "
+        f"modelo ya elegido sobre el *test* ({n_test:,} filas, las posteriores a las de entrenamiento), sin validación "
+        "cruzada. Accuracy y Balanced Accuracy también son del test. No tienen por qué coincidir."
     )
 
 
@@ -594,6 +981,24 @@ def _png_arbol(fig) -> bytes:
     return buf.getvalue()
 
 
+def _huella_arbol(arbol, feature_names: list[str]) -> str:
+    """Identifica lo que se dibuja (cortes, proporciones y nombres): vale igual para un modelo de disco que para uno
+    recién entrenado, y cuesta milisegundos."""
+    t = arbol.tree_
+    h = hashlib.sha256("\0".join(feature_names).encode("utf-8"))
+    for parte in (t.children_left, t.feature, t.threshold, t.value, t.n_node_samples):
+        h.update(np.ascontiguousarray(parte).tobytes())
+    return h.hexdigest()
+
+
+@st.cache_resource(show_spinner="Dibujando el árbol...", max_entries=4)  # una por profundidad del deslizador
+def _arbol_en_cache(huella: str, max_depth_view: int, _modelo, _feature_names: list[str]) -> tuple[bytes, dict]:
+    """(PNG, medidas) del árbol de ejemplo. Dibujarlo son dos pasadas de matplotlib más el PNG a 200 dpi, y Streamlit
+    ejecuta un desplegable aunque esté cerrado: con el modelo cargado de disco se pagaba en cada clic."""
+    fig, info = _plot_tree_figure(_modelo, _feature_names, max_depth_view)
+    return _png_arbol(fig), info
+
+
 def render_classification(d: pd.DataFrame) -> None:
     st.subheader("🚦 Clasificación: `mobility_level`")
     st.caption(
@@ -602,7 +1007,9 @@ def render_classification(d: pd.DataFrame) -> None:
         f"`{RMD_PATH}`."
     )
 
-    res = _fit_classification(d)
+    res = _resultado("clf", d, _fit_classification)
+    if res is None:
+        return
     y_test = res["y_test"]
 
     def summarize(prob, thr=0.5):
@@ -620,7 +1027,7 @@ def render_classification(d: pd.DataFrame) -> None:
     c1.metric("Accuracy — Random Forest", f"{m_rf['Accuracy']:.1%}", f"vs {m_logit['Accuracy']:.1%} logística")
     c2.metric("Balanced Accuracy — RF", f"{m_rf['Balanced Accuracy']:.1%}")
     c3.metric(
-        f"AUC — RF (CV temporal {N_PLIEGUES_CV} pliegues)",
+        "AUC (CV temporal) — RF",  # corto a propósito: con los pliegues se recortaba a 1024 px
         _formatear_auc(res["cv_auc"]),
         help=(
             f"max_features óptimo: {res['best_max_features']}. Media del AUC en los {N_PLIEGUES_CV} pliegues de "
@@ -631,11 +1038,7 @@ def render_classification(d: pd.DataFrame) -> None:
 
     n_alta = int(y_test.sum())
     n_total = len(y_test)
-    st.info(
-        f"Partición cronológica: {res['n_train']:,} train (las más antiguas) / {res['n_test']:,} test (las más recientes) · "
-        f"{n_alta}/{n_total} ({n_alta/n_total:.1%}) en 'Alta demora'.",
-        icon="ℹ️",
-    )
+    st.info(f"{_texto_particion(res)} · {n_alta}/{n_total} ({n_alta/n_total:.1%}) en 'Alta demora'.", icon="ℹ️")
 
     col_roc, col_imp = st.columns(2)
 
@@ -647,7 +1050,8 @@ def render_classification(d: pd.DataFrame) -> None:
     with col_imp:
         top = res["importances"].head(12).sort_values()
         fig = go.Figure(go.Bar(x=top.values, y=top.index, orientation="h", marker_color="#2c7fb8"))
-        fig.update_layout(title="Importancia de variables — Random Forest", template="plotly_dark", height=420)
+        # en dos líneas: a 1024 px la media columna no da para el título en una
+        fig.update_layout(title="Importancia de variables<br>Random Forest", template="plotly_dark", height=420)
         st.plotly_chart(fig, width="stretch")
         st.caption(_texto_importancia_rf(res["importances"], len(top)))
 
@@ -675,8 +1079,8 @@ def render_classification(d: pd.DataFrame) -> None:
             key="pm_tree_depth",
             help="Solo limita lo que se dibuja; el árbol entrenado internamente es más profundo.",
         )
-        fig_tree, info_arbol = _plot_tree_figure(res["model"], res["feature_names"], max_depth_view)
-        png = _png_arbol(fig_tree)
+        huella = _huella_arbol(res["model"].estimators_[0], res["feature_names"])
+        png, info_arbol = _arbol_en_cache(huella, max_depth_view, res["model"], res["feature_names"])
         st.image(png, width="stretch")
         st.download_button(
             f"⬇️ Descargar el árbol en PNG a tamaño completo ({info_arbol['png_ancho_px']:,.0f} px de ancho)",
@@ -703,40 +1107,52 @@ def render_classification(d: pd.DataFrame) -> None:
 def _fit_regression(d: pd.DataFrame):
     d, es_entrenamiento = _particion_cronologica(_complete_cases(d))
     X = _design_matrix(d)
-    y = d["travel_time_min"].values
+    y = _objetivo("reg", d)
 
     X_train, X_test = X[es_entrenamiento], X[~es_entrenamiento]
     y_train, y_test = y[es_entrenamiento], y[~es_entrenamiento]
 
-    scaler = StandardScaler()
+    estimadores = _estimadores("reg")
+    scaler, lm, gbr = estimadores["scaler"], estimadores["lm"], estimadores["model"]
     X_train_s, X_test_s = X_train.copy(), X_test.copy()
     X_train_s[NUM_COLS] = scaler.fit_transform(X_train[NUM_COLS])
     X_test_s[NUM_COLS] = scaler.transform(X_test[NUM_COLS])
 
-    lm = LinearRegression()
     lm.fit(X_train_s, y_train)
     pred_lm = lm.predict(X_test_s)
 
-    gbr = GradientBoostingRegressor(n_estimators=250, max_depth=4, learning_rate=0.08, random_state=42)
     gbr.fit(X_train_s, y_train)
     pred_gbr = gbr.predict(X_test_s)
 
     importances = pd.Series(gbr.feature_importances_, index=X.columns).sort_values(ascending=False)
 
-    def metrics(pred):
-        return {
-            "RMSE": float(np.sqrt(np.mean((pred - y_test) ** 2))),
-            "MAE": float(mean_absolute_error(y_test, pred)),
-            "R2": float(r2_score(y_test, pred)),
-        }
-
     return {
+        "n_train": len(X_train),
+        "n_test": len(X_test),
+        "rango_prueba": _rango(d[~es_entrenamiento]),
         "y_test": y_test,
         "pred_lm": pred_lm,
         "pred_gbr": pred_gbr,
-        "metrics_lm": metrics(pred_lm),
-        "metrics_gbr": metrics(pred_gbr),
+        "metrics_lm": _metricas_regresion(y_test, pred_lm),
+        "metrics_gbr": _metricas_regresion(y_test, pred_gbr),
         "importances": importances,
+        "datos": model_manifest.resumen_datos(d[es_entrenamiento]),
+        "artefacto": {
+            "model": gbr,
+            "lm": lm,
+            "scaler": scaler,
+            "feature_names": list(X.columns),
+            "categorias": _categorias(d[es_entrenamiento]),
+            "importances": importances,
+        },
+    }
+
+
+def _metricas_regresion(y_test, pred) -> dict:
+    return {
+        "RMSE": float(np.sqrt(np.mean((pred - y_test) ** 2))),
+        "MAE": float(mean_absolute_error(y_test, pred)),
+        "R2": float(r2_score(y_test, pred)),
     }
 
 
@@ -790,11 +1206,52 @@ def _texto_importancia_gbr(importances: pd.Series, n_dibujadas: int) -> str:
     )
 
 
+def _nube_bajo_demanda(res: dict) -> None:
+    """Nube «real vs. predicho» del Gradient Boosting, solo si se pide.
+
+    Lleva un punto SVG por fila del test, que crece con la base. Con el modelo leído de disco se pintaba en cada
+    apertura, sin pedirlo y aun con la pestaña oculta (Streamlit ejecuta todas), y el navegador se quedaba congelado
+    unos segundos. Se usa un interruptor porque su cuerpo no corre apagado, al contrario que el de una pestaña o un
+    expander plegado. No se dibuja una muestra: quien lo pide ve todas las mediciones.
+    """
+    # El conteo va en el pie y no en el rótulo: Streamlit recorta el rótulo con puntos suspensivos, sin `title` que lo
+    # rescate, y en columnas estrechas (medido a 1100 px y menos) se perdía justo la cifra que avisa del coste.
+    if not st.toggle("Dibujar la nube", key="pm_reg_nube"):
+        st.caption(
+            f"La nube real vs. predicho tiene {len(res['y_test']):,} puntos, uno por cada medición del test, y no se "
+            "dibuja al abrir: con muchos, el navegador se queda unos segundos sin responder."
+        )
+        return
+    fig = go.Figure(
+        go.Scatter(
+            x=res["y_test"],
+            y=res["pred_gbr"],
+            mode="markers",
+            marker=dict(color="#2c7fb8", opacity=0.25, size=5),
+            name="Predicciones",
+        )
+    )
+    lims = [float(min(res["y_test"])), float(max(res["y_test"]))]
+    fig.add_trace(go.Scatter(x=lims, y=lims, mode="lines", line=dict(color="red", dash="dash"), name="Ideal"))
+    fig.update_layout(
+        title="Gradient Boosting: real vs. predicho",
+        xaxis_title="Real (min)",
+        yaxis_title="Predicho (min)",
+        template="plotly_dark",
+        height=420,
+    )
+    st.plotly_chart(fig, width="stretch")
+    st.caption(_texto_real_vs_predicho())
+
+
 def render_regression(d: pd.DataFrame) -> None:
     st.subheader("⏱️ Regresión: `travel_time_min`")
     st.caption("`mobility_level` se excluye de los predictores (es función determinista del propio target).")
 
-    res = _fit_regression(d)
+    res = _resultado("reg", d, _fit_regression)
+    if res is None:
+        return
+    st.info(f"{_texto_particion(res)}.", icon="ℹ️")
 
     c1, c2 = st.columns(2)
     with c1:
@@ -811,31 +1268,12 @@ def render_regression(d: pd.DataFrame) -> None:
     col_scatter, col_imp = st.columns(2)
 
     with col_scatter:
-        fig = go.Figure(
-            go.Scatter(
-                x=res["y_test"],
-                y=res["pred_gbr"],
-                mode="markers",
-                marker=dict(color="#2c7fb8", opacity=0.25, size=5),
-                name="Predicciones",
-            )
-        )
-        lims = [float(min(res["y_test"])), float(max(res["y_test"]))]
-        fig.add_trace(go.Scatter(x=lims, y=lims, mode="lines", line=dict(color="red", dash="dash"), name="Ideal"))
-        fig.update_layout(
-            title="Gradient Boosting: real vs. predicho",
-            xaxis_title="Real (min)",
-            yaxis_title="Predicho (min)",
-            template="plotly_dark",
-            height=420,
-        )
-        st.plotly_chart(fig, width="stretch")
-        st.caption(_texto_real_vs_predicho())
+        _nube_bajo_demanda(res)
 
     with col_imp:
         top = res["importances"].head(12).sort_values()
         fig = go.Figure(go.Bar(x=top.values, y=top.index, orientation="h", marker_color="#d95f02"))
-        fig.update_layout(title="Importancia de variables — Gradient Boosting", template="plotly_dark", height=420)
+        fig.update_layout(title="Importancia de variables<br>Gradient Boosting", template="plotly_dark", height=420)
         st.plotly_chart(fig, width="stretch")
         st.caption(_texto_importancia_gbr(res["importances"], len(top)))
 
@@ -1445,9 +1883,9 @@ def _solicitado(key: str) -> bool:
     pide y devuelve False, para que NO se entrene nada hasta entonces."""
     if st.session_state.get(_flag(key)):
         return True
-    nombre, detalle, coste = SECCIONES[key]
+    _, detalle, coste = SECCIONES[key]
     st.caption(f"{detalle}. Coste aproximado: {coste}.")
-    if st.button(f"▶ Entrenar y mostrar: {nombre}", key=f"pm_btn_{key}", type="primary"):
+    if st.button(_rotulo_entrenar(key), key=f"pm_btn_{key}", type="primary"):
         st.session_state[_flag(key)] = True
         st.rerun()
     return False
@@ -1560,7 +1998,8 @@ def render() -> None:
         "Los modelos **no se entrenan al abrir esta pantalla**: pulsa el botón de cada pestaña "
         "(o el de abajo para los cuatro). Con los datos actuales tarda del orden de **1 minuto en un "
         "equipo con varios núcleos y varios minutos con 1 CPU** (p. ej. dentro de Docker); después "
-        "queda en caché."
+        "queda en caché. Clasificación y regresión además se guardan en disco: si ya hay un modelo guardado "
+        "y válido, se muestra sin entrenar."
     )
     st.caption(_texto_procedencia(d["data_source"].unique(), completas["data_source"].unique()))
     if st.button("▶ Entrenar y mostrar los cuatro modelos", key="pm_btn_all"):
@@ -1578,11 +2017,9 @@ def render() -> None:
     )
 
     with tab_clf:
-        if _solicitado("clf"):
-            render_classification(d)
+        render_classification(d)  # decide ella: un modelo guardado se enseña sin pedirlo
     with tab_reg:
-        if _solicitado("reg"):
-            render_regression(d)
+        render_regression(d)
     with tab_temporal:
         if _solicitado("temporal"):
             render_temporal(d)

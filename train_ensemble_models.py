@@ -11,6 +11,7 @@ ROOT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT_DIR))
 
 from src.database import RouteDatabase
+from src.model_manifest import resumen_datos
 from src.models.ensemble_predictor import EnsemblePredictor
 
 
@@ -76,7 +77,7 @@ def train_all_routes():
                 )
 
             # Save model
-            save_result = predictor.save()
+            save_result = predictor.save(resumen_datos(df))  # el definitivo se ajusta con TODAS las filas de la ruta
             print(f"  💾 Model saved: {save_result.get('path')}")
 
             # Test predictions

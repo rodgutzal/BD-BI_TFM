@@ -12,6 +12,7 @@ import streamlit as st
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT_DIR))
 
+from src import model_manifest
 from src.analytics import MobilityAnalytics
 from src.analytics.time_series_analysis import TimeSeriesAnalytics
 from src.database import RouteDatabase
@@ -40,6 +41,54 @@ _ROUTE_ROW_LIMIT = 100_000
 # cada minuto. Un mismo perfil alimenta las rutas disponibles, los conteos por ruta y el
 # informe de calidad (antes: más de diez consultas, varias repetidas).
 _PROFILE_TTL = 300
+
+
+# Esta sección está en inglés: las frases de `model_manifest` (en español) se traducen por su código.
+_PROBLEMS = {
+    "sin_artefacto": "there is nothing on disk",
+    "sin_manifiesto": "it has no embedded manifest (written by an older version of the code, or damaged), so there is "
+    "no record of the data or library versions behind it",
+    "incompleto": "the file is truncated or has extra bytes",
+    "manifiesto_ilegible": "its embedded manifest cannot be read ({error})",
+    "formato": "unknown manifest format {formato} (expected {esperado})",
+    "sin_modelo": "the copy of its manifest is there, but the model file itself is missing",
+    "ilegible": "the model file cannot be read ({error})",
+    "contenido": "its content does not match the sha256 in its header (altered or damaged after it was saved)",
+    "version": "it was written with {libreria} {escrita} and this environment has {actual}",
+    "falta_libreria": "it was written with {libreria} {escrita}, which cannot be imported here",
+    "esquema": "it was written by a different version of the code or libraries (schema mismatch)",
+}
+_NOTES = {
+    "copia_ausente": "the human-readable manifest next to it is missing",
+    "copia_rancia": "the human-readable manifest next to it does not match this file (stale, or the file changed after "
+    "it was saved)",
+}
+_UNKNOWN_COMMITS = {
+    model_manifest.COMMIT_SIN_ARGUMENTO: "unknown: image built without the GIT_COMMIT argument",
+    model_manifest.COMMIT_SIN_GIT: "unknown: no git repository and no commit in the image",
+    model_manifest.COMMIT_GIT_FALLO: "unknown: git did not answer",
+}
+
+
+@st.cache_data(show_spinner="Verifying saved models...", max_entries=200)
+def _check_saved_model(path: str, fingerprint: tuple):
+    """(problemas, manifiesto, notas). `fingerprint` (fecha y tamaño de los dos archivos) es la clave: diagnosticar calcula
+    el sha256 de cientos de MB y st.tabs() ejecuta esta sección en cada rerun de cualquier pestaña."""
+    problems = model_manifest.diagnosticar(path)
+    if problems:
+        return problems, None, []
+    return problems, model_manifest.leer_manifiesto(path), model_manifest.anotar(path)
+
+
+def _provenance_line(manifest: dict) -> str:
+    """Procedencia de un modelo guardado, en una línea: cuándo se hizo, con qué datos y cuántas filas por fuente."""
+    data, origin = manifest["datos"], manifest["procedencia"]
+    by_source = ", ".join(f"{source}: {rows:,}" for source, rows in data["filas_por_fuente"].items())
+    commit = _UNKNOWN_COMMITS.get(origin["commit"], origin["commit"])
+    return (
+        f"trained {origin['ejecutado_utc'][:10]} (commit {commit}) on {data['filas']:,} rows from "
+        f"{data['timestamp_min'][:10]} to {data['timestamp_max'][:10]} ({by_source})"
+    )
 
 
 @st.cache_resource
@@ -179,25 +228,48 @@ def render_model_performance():
     db = get_database()
 
     # Esta pantalla habla de dos cosas distintas y el usuario las confundía: los modelos GUARDADOS en disco
-    # (models/*_ensemble.pkl, por ruta) y los modelos EN VIVO de más abajo, que se entrenan al pedirlo, viven en
-    # st.cache_resource y no se guardan. Entrenar los segundos no cambia nada de lo primero, y antes el aviso de
-    # «no hay modelos» seguía igual con modelos entrenados justo debajo.
+    # (models/*_ensemble.pkl, por ruta) y los modelos EN VIVO de más abajo, que se entrenan al pedirlo (clasificación
+    # y regresión se guardan en models/modelado_*.pkl). Entrenar los segundos no cambia nada de lo primero, y antes el
+    # aviso de «no hay modelos» seguía igual con modelos entrenados justo debajo.
     st.markdown("#### Saved ensemble models (on disk)")
     st.caption(
         f"Files `models/*_ensemble.pkl`, one per route, written by `{ENSEMBLE_TRAIN_SCRIPT}`. This is not the list of "
-        "models trained in the section below: those are fitted live when you ask for them and are not saved to disk."
+        "models in the section below: those are fitted when you ask for them; classification and regression are kept in "
+        "`models/modelado_*.pkl`, the forecast and the clustering are not saved."
     )
 
     models_dir = ROOT_DIR / "models"
-    model_files = []
+    model_files, unverified = [], []
     if models_dir.exists():
-        model_files = list(models_dir.glob("*_ensemble.pkl"))
-        if model_files:
-            st.write(f"**Available Trained Models:** {len(model_files)}")
-            for model_file in model_files:
-                st.write(f"- {model_file.name}")
-        else:
+        # También los manifiestos huérfanos: un modelo que se perdió no es lo mismo que uno que nunca se entrenó.
+        found = sorted(
+            set(models_dir.glob("*_ensemble.pkl"))
+            | {
+                p.with_name(p.name[: -len(model_manifest.SUFIJO)])
+                for p in models_dir.glob(f"*_ensemble.pkl{model_manifest.SUFIJO}")
+            }
+        )
+        verified = []
+        for path in found:
+            problems, manifest, notes = _check_saved_model(str(path), model_manifest.huella_archivos(path))
+            if problems:
+                unverified.append(path)
+                reasons = "; ".join(_PROBLEMS[code].format(**values) for code, values in problems)
+                st.error(f"`{path.name}` failed verification and is not counted as trained: {reasons}.")
+            else:
+                verified.append((path, manifest, notes))
+        model_files = [path for path, _, _ in verified]
+        if verified:
+            st.write(f"**Available Trained Models:** {len(verified)}")
+            for path, manifest, notes in verified:
+                st.write(f"- {path.name}: {_provenance_line(manifest)}")
+                if notes:
+                    reasons = "; ".join(_NOTES[code].format(**values) for code, values in notes)
+                    st.caption(f"Note on `{path.name}`: {reasons}. The manifest inside the model file is what counts.")
+        elif not unverified:
             st.info(f"No saved ensemble models yet. Run `{ENSEMBLE_TRAIN_SCRIPT}` to train and save them.")
+        if unverified:
+            st.caption(f"Run `{ENSEMBLE_TRAIN_SCRIPT}` to replace the files that failed verification.")
     else:
         st.info(f"Models directory not found — run `{ENSEMBLE_TRAIN_SCRIPT}` to create it.")
 
@@ -220,7 +292,11 @@ def render_model_performance():
                     "Model Status": (
                         "✅ Trained"
                         if any(m for m in model_files if f"{origin}_{destination}" in m.name)
-                        else "❌ Not Trained"
+                        else (
+                            "⚠️ Failed verification"
+                            if any(f"{origin}_{destination}" in m.name for m in unverified)
+                            else "❌ Not Trained"
+                        )
                     ),
                     "Samples": samples_by_route.get((origin, destination), 0),
                 }
@@ -231,7 +307,7 @@ def render_model_performance():
             st.dataframe(model_df, width="stretch", hide_index=True)
 
     st.divider()
-    st.markdown("#### Live models (trained on request, not saved)")
+    st.markdown("#### Live models (Modelado Predictivo)")
     predictive_modeling_dashboard.render()
 
 

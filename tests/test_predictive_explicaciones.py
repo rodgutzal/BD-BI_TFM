@@ -142,6 +142,8 @@ def test_las_explicaciones_llegan_a_la_pantalla(llamadas):  # noqa: F811
     at = AppTest.from_string(APP, default_timeout=300)
     at.run()
     at.button(key="pm_btn_all").click().run()
+    assert not at.exception, [e.value for e in at.exception]  # antes de buscar el interruptor: si no, sale un KeyError
+    at.toggle(key="pm_reg_nube").set_value(True).run()  # la nube y su pie solo se pintan cuando se piden
     assert not at.exception, [e.value for e in at.exception]
     captions = " ".join(c.value for c in at.caption)
     for fragmento in (

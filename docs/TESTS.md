@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**72 archivos · 1587 funciones de test · 1895 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**73 archivos · 1644 funciones de test · 1965 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -59,6 +59,7 @@
 | [`tests/test_ml_places.py`](#teststest_ml_placespy) | 31 | 31 |
 | [`tests/test_ml_text_classifier.py`](#teststest_ml_text_classifierpy) | 44 | 57 |
 | [`tests/test_ml_validation.py`](#teststest_ml_validationpy) | 31 | 33+ |
+| [`tests/test_model_manifest.py`](#teststest_model_manifestpy) | 57 | 70+ |
 | [`tests/test_normalize_bronze_timestamps.py`](#teststest_normalize_bronze_timestampspy) | 15 | 15 |
 | [`tests/test_operations_dashboard.py`](#teststest_operations_dashboardpy) | 7 | 7+ |
 | [`tests/test_operations_status.py`](#teststest_operations_statuspy) | 11 | 16 |
@@ -1523,7 +1524,7 @@
 - `test_por_debajo_del_umbral_no_responde_y_el_umbral_se_puede_cambiar` — Con un umbral imposible no se responde; con uno nulo responde si la clase ganadora no es «ninguna».
 - `test_guardar_y_cargar_da_el_mismo_modelo` — El JSON conserva todo: las probabilidades son idénticas y el archivo usa LF.
 - `test_un_formato_o_unas_dimensiones_incoherentes_se_rechazan` — Un modelo de otro formato o con coeficientes que no cuadran con el vocabulario no se carga.
-- `test_el_modulo_de_inferencia_no_importa_scikit_learn` — El dashboard debe poder cargar el modelo sin scikit-learn.
+- `test_el_modulo_de_inferencia_no_importa_scikit_learn` — El dashboard debe poder cargar el modelo y CLASIFICAR sin scikit-learn. Se ejecuta la inferencia, no solo la importación: un `import sklearn` dentro de una función no aparece hasta que se la llama.
 - `test_aciertos_equivocadas_y_perdidas_tienen_el_significado_documentado` — Una frase fuera de alcance se acierta no respondiendo; responderle es una respuesta equivocada; no responder a un negocio es una pérdida, no un error.
 - `test_el_hibrido_prefiere_las_palabras_clave_y_usa_el_modelo_solo_si_se_abstienen` — Donde las palabras clave responden, manda su respuesta aunque el modelo diga otra cosa.
 - `test_respuesta_aplica_la_abstencion` — Gana «ninguna» o no llega al umbral: None.
@@ -1594,6 +1595,71 @@
 - `test_la_herramienta_valida_un_objetivo_de_punta_a_punta` — La herramienta valida un objetivo de punta a punta: imprime la decisión y el contraste con Foursquare, y no modifica la base de datos.
 - `test_run_target_devuelve_todo_lo_necesario` — `run_target` devuelve esperado, observado, brecha, variables, resumen y decisión, con la brecha igual a esperado menos observado.
 - `test_la_herramienta_sin_foursquare_no_hace_el_contraste` — Sin datos de Foursquare, la herramienta avisa y no hace el contraste.
+
+## `tests/test_model_manifest.py`
+
+> Tests de los artefactos de modelo con manifiesto (src/model_manifest.py): procedencia y verificación, los dos
+> entrenadores que escriben `.pkl`, que ningún modelo llegue a git, y la pantalla que carga de disco sin fuga.
+>
+> Todos los datos son sintéticos.
+
+- `test_el_manifiesto_lleva_procedencia_y_datos_y_ninguna_metrica` — Los campos son exactamente los acordados: una métrica de más (un RMSE en minutos) sería una cifra derivada de los datos dentro del modelo o en la copia que lo acompaña.
+- `test_sin_artefacto_no_es_lo_mismo_que_artefacto_roto` — «Nunca se entrenó» y «hay algo y está mal» se distinguen: una copia huérfana cuenta como artefacto roto.
+- `test_cada_defecto_del_artefacto_se_nombra` — Cada forma de estar mal devuelve un problema que dice cuál es, y nunca una excepción: un archivo a medias tiene que acabar en un mensaje.
+- `test_un_archivo_alterado_no_se_deserializa` — El sha256 de la cabecera se comprueba antes de tocar ningún pickle.
+- `test_una_copia_que_no_cuadra_es_una_nota_y_no_invalida_el_modelo` — Manda lo que va dentro del artefacto: la copia de al lado es para personas.
+- `test_otra_version_de_cualquiera_de_las_tres_librerias_rechaza_el_artefacto` ×3 — Vale para todos los artefactos, también los ensembles (sin esquema): los tres ponen objetos dentro del pickle.
+- `test_un_corte_en_cualquiera_de_los_renombrados_deja_un_modelo_utilizable` ×2 — Regresión de QA: con el manifiesto renombrado antes que el `.pkl`, un corte entre los dos (en Windows basta otro lector abierto) dejaba una pareja que no casaba y se perdían el modelo anterior y el nuevo.
+- `test_la_longitud_se_compara_con_el_archivo_abierto_y_no_con_la_ruta` — Regresión de QA: en Linux otro guardado puede renombrar encima entre la apertura y el `stat`, y un modelo entero se rechazaba como incompleto. En Windows ese renombrado no puede ocurrir, así que se inyecta el desajuste: mirar la ruta da otro tamaño que mirar el descriptor.
+- `test_el_contenido_entero_va_a_disco_antes_de_renombrar` ×2 — Regresión de QA: sin `flush` y `fsync`, un corte de corriente tras el renombrado podía dejar un archivo vacío en lugar del modelo anterior. Al sincronizar, el temporal ya tiene byte a byte lo que acabará publicado.
+- `test_un_artefacto_con_xgboost_exige_el_mismo_xgboost` ×3 — La imagen Docker no lleva xgboost: un ensemble entrenado con él en el host se daba por disponible allí y no se podía cargar.
+- `test_train_ensemble_models_escribe_el_manifiesto` — El entrenador del ensemble deja cada `.pkl` con un manifiesto que describe sus filas, y la API lo sigue pudiendo cargar.
+- `test_train_models_escribe_el_manifiesto` — El entrenador del modelo simple por ruta, igual.
+- `test_los_entrenadores_no_escriben_encima_del_modelo_anterior` ×2 — Abrían el `.pkl` vivo y volcaban encima: un corte a medias dejaba el único modelo truncado.
+- `test_ningun_modelo_ni_su_manifiesto_esta_versionado` — El repositorio es público y un modelo entrenado sobre las mediciones es un derivado que no se puede publicar.
+- `test_git_ignora_cada_artefacto_y_su_manifiesto` — Un `.json` dentro de models/ no estaba ignorado: un `git add` de la carpeta lo habría publicado.
+- `test_dockerignore_deja_fuera_de_la_imagen_modelos_y_manifiestos` — `COPY . .` hornearía en la imagen cualquier archivo de modelo que no esté excluido.
+- `test_un_modelo_cargado_no_evalua_ninguna_fila_de_entrenamiento` ×2 — La base crece y el corte 80/20 de hoy avanza sobre filas con las que el modelo guardado se entrenó: evaluarlo así sería fuga. Las filas que llegan a la evaluación son todas, y solo, las posteriores a su `timestamp_max`.
+- `test_recien_guardado_el_modelo_de_disco_da_lo_mismo_que_en_memoria` — Con los mismos datos, lo posterior al entrenamiento es el 20 % de prueba: la codificación y el escalado reconstruidos desde el artefacto deben dar exactamente las mismas predicciones.
+- `test_la_codificacion_no_depende_de_que_niveles_haya_en_las_filas_evaluadas` — Evaluando un solo corredor, `drop_first` quitaría su columna y lo convertiría en el de referencia.
+- `test_un_nivel_que_el_modelo_no_vio_queda_fuera_de_la_evaluacion` — Un corredor nuevo se codificaría en silencio como el de referencia: se excluye y se cuenta.
+- `test_sin_un_ciclo_diario_posterior_no_hay_metricas` — Con pocas horas posteriores se dice por qué, en vez de enseñar un número que no significa nada.
+- `test_al_volver_a_entrar_se_carga_de_disco_sin_reentrenar` — El punto del paso: tras un reinicio (sesión y caché vacías) el modelo se muestra sin entrenar, diciendo que viene de disco y de cuándo es, y con la evaluación limitada a lo posterior.
+- `test_la_clasificacion_de_disco_no_dice_que_el_test_es_el_20_por_ciento` — Con la base crecida el test ya no es «el 20 % más reciente»: el texto lo dice como es.
+- `test_entrenar_la_otra_seccion_no_cambia_el_texto_de_la_primera` ×2 — Regresión de revisión visual: al entrenar una sección, el aviso de partición de la otra pasaba de «las más recientes» a «las posteriores», con las mismas cifras, y parecía otra partición. Tampoco cambia en otra sesión.
+- `test_el_boton_reentrena_y_rehace_el_artefacto` — Cargar de disco no impide rehacerlo: el botón entrena con los datos de hoy y sustituye el manifiesto.
+- `test_la_nube_de_puntos_no_se_dibuja_hasta_que_se_pide` — Regresión de revisión visual: con el modelo en disco, cada apertura dibujaba un punto SVG por fila del test en una pestaña oculta y el navegador se congelaba. Apagado no se manda ninguno y se dice por qué; encendido van todos, no una muestra.
+- `test_la_nube_dibuja_lo_que_dicen_su_pie_y_sus_ejes` — Regresión del QA: con los ejes intercambiados o sin la diagonal, el pie («la línea roja discontinua es la predicción perfecta») y los rótulos Real/Predicho describirían otro gráfico sin que nada fallara. El tema oscuro se fija porque es el de los demás gráficos de la sección.
+- `test_solo_el_espacio_tras_el_icono_se_vuelve_duro` — Endurecer todos los espacios impediría que el rótulo citado envolviera y lo desbordaría de la columna.
+- `test_si_no_hay_filas_posteriores_suficientes_la_pantalla_lo_dice_y_ofrece_reentrenar` — Sin evaluación posible no aparecen métricas; sí el motivo y el botón.
+- `test_un_artefacto_truncado_no_se_usa_y_se_dice` — Un archivo a medias no se deserializa, y el fallo no pasa por «no hay modelo».
+- `test_un_modelo_que_no_deserializa_acaba_en_mensaje` — La cabecera puede cuadrar y el pickle del modelo no cargar: se dice en vez de lanzar.
+- `test_un_rechazo_dice_que_boton_pulsar_y_ese_boton_existe` — El rechazo explicaba el porqué y se quedaba ahí. Ahora dice la acción y su consecuencia, y el rótulo que nombra tiene que ser el de un botón que esté en pantalla: es lo primero que se desincroniza al retocar uno.
+- `test_un_rechazo_con_la_seccion_ya_pedida_no_manda_pulsar_nada` — Tras «Entrenar los cuatro» no queda botón de entrenar: se entrena solo, y el mensaje tiene que decir eso.
+- `test_sin_la_copia_legible_el_modelo_se_usa_y_se_anota` — La copia de al lado es para personas: borrarla no cuesta reentrenar.
+- `test_un_artefacto_sin_la_forma_esperada_se_rechaza_con_mensaje` — Regresión de QA: mismas claves y variables con otro estimador pasaban la verificación y reventaban en `estimators_[0]`, fuera de toda guarda (`AttributeError`).
+- `test_la_huella_cambia_con_todo_lo_que_invalida_un_modelo` — Regresión de QA: la huella solo miraba las variables, así que un código con otro estimador, objetivo o preparación daba por bueno el modelo del volumen.
+- `test_el_umbral_de_alta_demora_tiene_una_sola_definicion` — La huella vigila la constante de `src.config`; una segunda copia podría cambiar sin que ningún modelo se entere.
+- `test_si_no_se_puede_guardar_se_avisa_y_el_resultado_se_ve` — Una carpeta no escribible no puede costar el modelo recién entrenado.
+- `test_analyst_muestra_la_procedencia_del_modelo_verificado` — Un modelo íntegro se cuenta como entrenado y dice de cuándo es, con qué datos y cuántas filas por fuente.
+- `test_analyst_dice_por_que_no_usa_un_modelo` ×2 — Un `.pkl` sin manifiesto (o una copia sin su `.pkl`) se nombra como fallo, no como «no hay modelos».
+- `test_un_artefacto_de_otro_esquema_se_rechaza` — Regresión de revisión: el sha256 y la versión de scikit-learn cuadran aunque el código ya use otras variables. Sin esquema en el manifiesto (los escritos antes) tampoco vale, y quien no pide esquema (el ensemble) no cambia.
+- `test_con_otras_variables_la_pantalla_lo_dice_y_no_revienta` — Regresión de revisión: los `.pkl` sobreviven en el volumen al reconstruir la imagen. Con otras variables, el `scaler.transform` lanzaba una excepción que se llevaba las pestañas de detrás.
+- `test_un_fallo_al_preparar_la_entrada_degrada_a_un_mensaje` — La huella del esquema no lo prevé todo: si preparar o predecir falla, se dice en la sección, se puede reentrenar y las pestañas posteriores siguen.
+- `test_una_interrupcion_al_guardar_no_destruye_el_modelo_vivo` ×2 — Regresión de revisión: se escribían cientos de MB encima del artefacto, así que un disco lleno o un `docker compose stop` dejaban uno truncado en lugar del válido. Tampoco quedan temporales.
+- `test_si_falla_la_copia_legible_el_modelo_cuenta_como_guardado` — El artefacto ya está en su sitio y vale por sí solo: decir «no se pudo guardar» sería falso.
+- `test_el_commit_sobrevive_a_un_status_que_no_termina` ×3 — Regresión de revisión: `rev-parse` y `status` compartían `try`, y el `status` (que recorre data/) al agotar el tiempo convertía en «desconocido» un commit ya leído.
+- `test_sin_git_el_commit_sale_de_la_imagen_o_se_dice_por_que` — Dentro de Docker no hay `.git`: el manifiesto usa el commit horneado y, si no lo hay, dice qué faltó.
+- `test_la_imagen_hornea_el_commit_que_le_pasa_compose` — El nombre del archivo y del argumento tienen que casar entre Dockerfile, compose y el módulo; si no, el manifiesto vuelve a no saber el commit sin que nada falle.
+- `test_un_rerun_no_vuelve_a_evaluar_ni_a_dibujar_el_arbol_y_un_modelo_nuevo_si` — Regresión de revisión visual: con un modelo guardado cada clic volvía a predecir con el bosque toda la ventana y a rasterizar el árbol. Guardar otro modelo invalida las dos cachés.
+- `test_lo_entrenado_en_la_sesion_lo_sigue_diciendo` — Regresión de revisión visual: al pulsar el botón de regresión, el aviso de clasificación pasaba a «cargado de disco, no se ha reentrenado». Una sesión nueva sí lo carga de disco.
+- `test_sin_modelo_guardado_la_pantalla_lo_dice` — Antes solo se veían el coste y el botón: no quedaba claro que no hubiera modelo. Con uno guardado, no sale.
+- `test_regresion_dice_con_cuantas_filas_evalua_y_de_cuando_como_clasificacion` — Regresión de revisión visual: regresión daba RMSE sin decir sobre cuántas filas ni de qué fechas, ni recién entrenada ni cargada de disco.
+- `test_los_rotulos_no_se_recortan_a_1024_px` — Recortes vistos en el navegador a 1024 px: la etiqueta de la tarjeta de AUC y los títulos de importancia, que van en media columna. Se acortan o parten en líneas; agrandar la figura no ayudaría (el navegador la reescala).
+- `test_analyst_no_rehashea_los_modelos_en_cada_rerun` — Regresión de revisión: se recalculaba el sha256 de cientos de MB en cada clic de cualquier pestaña. Si el archivo cambia se vuelve a verificar.
+- `test_analyst_dice_el_fallo_en_un_solo_idioma_y_nombra_el_archivo_una_vez` — Regresión de revisión visual: la frase mezclaba inglés y español, repetía el nombre del archivo y la del manifiesto huérfano se leía al revés.
+- `test_analyst_usa_un_modelo_sin_copia_legible_y_lo_anota` — La misma regla que en Modelado Predictivo: la copia es informativa.
+- `test_cada_problema_y_cada_commit_desconocido_tienen_frase_en_ingles` — Un código nuevo sin traducir rompería la pestaña justo cuando algo va mal.
 
 ## `tests/test_normalize_bronze_timestamps.py`
 
@@ -1729,7 +1795,7 @@
 - `test_el_texto_de_los_dos_auc_explica_que_miden_cosas_distintas_sin_numeros_a_fuego` — El texto distingue CV dentro del entrenamiento de AUC sobre el test, y no escribe ningún AUC concreto.
 - `test_la_pantalla_de_clasificacion_muestra_las_aclaraciones_y_el_auc_del_test` — En la app: el aviso de los dos AUC, el AUC del test bajo la ROC y el pie del árbol con N derivado del modelo.
 - `test_el_aviso_manda_a_train_ensemble_models_y_no_a_train_models` — Con `models/` vacío el aviso nombra `train_ensemble_models.py`, no `train_models.py`.
-- `test_la_pantalla_distingue_modelos_guardados_de_modelos_en_vivo` — La pantalla separa los `*_ensemble.pkl` del disco de los modelos en vivo (cache_resource, no se guardan).
+- `test_la_pantalla_distingue_modelos_guardados_de_modelos_en_vivo` — La pantalla separa los `*_ensemble.pkl` del disco de los modelos de Modelado Predictivo, de abajo.
 
 ## `tests/test_predictive_explicaciones.py`
 

@@ -27,6 +27,12 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Copiar el resto del código
 COPY . .
 
+# Commit del que sale esta imagen, para el manifiesto de los modelos (src/model_manifest.py): la imagen no lleva `.git`.
+# Se pasa al construir (README, «Modelos entrenados»); sin él el archivo queda vacío y el manifiesto dice por qué.
+# Va después de `pip install` para que cambiar de commit no invalide la capa de dependencias.
+ARG GIT_COMMIT=""
+RUN printf '%s' "$GIT_COMMIT" > COMMIT_IMAGEN
+
 # NOTA: se probó correr como usuario no-root (appuser, UID 1000) como parte
 # del endurecimiento para servidor real (ver PRODUCTION.md), pero causó
 # PermissionError en despliegues que ya tenían archivos en ./logs creados

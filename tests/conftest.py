@@ -13,6 +13,21 @@ os.environ.setdefault("MPLBACKEND", "Agg")
 import pytest  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def artefactos_de_modelado_aislados(tmp_path_factory, monkeypatch):
+    """Modelado Predictivo guarda y carga modelos en `models/`: sin esto, cualquier test que entrene escribiría en la
+    carpeta del repositorio y uno posterior cargaría ese modelo (o uno real del usuario) en vez de entrenar."""
+    try:
+        from streamlit_app.dashboards import predictive_modeling_dashboard as pm
+    except ImportError:  # sin streamlit instalado no hay pantalla que aislar
+        return None
+    carpeta = tmp_path_factory.mktemp("modelos")
+    monkeypatch.setattr(pm, "DIR_ARTEFACTOS", carpeta)
+    pm._leer_artefacto.clear()
+    pm._arbol_en_cache.clear()  # se indexa por contenido: un test que sustituya el dibujo recibiría el de otro
+    return carpeta
+
+
 @pytest.fixture(scope="session")
 def datos_ml_con_brecha(tmp_path_factory):
     """Una copia de `data/ml/` con una brecha de oferta SINTÉTICA (solo food_drink y business), para probar el comportamiento

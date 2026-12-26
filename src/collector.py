@@ -17,6 +17,7 @@ from typing import List, Optional
 
 import pandas as pd
 
+from src.config import HIGH_DELAY_THRESHOLD_MIN
 from src.data_warehouse.bronze_layer import BronzeLayer
 from src.data_warehouse.gold_layer import GoldLayer
 from src.data_warehouse.silver_layer import SilverLayer
@@ -40,10 +41,6 @@ def _nombre_senal(signum) -> str:
     except (ValueError, TypeError):
         return str(signum)
 
-
-# Umbral (en minutos) a partir del cual una ruta se considera de alta demora.
-# Se mantiene el mismo criterio que usaba BD_BI_TFM originalmente.
-HIGH_DELAY_THRESHOLD_MIN = 20
 
 # Columnas de un registro del collector que necesita BronzeLayer.ingest().
 _BRONZE_INPUT_COLUMNS = [

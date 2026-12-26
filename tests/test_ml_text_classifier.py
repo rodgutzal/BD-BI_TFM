@@ -141,13 +141,21 @@ def test_un_formato_o_unas_dimensiones_incoherentes_se_rechazan(modelo):
         tc.ModeloTexto.from_dict({**d, "idf": d["idf"][:-1]})
 
 
-def test_el_modulo_de_inferencia_no_importa_scikit_learn():
-    """El dashboard debe poder cargar el modelo sin scikit-learn."""
-    codigo = (
-        "import sys; sys.path.insert(0, sys.argv[1]); import src.ml.text_classifier; "
-        "sys.exit(1 if any(m.split('.')[0] == 'sklearn' for m in sys.modules) else 0)"
-    )
-    assert subprocess.run([sys.executable, "-c", codigo, str(ROOT)]).returncode == 0
+def test_el_modulo_de_inferencia_no_importa_scikit_learn(tmp_path):
+    """El dashboard debe poder cargar el modelo y CLASIFICAR sin scikit-learn. Se ejecuta la inferencia, no solo la
+    importación: un `import sklearn` dentro de una función no aparece hasta que se la llama."""
+    codigo = """
+import sys
+sys.path.insert(0, sys.argv[1])
+import numpy as np
+from src.ml import text_classifier as tc
+m = tc.ModeloTexto(["a", "ninguna"], {" f": 0, "fa": 1}, np.ones(2), np.eye(2), np.zeros(2), (2, 5), 0.0)
+m.save(sys.argv[2])
+m = tc.ModeloTexto.load(sys.argv[2])
+assert m.probabilidades("farmacia") and m.clasificar("farmacia")[1] > 0 and m.probabilidades("zzzz")
+sys.exit(1 if any(n.split(".")[0] == "sklearn" for n in sys.modules) else 0)
+"""
+    assert subprocess.run([sys.executable, "-c", codigo, str(ROOT), str(tmp_path / "m.json")]).returncode == 0
 
 
 # ---- métricas y regla de decisión --------------------------------------------------------------------------------

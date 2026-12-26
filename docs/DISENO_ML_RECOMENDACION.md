@@ -800,6 +800,99 @@ Comprobado en solo lectura sobre `data/mobility.db` y sin entrenar nada: **las s
 
 **Qué queda y qué no.** No se adopta ningún modelo, así que **no hay cambio de artefacto** (`data/ml/` no se toca) ni PR de adopción: el punto 3 de la regla de decisión no se activa. Tampoco se dibuja el árbol en ninguna pantalla —dibujar las reglas de un modelo que no se publica sería presentar como explicación algo que la medición no respalda—. Lo que el TFM publica de este bloque es **la medición**: cuánto cuesta la legibilidad (+0,43 y +0,41 de desviación por celda), que el árbol gana a la red en la métrica que decide y en estabilidad **pero no en los dos descriptivos**, y que **ninguno de los tres supera todavía a la densidad urbana**.
 
+### O. Por qué lo que se publica no es un pickle (bloque 4, paso 6 — 26-dic-2026)
+
+El asesor lo pidió con estas palabras: «guardar los *predicts* de la red para que sea más rápida la
+visualización (archivo pickle)». La respuesta tiene dos mitades y conviene no mezclarlas: **guardar para no
+reentrenar, sí** —es el paso 5, y está construido—; **publicar el artefacto, no**. Y el motivo principal no es
+una preferencia técnica.
+
+**1. Un artefacto publicado de estos modelos sería una base de datos derivada.** Los modelos de la pantalla de
+Modelado Predictivo se entrenan con `route_measurements` **sin filtrar fuente** (`load_modeling_data` llama a
+`query_measurements`, que no tiene siquiera parámetro para ello), y `data_source` entra como variable *dummy* en
+la matriz de diseño: el modelo no solo ve filas de TomTom, las usa. La cláusula **11.6.1** del portal de TomTom
+prohíbe crear bases derivadas con su contenido. Esto no se decide aquí: el proyecto ya trazó esta línea una vez,
+en el commit `7a841f7` (14-nov-2026), que **vació los valores** de `esperado`, `brecha_relativa`, `brecha_p10`,
+`brecha_p90` y `modelo_brecha` en `data/ml/panorama.csv`. Y aquel era un caso **más débil** que este: allí se
+publicaban *valores* de un modelo; aquí se publicaría *el modelo*. Ver
+[`ANALITICA_MOVILIDAD.md`](ANALITICA_MOVILIDAD.md) §2.3 y [`DATOS_Y_LICENCIAS.md`](DATOS_Y_LICENCIAS.md).
+
+   Dos precisiones para no afirmar de más. **Primera:** el mensaje de aquel commit da un segundo motivo además
+   de la licencia —el modelo de brecha **no estaba validado**—, así que el precedente no se sostiene solo en la
+   11.6.1. **Segunda:** cómo debe interpretarse esa cláusula es una de las **preguntas abiertas con el asesor**
+   —están recogidas en el tercero de los avisos de [`PLAN_REUNION_ASESOR_20261220.md`](PLAN_REUNION_ASESOR_20261220.md),
+   y las cuatro preguntas concretas en una nota local **fuera del control de versiones**, de modo que quien lea
+   solo el repositorio no las encontrará—, así que lo que aquí se afirma no es «la 11.6.1 prohíbe esto», sino
+   algo más modesto y más defendible: es la interpretación que este proyecto **ya aplicó una vez a su costa**, y
+   mientras la consulta siga abierta se mantiene la lectura conservadora. Si la respuesta la relaja, lo que
+   cambia es qué se puede publicar; nada de lo construido en el paso 5 depende de ello, porque no versiona nada.
+
+**2. Un pickle ejecuta código al cargarse.** `pickle.load` no lee datos: instancia lo que el archivo le diga.
+Versionar uno en un repositorio **público** es publicar un ejecutable en un sitio donde cualquiera puede
+proponer su sustitución por un PR o servir una copia desde un *fork*. Para este proyecto el riesgo no es
+hipotético: ya tuvo que **reescribir su historia de git** por datos de terceros (12-13 de noviembre de 2026), y
+todavía hoy arrastra una credencial ajena accesible desde el historial de GitHub.
+
+**3. Un pickle de scikit-learn depende de la versión exacta que lo escribió.** Está dicho ya en dos sitios del
+proyecto —la cabecera de `src/ml/text_classifier.py` y §I de este mismo documento («no se mueven `.pkl`, que
+dependerían de la versión de scikit-learn del dashboard»)—, y hay una cicatriz que lo respalda: la cadena
+`starlette` de los PR #106 y #107 demuestra lo que cuesta una dependencia que cambia debajo sin que ningún
+archivo del repositorio cambie. Un pickle convierte esa clase de fallo en **silencioso**: carga, y lo que sale
+puede no ser lo que se guardó.
+
+**4. Un pickle es opaco: no se revisa ni se *diferencia*.** La columna vertebral de este TFM es la
+reproducibilidad. Un artefacto que nadie puede leer es un artefacto que nadie puede comprobar, y eso vale tanto
+para un tribunal como para quien herede el repositorio.
+
+**Lo que el proyecto hace en su lugar, y está demostrado, no afirmado.** Tres precedentes, por orden de cercanía:
+
+| Artefacto | Formato | Qué lo hace comprobable |
+|---|---|---|
+| `data/ml/text_classifier.json` | JSON (vocabulario, `idf`, coeficientes, intercepto) | Inferencia en **numpy puro** (`src/ml/text_classifier.py`), y **dos tests que lo convierten en demostración**: `test_las_probabilidades_coinciden_con_scikit_learn_en_todas_las_frases` (error < 1e-9) y `test_el_modulo_de_inferencia_no_importa_scikit_learn`, que **ejecuta la inferencia en un subproceso y falla si scikit-learn aparece después entre los módulos cargados**. El nombre dice «módulo» por herencia: hasta el 26-dic-2026 solo comprobaba la importación, y con eso la afirmación de este párrafo era un sobreclaim que el QA independiente destapó. Se reforzó el test en vez de rebajar la frase |
+| `data/ml/panorama.csv` y `cell_counts.csv` | CSV + manifiesto con sha256 | `verify_outputs` (`src/ml/panorama.py`) comprueba formato, existencia y hash, y `read_panorama` **se niega a leer** si algo no cuadra |
+| Paquete de entrada del ML (§I) | SQLite + manifiesto | `tools/export_ml_inputs.py --verify` lo comprueba en la máquina de entrenamiento, sin la base; el entrenamiento se detiene si no coincide |
+
+Los tres comparten la forma: **archivo + sha256 + procedencia**, y un lector que prefiere negarse a leer antes
+que leer algo que no es lo que dice ser. La **fecha** no está en los tres —el manifiesto del clasificador de
+texto no la lleva—, y conviene no redondear la frase a costa de un detalle comprobable.
+
+**Dónde sí vale un pickle, y es lo que el paso 5 construyó:** como **caché local descartable**, fuera del
+control de versiones —lo que `.gitignore` y `.dockerignore` ignoran son **patrones** dentro de `models/` y
+`src/models/trained/` (los `.pkl`, sus manifiestos y sus temporales), no las carpetas—, y con **la procedencia
+dentro del propio archivo**: el artefacto es un solo fichero con una cabecera que lleva el manifiesto y el
+sha256 de todo lo que va detrás, de modo que **publicar el modelo** es un único `os.replace`, precedido de `flush` y
+`fsync`, y un corte no deja el modelo anterior destruido: o queda el nuevo o queda el viejo entero, nunca uno a
+medias. Hay un segundo renombrado, el de la copia legible, y ese no lleva `fsync`: un corte ahí deja la copia
+rancia, que es una nota y no invalida el modelo. Tres matices que conviene no callar, porque el primero se midió,
+el segundo depende de dónde se mida y el tercero no se ha comprobado: el `fsync` cuesta entre
+0,03 y 0,2 s **medido a través del montaje de Docker que usa la app**, que es aceptable para algo que solo ocurre
+al entrenar; sobre NTFS local, en cambio, cuesta un orden de magnitud menos, así que la cifra no es una propiedad
+del `fsync` sino de ese montaje; y la garantía depende de que el sistema de archivos lo cumpla, cosa que **no se
+ha comprobado** cortando la corriente. La carpeta en sí no se sincroniza, así que un corte justo después de guardar
+puede devolver el modelo anterior en vez del nuevo. La copia legible que queda al lado es informativa: si falta o está
+rancia, se anota y el modelo se sigue usando, porque quien manda es la cabecera. Conviene decir con precisión
+qué arregla eso y qué no: **no hace portable el pickle** —sigue atado a su versión de scikit-learn— sino
+**auditable**. El desajuste de versión, o un artefacto escrito por otra versión del código,
+dejan de ser una excepción a mitad de pantalla y pasan a ser una negativa que dice por qué —y conviene acotar
+hasta dónde llega eso, porque el QA independiente lo midió sustituyendo funciones una a una: la huella ve la
+preparación de variables, el objetivo, el umbral, el estimador y sus hiperparámetros, pero **no** ve
+`_fit_classification`, `_fit_regression`, `_matriz_del_modelo`, `_categorias`, `_filas_de_evaluacion`,
+`_particion_cronologica` ni `load_modeling_data`, y los *ensembles* y los modelos simples **no llevan esquema en
+absoluto**—; y la antigüedad del
+modelo deja de ser invisible, que era el riesgo de verdad de guardar predicciones: una pantalla que enseña un
+modelo de hace semanas junto a datos de hoy **sin avisar**.
+
+**El límite honesto, para no vender el manifiesto como lo que no es:** ese pickle local sigue ejecutando código
+al cargarse, y la comprobación **no es una firma**. El sha256 de la cabecera detecta que el modelo se ha
+alterado, incluso sin cambiar de longitud; lo que no detecta es a quien reescriba **el archivo entero**,
+cabecera incluida. Lo que lo hace aceptable no es el manifiesto, es que lo produce la propia máquina con las
+herramientas del repositorio y nunca se descarga de ningún sitio. Si alguna vez hubiera que mover uno entre
+máquinas, la respuesta correcta no es firmarlo: es exportarlo a JSON como el clasificador de texto, que es
+precisamente el caso para el que se construyó ese precedente.
+
+**En una frase para la reunión:** sí a guardar para no reentrenar, no a publicarlo; y lo que lo impide no es un
+gusto técnico, es la misma cláusula por la que este proyecto ya retiró una vez las columnas de brecha.
+
 ### Confianza de datos por celda
 Cada panorama lleva una **confianza** visible: cuántas de las tres lentes tienen datos reales, qué categoría de OSM es poco fiable en esa zona (por ejemplo, `food_drink` se ve en torno al 61 % frente a Foursquare) y cuántos POIs sustentan cada indicador. Una celda con poca información no se presenta con la misma seguridad que una bien cubierta.
 

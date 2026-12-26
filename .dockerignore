@@ -24,6 +24,10 @@ data/processed/*.csv
 logs/
 src/models/trained/*.pkl
 models/*.pkl
+src/models/trained/*.manifest.json
+models/*.manifest.json
+src/models/trained/*.tmp
+models/*.tmp
 
 __pycache__
 *.pyc

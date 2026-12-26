@@ -3,6 +3,10 @@
 import os
 from pathlib import Path
 
+# Minutos a partir de los cuales un viaje se etiqueta «Alta demora». Vive aquí, y no en el colector, porque define el
+# objetivo de la clasificación y la huella de los modelos guardados (Modelado Predictivo) tiene que verlo cambiar.
+HIGH_DELAY_THRESHOLD_MIN = 20
+
 
 def _get_env_value_from_dotenv(name: str) -> str | None:
     """Lee una variable de entorno desde el archivo .env local, si existe."""
