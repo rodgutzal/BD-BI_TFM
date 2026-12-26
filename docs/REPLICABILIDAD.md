@@ -45,7 +45,7 @@ Cada fila está comprobada en el código. Las líneas corresponden al estado del
 | `src/business_type_classifier.py`, `src/sectores.py` | Palabras clave y catálogo de sectores **en español** |
 | `data/text/*.psv`, `data/ml/text_classifier.json` | Frases de entrenamiento del clasificador de texto, **en español** |
 | `src/route_extraction.py:48-52` | Los intervalos de muestreo (**15 min** ORS, **27 min** TomTom) están «calculados para 12 rutas dentro de las cuotas gratuitas» |
-| Dashboards | Zoom fijo: `panorama_section.py` (`ZOOM_ISLA = 10.5`, `ZOOM_CELDA = 15.5`), `recommendation_dashboard.py` (`ZOOM_ISLA = 11.5`, `ZOOM_ZONA = 13.5`) y `maps_dashboard.py:171` (`zoom=11.5`); y textos que nombran Malta |
+| Dashboards | Zoom fijo: `panorama_section.py` (`ZOOM_ISLA = 10.5`, `ZOOM_CELDA = 15.5`), `recommendation_dashboard.py` (`ZOOM_ISLA = 11.5`, `ZOOM_ZONA = 13.5`) y `maps_dashboard.py` (`zoom=11.5` en `render_route_map`); y textos que nombran Malta |
 
 Además, hay **supuestos de Malta escritos dentro de la lógica del ML**, que no son constantes de
 configuración sino afirmaciones sobre el territorio: `src/ml/business_profiles.py:50` («78 % de los
