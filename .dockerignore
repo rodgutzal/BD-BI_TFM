@@ -46,3 +46,13 @@ tests
 
 # Paquete de entrada del ML (fase 1c): no va dentro de la imagen del dashboard
 data/ml_inputs*.sqlite
+
+# Coste por zona (NSO): no se hornea en la imagen. El contenedor lo ve por el volumen ./data.
+# Por nombre en cualquier carpeta (`**/`), porque `--out` admite otras ademas de data/ml. Sin distinguir mayusculas
+# (clases [xX]) y con `*` antes de la extension, para copias como coste_zona_v2.csv. La extension no se quita:
+# `**/coste_zona*` dejaria src/coste_zona.py fuera de la imagen.
+**/[cC][oO][sS][tT][eE]_[zZ][oO][nN][aA]*.[cC][sS][vV]
+**/[cC][oO][sS][tT][eE]_[zZ][oO][nN][aA]*.[jJ][sS][oO][nN]
+# Hojas de calculo de Excel (xls* y xlt*) y ods, sin distinguir mayusculas; no numbers, fods, ots ni xlam (ver .gitignore).
+**/*.[xX][lL][sStT]*
+**/*.[oO][dD][sS]

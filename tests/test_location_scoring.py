@@ -192,9 +192,11 @@ def _features(**cols):
 
 
 def test_pesos_por_defecto_suman_uno():
-    """Los seis criterios tienen peso de fábrica y suman 1. Los tres de la base pesan más que las tres lentes del
-    panorama: la población y la competencia son medidas directas, las lentes son proxies de OpenStreetMap."""
-    assert sum(DEFAULT_WEIGHTS.values()) == pytest.approx(1.0)
+    """`DEFAULT_WEIGHTS` suma 1 y `score_zones` lo acepta tal cual (code-review: al entrar el coste sumaba 1,15 y lanzaba
+    `ValueError`). Los tres de la base pesan más que las tres lentes del panorama: la población y la competencia son
+    medidas directas, las lentes son proxies de OpenStreetMap."""
+    assert sum(DEFAULT_WEIGHTS.values()) == pytest.approx(1.0, abs=1e-6)
+    assert list(score_zones(_features(), DEFAULT_WEIGHTS).index) == ["C", "B", "A"]
     assert set(DEFAULT_WEIGHTS) == {c.clave for c in ls.CRITERIOS}
     base = DEFAULT_WEIGHTS["demanda"] + DEFAULT_WEIGHTS["competencia"] + DEFAULT_WEIGHTS["accesibilidad"]
     assert base > 0.5
@@ -349,9 +351,11 @@ def _features6(**cols):
 
 
 def test_criterios_disponibles_son_los_que_tienen_columna_con_datos():
-    """Sin las lentes del panorama quedan los tres de la base; con ellas, los seis."""
+    """Sin las lentes del panorama quedan los tres de la base; con ellas, los seis. El coste solo existe con su artefacto."""
     assert [c.clave for c in ls.criterios_disponibles(_features())] == ["demanda", "competencia", "accesibilidad"]
-    assert [c.clave for c in ls.criterios_disponibles(_features6())] == [c.clave for c in ls.CRITERIOS]
+    assert [c.clave for c in ls.criterios_disponibles(_features6())] == [
+        c.clave for c in ls.CRITERIOS if c.clave != "coste"
+    ]
     # una columna presente pero toda vacía no cuenta: no se puede puntuar con ella
     vacia = _features6(mercado_mediana=[float("nan")] * 3)
     assert "mercado" not in [c.clave for c in ls.criterios_disponibles(vacia)]
@@ -368,7 +372,7 @@ def test_pesos_por_defecto_se_renormalizan_a_los_criterios_que_haya():
 
 def test_con_las_seis_dimensiones_el_puntaje_las_usa_todas():
     out = score_zones(_features6())
-    for criterio in ls.CRITERIOS:
+    for criterio in ls.criterios_disponibles(_features6()):
         assert f"aporte_{criterio.clave}" in out.columns
     assert out["criterios_puntuados"].iloc[0] == 6
     aportes = [c for c in out.columns if c.startswith("aporte_")]

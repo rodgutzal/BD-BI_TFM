@@ -632,6 +632,7 @@ Convenciones: un archivo por módulo o tema; **ningún test toca `data/mobility.
 | `test_license.py` | La licencia: `LICENSE` es el texto estándar de MIT con el titular, `setup.py` declara `license="MIT"` (sin el clasificador obsoleto), y el README enlaza la licencia, avisa de que **no cubre los datos de terceros** y solo menciona archivos de datos que existen |
 | `test_tests_documentation.py` | Esta regla: `docs/TESTS.md` al día y todos los archivos de test en esta tabla |
 | `test_time_series.py` | `TimeSeriesAnalytics`: descomposición estacional, estacionariedad, autocorrelación, patrones, puntos de cambio |
+| `test_coste_zona.py` | Coste de la zona, proxy de la NSO desde un artefacto local que no se versiona (**todo con datos sintéticos**): nombres en inglés y maltés con grafías explícitas, lectura del XLSX (último año, sin rellenar con el anterior, se para ante celdas combinadas ambiguas, €/m² u otra forma, o ante números con separador de millares), ignorados por nombre en cualquier carpeta, manifiesto y sha256, la API puntúa igual que la pantalla, peso 0,15 invertido, **sin artefacto, o incompleto o roto, el puntaje es bit a bit el anterior**, y la pantalla declara residencial, venta, experimental, nivel relativo y año, y nombra las zonas sin valor |
 <!-- tests:fin -->
 
 **Qué NO cubre la suite** (lo que hoy se comprueba solo a mano o con el CI de otro modo):
@@ -1026,13 +1027,15 @@ Por qué. Al pasar el sistema de 7 a 10 categorías hubo que reentrenar a 11 cla
 
 El artefacto reentrenado se conserva en el repositorio con `adoptado: false` como **evidencia auditable de lo que se midió**, no como código muerto. El selector de categoría sigue en la pantalla: el usuario puede **cambiar la categoría** y es la elegida la que se usa para el puntaje. Las cifras de las evaluaciones anteriores se conservan en el diseño porque documentan sus respectivos preregistros. Detalle, límites y protocolo en `docs/DISENO_ML_RECOMENDACION.md` §3.L2 y §3.L3.
 
-### Las tres dimensiones, con lo que ya existe
+### Los criterios, con lo que ya existe
 
 | Dimensión | Fuente | Función |
 |---|---|---|
 | Demanda | `zone_demographics` (población, ya reconciliada a un año común) | `zone_demand()` |
 | Competencia | `pois` (Overpass), conteo dentro de 1.500 m del centro de cada zona | `zone_competition()` |
 | Accesibilidad | `route_measurements`, vía `get_all_routes_statistics()` (ya existía) | `zone_accessibility()` |
+| Mercado por segmento, proveedores y diversidad de proveedores | panorama por celda de `data/ml/`, agregado por zona (proxy de OpenStreetMap, © sus colaboradores, ODbL) | `panorama_view.zone_lens_medians()` |
+| Precio de venta residencial (opcional) | artefacto local que no se versiona ([`docs/COSTE_DE_ALQUILER.md`](docs/COSTE_DE_ALQUILER.md)); no es el alquiler de un local | `coste_zona.read_coste()` |
 
 **Corrección para `food_drink`:** Overpass ve ~61% de los restaurantes reales según la comparación con Foursquare (`tools/compare_overpass_foursquare.py`, sección A1). El conteo de competencia para esa categoría se divide por ese factor — un número por zona, marcado explícitamente como `corregido_por_cobertura` (columna `metodo_competencia`) y no como observado directo. Es una medición puntual en la zona menos densa (cerca de Marsaskala): puede no generalizar igual a zonas más densas.
 
@@ -1040,14 +1043,22 @@ El artefacto reentrenado se conserva en el repositorio con `adoptado: false` com
 
 ### Cómo se combinan
 
-Cada dimensión se normaliza 0-1 (`min-max`); competencia y tiempo de viaje se invierten (`1 - normalizado`) para que, en las tres, "más alto = mejor para el negocio" — así los pesos siempre se leen como "qué tanto importa cada cosa", sin convenciones de signo que recordar. Pesos por defecto: demanda 0.40, competencia 0.35, accesibilidad 0.25 (configurables, deben sumar 1.0). Una zona sin dato en alguna dimensión (por ejemplo, sin demografía cargada) no se penaliza como si fuera la peor opción: se trata como neutral (0.5) en esa dimensión.
+Cada criterio se normaliza 0-1 (`min-max`); competencia, tiempo de viaje y coste se invierten (`1 - normalizado`) para que en todos "más alto = mejor para el negocio" — así los pesos siempre se leen como "qué tanto importa cada cosa", sin convenciones de signo que recordar. Pesos de fábrica (`CRITERIOS` en `src/location_scoring.py`), antes de renormalizar:
+
+| demanda | competencia | accesibilidad | mercado | proveedores | diversidad | coste |
+|---|---|---|---|---|---|---|
+| 0.30 | 0.25 | 0.20 | 0.10 | 0.10 | 0.05 | 0.15 |
+
+Se renormalizan para sumar 1 sobre los criterios que de verdad tienen datos: los seis primeros ya suman 1; con el coste, todos se dividen entre 1.15; y sin las lentes del panorama ni coste quedan demanda, competencia y accesibilidad en la misma proporción. Son configurables. Una zona sin dato en algún criterio (por ejemplo, sin demografía cargada) no se penaliza como si fuera la peor opción: se trata como neutral (0.5) en ese criterio.
 
 ```python
 from src.location_scoring import recommend_locations
 recommend_locations(db, "quiero abrir una pizzería")
-# -> DataFrame con las 7 zonas, ordenadas por score, con demanda/competencia/
-#    accesibilidad crudas Y normalizadas visibles (nunca solo el número final)
+# -> DataFrame con las 7 zonas, ordenadas por score, con los criterios crudos
+#    Y normalizados visibles (nunca solo el número final)
 ```
+
+`recommend_locations` no une las lentes del panorama: puntúa demanda, competencia y accesibilidad, más el coste si el artefacto local está completo. El dashboard sí puntúa las lentes cuando `data/ml/` está disponible, así que su orden puede ser distinto.
 
 Expuesto al usuario final en el dashboard **Recomendación** (`streamlit_app/dashboards/recommendation_dashboard.py`), con los pesos ajustables desde la propia interfaz.
 

@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**73 archivos · 1644 funciones de test · 1965 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**74 archivos · 1681 funciones de test · 2029 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -27,6 +27,7 @@
 | [`tests/test_coast_filter.py`](#teststest_coast_filterpy) | 12 | 13 |
 | [`tests/test_collector.py`](#teststest_collectorpy) | 38 | 38+ |
 | [`tests/test_config.py`](#teststest_configpy) | 4 | 4 |
+| [`tests/test_coste_zona.py`](#teststest_coste_zonapy) | 36 | 63+ |
 | [`tests/test_dashboards_executive_maps.py`](#teststest_dashboards_executive_mapspy) | 42 | 53+ |
 | [`tests/test_data_profile.py`](#teststest_data_profilepy) | 15 | 15 |
 | [`tests/test_database.py`](#teststest_databasepy) | 11 | 13+ |
@@ -72,7 +73,7 @@
 | [`tests/test_query_measurements_polyline.py`](#teststest_query_measurements_polylinepy) | 8 | 8 |
 | [`tests/test_recommendation_dashboard.py`](#teststest_recommendation_dashboardpy) | 51 | 51 |
 | [`tests/test_recommendation_interpretacion_ui.py`](#teststest_recommendation_interpretacion_uipy) | 8 | 8 |
-| [`tests/test_recommendation_panorama_ui.py`](#teststest_recommendation_panorama_uipy) | 93 | 95+ |
+| [`tests/test_recommendation_panorama_ui.py`](#teststest_recommendation_panorama_uipy) | 94 | 96+ |
 | [`tests/test_sectores.py`](#teststest_sectorespy) | 17 | 21+ |
 | [`tests/test_streamlit_media_gzip.py`](#teststest_streamlit_media_gzippy) | 5 | 5+ |
 | [`tests/test_strip_panorama_gap.py`](#teststest_strip_panorama_gappy) | 16 | 16 |
@@ -597,6 +598,50 @@
 - `test_get_data_source_invalid` — Un valor inválido debe lanzar RuntimeError.
 - `test_get_timescale_config_defaults` — Sin variables PG* definidas, deben usarse los valores de docker-compose.yml.
 
+## `tests/test_coste_zona.py`
+
+> Tests del criterio de coste de la zona (src/coste_zona.py, tools/build_coste_zona.py y su paso por la pantalla).
+>
+> TODO es sintético: los índices son inventados, las localidades que no son una zona del proyecto son ficticias y los años
+> no existen todavía. Ninguna cifra de la NSO puede entrar en el repositorio (docs/COSTE_DE_ALQUILER.md).
+
+- `test_cada_zona_se_reconoce_en_ingles_y_en_maltes` — Las siete zonas tienen grafías, incluida la suya y la maltesa. Si una falta, esa zona se queda sin valor.
+- `test_cada_grafia_con_letra_maltesa_tiene_tambien_la_de_letra_simple` — QA: «Marsaskala (Wied il-Ghajn)» no casaba aunque la forma con «ħ» sí. La «ħ» es precompuesta y ninguna normalización la reduce a «h», así que cada variante hay que escribirla; esto vigila que no falte ninguna.
+- `test_el_mapeo_solo_iguala_tipografia_no_adivina_nombres` — Mayúsculas, apóstrofo curvo, guion largo y asterisco de nota son la misma grafía; un nombre parecido o con un acento que nadie declaró NO casa: casar la localidad equivocada cambiaría el ranking sin que se notara.
+- `test_la_herramienta_toma_el_ultimo_anio_y_escribe_un_artefacto_integro` — Con dos años elige el último, casa los nombres malteses y lo escrito se lee de vuelta con su año.
+- `test_una_zona_suprimida_se_dice_y_no_se_rellena_con_el_anio_anterior` ×3 — La NSO suprime localidades. La herramienta sale con error, la nombra y NO toma el valor del año anterior, que sí está en el archivo: mezclar años compararía mercados distintos.
+- `test_una_zona_con_una_grafia_desconocida_se_dice_y_ensenia_los_nombres_que_habia` — El fallo de mapeo: la zona no se da por buena y la salida trae el nombre no reconocido para poder añadirlo.
+- `test_un_anio_combinado_sobre_dos_columnas_no_se_resuelve_a_ciegas` — Índice y recuento bajo el mismo año en celdas combinadas: el recuento pasaría por índice. Hay que preguntar, y con --columna se lee la elegida.
+- `test_sin_anio_en_el_encabezado_se_pide` — El año va a la pantalla: no se inventa. Con --columna y --anio se puede seguir.
+- `test_precios_en_euros_no_pasan_por_indice` — Una columna de €/m² tiene año y cifras, pero no es «media nacional = 100»: no se escribe nada.
+- `test_un_archivo_con_otra_forma_se_explica` ×4 — La forma real no se conoce: cada desviación da un mensaje concreto, no un KeyError.
+- `test_lo_que_no_es_un_xlsx_y_las_hojas_dudosas_tambien_se_explican` — Un archivo que no es XLSX, una hoja inexistente y localidades en dos hojas.
+- `test_un_separador_de_millares_se_dice_como_formato_y_no_como_columna_equivocada` ×5 — Code-review: «1,050» se leía como 1,05, saltaba el rango del índice y el mensaje mandaba a cambiar de columna.
+- `test_una_columna_entera_con_millares_tambien_se_explica_como_formato` — Si TODAS las cifras vienen así, no vale decir que no hay columnas con cifras.
+- `test_los_millares_en_una_columna_que_no_se_elige_no_estorban` — Un recuento con separador de millares al lado del índice no puede impedir leer el índice.
+- `test_una_cifra_demasiado_baja_no_se_achaca_a_euros_ni_a_un_recuento` ×3 — QA: un negativo, un cero o una fracción sugerían «¿€/m² o un recuento?», que no es ninguna de las dos cosas.
+- `test_los_bordes_del_rango_del_indice_son_10_y_500_incluidos` ×4 — QA: mover el mínimo o el máximo no hacía fallar nada, y ese rango es la garantía de que un precio en €/m² no pasa por índice (docs/COSTE_DE_ALQUILER.md).
+- `test_solo_una_marca_de_supresion_se_atribuye_a_la_nso` — QA: un texto, un booleano o una fecha se anotaban como supresión de la NSO, con su `repr` de Python incluido. Lo que no se entiende se dice como tal, en la consola y en el manifiesto.
+- `test_sin_artefacto_no_hay_nada_que_decir` — Quien no tiene el archivo: ni valores, ni problema, ni zonas que nombrar.
+- `test_un_artefacto_estropeado_se_rechaza_sin_reventar` ×4 — Un CSV tocado a mano no cuadra con su sha256; sin manifiesto o sin año no se puede declarar el dato.
+- `test_un_csv_con_indices_imposibles_o_zonas_repetidas_se_rechaza_aunque_cuadre_el_hash` ×5 — QA: se podían quitar estas dos validaciones sin que fallara nada. El sha256 del manifiesto se rehace aquí para que la integridad no rechace antes: lo que se prueba es que el contenido se mira. `zona` None duplica una fila.
+- `test_un_manifiesto_que_declara_otra_cosa_no_se_interpreta` — QA: con «uso: comercial» editado a mano, la pantalla decía «es comercial, no comercial». El texto fijo solo vale para lo que escribe la herramienta, así que cualquier otra declaración deja el criterio sin usar.
+- `test_si_la_comprobacion_no_se_puede_importar_se_dice_y_no_se_lanza` — Code-review: el import estaba fuera del `try`, así que en un entorno donde `src.ml` no importa, solo quien tenía el artefacto recibía una excepción. Se bloquean el panorama (donde vivía la comprobación) y el módulo donde vive.
+- `test_leer_un_artefacto_presente_no_arrastra_scipy` — Code-review: la comprobación de integridad vivía en el panorama, así que con el artefacto puesto entraban grid y scipy aunque el módulo dijera evitarlos. En un proceso aparte, porque en este ya está todo importado.
+- `test_con_siete_criterios_los_pesos_suman_uno_y_el_coste_pesa_menos_que_los_dos_grandes` — 0,15: por debajo de población y competencia porque es un proxy; renormalizado, todo suma 1.
+- `test_el_readme_da_los_pesos_que_de_verdad_hay` — QA: el README seguía publicando los pesos de cuando había tres criterios. La tabla se compara con `CRITERIOS`.
+- `test_sin_artefacto_utilizable_el_puntaje_es_bit_a_bit_el_de_develop` ×6 — Lo que puntúa la pantalla sin artefacto, con uno al que le falta una zona o con uno roto es EXACTAMENTE lo que daba `develop`: mismos bits y mismo orden. Si la zona sin valor entrara como 0,5, esto fallaría.
+- `test_con_el_artefacto_el_coste_puntua_invertido` — La zona más barata se lleva el 1 y la más cara el 0: menos coste es mejor.
+- `test_la_api_dice_por_que_puntua_sin_coste_si_el_artefacto_no_sirve` ×2 — La pantalla lo avisa; quien llama a la API también tiene que poder saberlo, también sin pasar pesos.
+- `test_importar_la_puntuacion_no_arrastra_el_panorama` — Code-review: por una constante de texto, el módulo de puntuación cargaba panorama -> grid (scipy) en todos sus usuarios. En un proceso aparte, porque en este ya está todo importado.
+- `test_la_pantalla_sin_artefacto_no_menciona_el_coste` — Quien no tiene el archivo no ve deslizador, columna, aviso ni «no se ofrece Coste».
+- `test_la_pantalla_declara_las_cuatro_cosas_con_el_anio_del_manifiesto` — A la vista (no solo en la ayuda plegada): residencial, de venta, experimental, nivel relativo con su año, y la fuente. El deslizador y la columna de la tabla también salen.
+- `test_la_pantalla_nombra_la_zona_sin_valor_y_no_ofrece_el_coste` — Con una zona sin valor no se puntúa a medias: se nombra la zona y el criterio no aparece.
+- `test_lo_que_se_lee_antes_del_aviso_no_puede_tomarse_por_alquiler` — Revisión visual: el resumen y el gráfico decían «Coste bajo (proxy)» a unas cuatro pantallas del aviso. El nombre que se ve en el resumen, el gráfico y las tablas tiene que decir ya que es venta y residencial.
+- `test_la_pantalla_avisa_de_un_artefacto_estropeado` — Quien puso el archivo y no lo ve puntuar tiene que saber por qué.
+- `test_git_ignora_el_artefacto_en_cualquier_carpeta` — Code-review: los patrones estaban anclados a `data/ml/`, pero `--out` admite cualquier carpeta; con `--out data/` un `git add -A` subía cifras del NSO a un repositorio público. Y en QA, los del artefacto solo cazaban minúsculas, así que en Linux `COSTE_ZONA.CSV` era versionable. El código `src/coste_zona.py` tiene que seguir versionándose. Se le pregunta a git, en un repositorio de usar y tirar con este `.gitignore`, para que valga también en una copia exportada sin `.git`.
+- `test_docker_ignora_el_artefacto_en_cualquier_carpeta` — En `.dockerignore` un patrón sin `**/` solo vale para la raíz del contexto, así que solo cuentan los que lo llevan. Han de cazar el artefacto en cualquier combinación de mayúsculas sin llevarse `src/coste_zona.py`, que la imagen necesita para arrancar.
+
 ## `tests/test_dashboards_executive_maps.py`
 
 > Tests de las pantallas Executive y Maps (Streamlit AppTest) con una base temporal.
@@ -984,7 +1029,7 @@
 - `test_competencia_sin_pois_es_cero` — Sin POIs, la competencia de todas las zonas es 0.
 - `test_accesibilidad_promedia_rutas_que_tocan_la_zona` — La accesibilidad de una zona es el tiempo de viaje medio de las rutas que la tocan; una zona sin rutas queda en NaN.
 - `test_la_accesibilidad_no_mezcla_fuentes` — La accesibilidad sale solo de ORS: las mediciones de TomTom no mueven el valor ni rellenan una zona sin ORS. Si alguien vuelve a mezclar, el valor de cada zona pasa a depender de cuántas mediciones haya de cada proveedor.
-- `test_pesos_por_defecto_suman_uno` — Los seis criterios tienen peso de fábrica y suman 1. Los tres de la base pesan más que las tres lentes del panorama: la población y la competencia son medidas directas, las lentes son proxies de OpenStreetMap.
+- `test_pesos_por_defecto_suman_uno` — `DEFAULT_WEIGHTS` suma 1 y `score_zones` lo acepta tal cual (code-review: al entrar el coste sumaba 1,15 y lanzaba `ValueError`). Los tres de la base pesan más que las tres lentes del panorama: la población y la competencia son medidas directas, las lentes son proxies de OpenStreetMap.
 - `test_pesos_que_no_suman_uno_lanzan_error` — Unos pesos que no suman 1 lanzan `ValueError`.
 - `test_mas_demanda_mejora_el_puntaje` — A igualdad de lo demás, más demanda mejora el puntaje de la zona.
 - `test_mas_competencia_empeora_el_puntaje` — A igualdad de lo demás, más competencia empeora el puntaje.
@@ -998,7 +1043,7 @@
 - `test_recomendar_con_modelo_usa_el_modelo_solo_si_las_palabras_clave_no_reconocen` — Un texto que las palabras clave no reconocen se interpreta con el modelo; uno que sí reconocen ignora al modelo.
 - `test_recomendar_sin_modelo_sigue_fallando_con_un_texto_que_las_palabras_clave_no_reconocen` — Sin modelo (el comportamiento por defecto) un texto desconocido da el mismo error de siempre.
 - `test_recomendar_por_categoria_da_lo_mismo_que_recomendar_por_texto` — `recommend_for_category` es la segunda mitad de `recommend_locations`: para la misma categoría, el mismo resultado.
-- `test_criterios_disponibles_son_los_que_tienen_columna_con_datos` — Sin las lentes del panorama quedan los tres de la base; con ellas, los seis.
+- `test_criterios_disponibles_son_los_que_tienen_columna_con_datos` — Sin las lentes del panorama quedan los tres de la base; con ellas, los seis. El coste solo existe con su artefacto.
 - `test_pesos_por_defecto_se_renormalizan_a_los_criterios_que_haya` — Sin data/ml, los tres de la base se reparten el total conservando sus proporciones.
 - `test_con_las_seis_dimensiones_el_puntaje_las_usa_todas`
 - `test_mas_proveedores_y_mas_diversidad_mejoran_el_puntaje` — Las lentes nuevas van en el sentido natural: más es mejor, sin invertir.
@@ -1913,7 +1958,7 @@
 - `test_la_mascara_de_neutrales_marca_solo_los_aportes_sin_dato` — Marsaskala no tiene demografía: su aporte de población es 0,5 × peso y parece mérito. La máscara lo marca, y solo ese: tiene la misma forma que la tabla de aportes y deja en False Zona, Puntaje y lo que sí se midió.
 - `test_la_tabla_de_aportes_enseña_el_neutral_con_texto_y_color` — Solo el color no basta (no lo ve todo el mundo): la celda neutral lleva además «(neutral)», y las medidas no.
 - `test_el_estilo_neutral_no_lleva_ningun_color_fijo_que_presuponga_un_tema` — Regresión de la revisión en el navegador: el neutral llevaba `#f0f0f0` de fondo, que sobre el tema oscuro (`rgb(14, 17, 23)`) sale como un recuadro blanco brillante. No hay config.toml, así que el tema lo decide el sistema de quien abre la app: el estilo no puede llevar ningún color absoluto (hex, rgb sin transparencia ni nombre), solo un velo semitransparente y `opacity`. Los tests de AppTest no ven el color, por eso se vigila aquí.
-- `test_la_cabecera_del_aporte_lleva_el_peso_que_trae_la_columna_y_no_uno_recalculado` — Hallazgo 2 del code-review: `peso_<clave>` no lo leía nadie. La cabecera «Etiqueta (peso 0.30)» deja ver «peso × normalizado = aporte» sin columna extra, y el peso sale de `peso_<clave>`: si esa columna dice otra cosa, la cabecera la sigue (un recálculo desde los pesos por defecto no lo haría).
+- `test_la_cabecera_del_aporte_lleva_el_peso_que_trae_la_columna_y_no_uno_recalculado` — Hallazgo 2 del code-review: `peso_<clave>` no lo leía nadie. La cabecera «Nombre corto (peso 0.30)» deja ver «peso × normalizado = aporte» sin columna extra, y el peso sale de `peso_<clave>`: si esa columna dice otra cosa, la cabecera la sigue (un recálculo desde los pesos por defecto no lo haría).
 - `test_la_mascara_se_alinea_con_la_tabla_por_zona_aunque_cambie_el_orden` — Hallazgo 3 del code-review: la máscara reconstruía la tabla y la alineación fila a fila era una coincidencia. Ahora recibe la tabla y alinea por nombre de zona: con la tabla reordenada, cada celda marcada sigue siendo la de la zona que su fila nombra. Con la alineación posicional antigua este test falla.
 - `test_la_pantalla_del_desglose_pinta_la_cabecera_con_peso_y_marca_la_celda_neutral` — De punta a punta: la tabla que llega a la pantalla trae el peso en la cabecera y la celda neutral sigue marcada (la máscara indexa por la misma cabecera, no por la etiqueta pelada).
 - `test_el_desglose_se_pinta_abierto_y_explica_la_marca` — Regresión de la petición del asesor: el desglose salía plegado y había que saber que existía. Ahora sale abierto, y el pie dice qué significa el gris.
@@ -2033,7 +2078,7 @@
 - `test_los_ajustes_ofrecen_un_deslizador_por_criterio_disponible` — Con data/ml hay más de tres factores, y están los tres nuevos. La base de prueba no tiene rutas guardadas, así que accesibilidad no se ofrece: un criterio sin datos no debe salir como si se pudiera usar.
 - `test_el_filtro_de_zonas_viene_con_todas_y_es_un_filtro_no_un_peso` — La decisión del autor: elegir zonas quita filas, no cambia el puntaje de las que quedan.
 - `test_dejar_el_filtro_vacio_avisa_y_usa_todas`
-- `test_el_desglose_de_aportacion_sale_en_la_pantalla` — Cada factor puntuado tiene su columna en el desglose, y las filas suman el puntaje.
+- `test_el_desglose_de_aportacion_sale_en_la_pantalla` — Cada factor puntuado tiene su columna en el desglose, y las filas suman el puntaje. Las cabeceras usan el nombre CORTO: en la revisión visual, la etiqueta larga del coste se cortaba y se llevaba el «(peso …)».
 - `test_poner_un_peso_en_cero_cambia_la_recomendacion` — Los pesos siguen mandando: todo el peso en población hace ganar a la zona más poblada.
 - `test_los_criterios_dependen_de_la_categoria_no_de_una_sonda_fija` — Code-review (verificado con data/ml): `business`, `hospital` y `leisure` no tienen NINGÚN proveedor con datos, así que para una farmacia no deben ofrecerse «proveedores» ni «diversidad». Antes se sondeaba siempre con food_drink y salían dos deslizadores que el puntaje descartaba en silencio.
 - `test_un_factor_en_cero_se_queda_fuera_del_puntaje_y_de_los_avisos` — Code-review: la ayuda promete «ponlo en 0 para dejarlo fuera», pero seguía contando como factor puntuado y disparaba el aviso de datos incompletos por algo que no aportaba nada.
@@ -2058,6 +2103,7 @@
 - `test_mover_un_deslizador_no_vuelve_a_calcular_las_features` — Las features (rutas y POIs) son casi todo el coste y no dependen de los pesos: mover un deslizador debe cambiar el puntaje sin reconstruirlas, y los criterios ofrecidos y el puntaje deben compartir la misma copia. Con los pesos en la clave de caché cada movimiento las rehacía.
 - `test_una_ejecucion_de_la_pantalla_pide_las_features_una_sola_vez` — Regresión de code-review: los criterios, los controles y el puntaje consultaban la caché por separado. Con un TTL que venciera entre medias, se reconstruían a media pantalla y los deslizadores salían de otra copia que la tabla.
 - `test_puntuar_sobre_las_features_cacheadas_da_lo_mismo_que_recommend_for_category` ×2 — El cambio es de dónde se gasta el tiempo, no de resultado: celda a celda, la tabla de la pantalla es la de `recommend_for_category` con las mismas lentes y pesos, también cuando sale de la caché.
+- `test_la_tabla_que_se_ve_es_la_que_devuelve_la_api_con_los_pesos_de_los_deslizadores` — De punta a punta, sin reconstruir nada de la pantalla: se lee la tabla dibujada y los deslizadores, y la API con esos pesos tiene que dar el mismo orden y los mismos puntajes. Con el artefacto, los pesos incluyen `coste`; si la API no sabe construir esa columna lo descarta, renormaliza el resto y devuelve otro ranking sin ningún error.
 - `test_sin_demografia_la_pantalla_sigue_dejando_el_aviso_en_el_log` — La pantalla ya no pasa por `recommend_for_category`, que era quien avisaba de que la demanda entra neutral para todas las zonas: el aviso tiene que salir igual desde donde ahora se construyen las features.
 
 ## `tests/test_sectores.py`
