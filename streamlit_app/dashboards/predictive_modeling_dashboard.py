@@ -55,6 +55,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT_DIR))
 
 from src import forecasting, model_manifest  # noqa: E402
+from src.config import HIGH_DELAY_THRESHOLD_MIN  # noqa: E402
 from src.database import RouteDatabase  # noqa: E402
 
 DATE_CUTOFF = "2026-08-01"  # excluye las pruebas iniciales del pipeline (mayo 2026)
@@ -215,13 +216,15 @@ def _objetivo(clave: str, d: pd.DataFrame) -> np.ndarray:
 
 def _esquema(clave: str) -> str:
     """Huella de todo lo que hace que un modelo guardado siga valiendo para ESTE código: variables, estimadores e
-    hiperparámetros, objetivo, fecha de corte, preparación de las variables y versiones de numpy y pandas (la de
-    scikit-learn la compara `model_manifest` para dar su propio mensaje).
+    hiperparámetros, objetivo y su umbral, fecha de corte y preparación de las filas y de la matriz. Las versiones de
+    las librerías las compara `model_manifest`, para todos los artefactos y con su propio mensaje.
 
-    La preparación y el objetivo entran como código fuente (`inspect.getsource`). **Cualquier cambio de texto en esas
-    dos funciones, incluido un comentario o un reformateo de `black`, invalida los artefactos guardados y obliga a
-    reentrenar.** Se acepta porque falla hacia el lado seguro: rechazar un modelo bueno en vez de usar uno que ya no
-    encaja.
+    La preparación (`_engineer_features`, `_complete_cases`, `_design_matrix`) y el objetivo entran como código fuente
+    (`inspect.getsource`). **Cualquier cambio de texto en esas funciones, incluido un comentario, su docstring o un
+    reformateo de `black`, invalida los artefactos guardados y obliga a reentrenar.** Se acepta porque falla hacia el
+    lado seguro: rechazar un modelo bueno en vez de usar uno que ya no encaja.
+
+    El umbral es el del código actual: las filas ya guardadas conservan la etiqueta con que se recogieron.
     """
     return model_manifest.huella_esquema(
         {
@@ -236,10 +239,10 @@ def _esquema(clave: str) -> str:
             },
             "busqueda": [REJILLA_RF, N_PLIEGUES_CV] if clave == "clf" else None,
             "objetivo": inspect.getsource(_objetivo),
-            "preparacion": inspect.getsource(_engineer_features),
+            "umbral_alta_demora_min": HIGH_DELAY_THRESHOLD_MIN,
+            "preparacion": [inspect.getsource(f) for f in (_engineer_features, _complete_cases, _design_matrix)],
+            "columnas_obligatorias": MODEL_FEATURE_COLS,
             "corte": DATE_CUTOFF,
-            "numpy": np.__version__,
-            "pandas": pd.__version__,
         }
     )
 

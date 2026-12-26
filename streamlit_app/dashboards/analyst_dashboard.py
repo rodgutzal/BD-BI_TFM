@@ -53,7 +53,8 @@ _PROBLEMS = {
     "formato": "unknown manifest format {formato} (expected {esperado})",
     "sin_modelo": "the copy of its manifest is there, but the model file itself is missing",
     "ilegible": "the model file cannot be read ({error})",
-    "version": "it was written with scikit-learn {escrita} and this environment has {actual}",
+    "contenido": "its content does not match the sha256 in its header (altered or damaged after it was saved)",
+    "version": "it was written with {libreria} {escrita} and this environment has {actual}",
     "esquema": "it was written by a different version of the code or libraries (schema mismatch)",
 }
 _NOTES = {
@@ -70,7 +71,7 @@ _UNKNOWN_COMMITS = {
 
 @st.cache_data(show_spinner="Verifying saved models...", max_entries=200)
 def _check_saved_model(path: str, fingerprint: tuple):
-    """(problemas, manifiesto, notas). `fingerprint` (fecha y tamaño de los dos archivos) es la clave: las notas calculan
+    """(problemas, manifiesto, notas). `fingerprint` (fecha y tamaño de los dos archivos) es la clave: diagnosticar calcula
     el sha256 de cientos de MB y st.tabs() ejecuta esta sección en cada rerun de cualquier pestaña."""
     problems = model_manifest.diagnosticar(path)
     if problems:

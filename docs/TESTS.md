@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**73 archivos · 1636 funciones de test · 1952 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**73 archivos · 1638 funciones de test · 1956 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -59,7 +59,7 @@
 | [`tests/test_ml_places.py`](#teststest_ml_placespy) | 31 | 31 |
 | [`tests/test_ml_text_classifier.py`](#teststest_ml_text_classifierpy) | 44 | 57 |
 | [`tests/test_ml_validation.py`](#teststest_ml_validationpy) | 31 | 33+ |
-| [`tests/test_model_manifest.py`](#teststest_model_manifestpy) | 49 | 57+ |
+| [`tests/test_model_manifest.py`](#teststest_model_manifestpy) | 51 | 61+ |
 | [`tests/test_normalize_bronze_timestamps.py`](#teststest_normalize_bronze_timestampspy) | 15 | 15 |
 | [`tests/test_operations_dashboard.py`](#teststest_operations_dashboardpy) | 7 | 7+ |
 | [`tests/test_operations_status.py`](#teststest_operations_statuspy) | 11 | 16 |
@@ -1606,7 +1606,9 @@
 - `test_el_manifiesto_lleva_procedencia_y_datos_y_ninguna_metrica` — Los campos son exactamente los acordados: una métrica de más (un RMSE en minutos) sería una cifra derivada de los datos dentro del modelo o en la copia que lo acompaña.
 - `test_sin_artefacto_no_es_lo_mismo_que_artefacto_roto` — «Nunca se entrenó» y «hay algo y está mal» se distinguen: una copia huérfana cuenta como artefacto roto.
 - `test_cada_defecto_del_artefacto_se_nombra` — Cada forma de estar mal devuelve un problema que dice cuál es, y nunca una excepción: un archivo a medias tiene que acabar en un mensaje.
-- `test_una_copia_que_no_cuadra_es_una_nota_y_no_invalida_el_modelo` — Manda el manifiesto de dentro: la copia de al lado es para personas. Su sha256, mejor esfuerzo, avisa.
+- `test_un_archivo_alterado_no_se_deserializa` — El sha256 de la cabecera se comprueba antes de tocar ningún pickle.
+- `test_una_copia_que_no_cuadra_es_una_nota_y_no_invalida_el_modelo` — Manda lo que va dentro del artefacto: la copia de al lado es para personas.
+- `test_otra_version_de_cualquiera_de_las_tres_librerias_rechaza_el_artefacto` ×3 — Vale para todos los artefactos, también los ensembles (sin esquema): los tres ponen objetos dentro del pickle.
 - `test_un_corte_en_cualquiera_de_los_renombrados_deja_un_modelo_utilizable` ×2 — Regresión de QA: con el manifiesto renombrado antes que el `.pkl`, un corte entre los dos (en Windows basta otro lector abierto) dejaba una pareja que no casaba y se perdían el modelo anterior y el nuevo.
 - `test_train_ensemble_models_escribe_el_manifiesto` — El entrenador del ensemble deja cada `.pkl` con un manifiesto que describe sus filas, y la API lo sigue pudiendo cargar.
 - `test_train_models_escribe_el_manifiesto` — El entrenador del modelo simple por ruta, igual.
@@ -1625,13 +1627,13 @@
 - `test_el_boton_reentrena_y_rehace_el_artefacto` — Cargar de disco no impide rehacerlo: el botón entrena con los datos de hoy y sustituye el manifiesto.
 - `test_si_no_hay_filas_posteriores_suficientes_la_pantalla_lo_dice_y_ofrece_reentrenar` — Sin evaluación posible no aparecen métricas; sí el motivo y el botón.
 - `test_un_artefacto_truncado_no_se_usa_y_se_dice` — Un archivo a medias no se deserializa, y el fallo no pasa por «no hay modelo».
-- `test_un_modelo_que_no_deserializa_acaba_en_mensaje` — La longitud puede cuadrar y el pickle del modelo estar dañado: se dice en vez de lanzar.
+- `test_un_modelo_que_no_deserializa_acaba_en_mensaje` — La cabecera puede cuadrar y el pickle del modelo no cargar: se dice en vez de lanzar.
 - `test_un_rechazo_dice_que_boton_pulsar_y_ese_boton_existe` — El rechazo explicaba el porqué y se quedaba ahí. Ahora dice la acción y su consecuencia, y el rótulo que nombra tiene que ser el de un botón que esté en pantalla: es lo primero que se desincroniza al retocar uno.
 - `test_un_rechazo_con_la_seccion_ya_pedida_no_manda_pulsar_nada` — Tras «Entrenar los cuatro» no queda botón de entrenar: se entrena solo, y el mensaje tiene que decir eso.
 - `test_sin_la_copia_legible_el_modelo_se_usa_y_se_anota` — La copia de al lado es para personas: borrarla no cuesta reentrenar.
 - `test_un_artefacto_sin_la_forma_esperada_se_rechaza_con_mensaje` — Regresión de QA: mismas claves y variables con otro estimador pasaban la verificación y reventaban en `estimators_[0]`, fuera de toda guarda (`AttributeError`).
 - `test_la_huella_cambia_con_todo_lo_que_invalida_un_modelo` — Regresión de QA: la huella solo miraba las variables, así que un código con otro estimador, objetivo o preparación daba por bueno el modelo del volumen.
-- `test_otra_version_de_numpy_o_pandas_cambia_la_huella` — Solo se comparaba scikit-learn, y un pickle de estas dos también depende de su versión.
+- `test_el_umbral_de_alta_demora_tiene_una_sola_definicion` — La huella vigila la constante de `src.config`; una segunda copia podría cambiar sin que ningún modelo se entere.
 - `test_si_no_se_puede_guardar_se_avisa_y_el_resultado_se_ve` — Una carpeta no escribible no puede costar el modelo recién entrenado.
 - `test_analyst_muestra_la_procedencia_del_modelo_verificado` — Un modelo íntegro se cuenta como entrenado y dice de cuándo es, con qué datos y cuántas filas por fuente.
 - `test_analyst_dice_por_que_no_usa_un_modelo` ×2 — Un `.pkl` sin manifiesto (o una copia sin su `.pkl`) se nombra como fallo, no como «no hay modelos».

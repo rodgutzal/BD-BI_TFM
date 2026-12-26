@@ -4,6 +4,7 @@ entrenadores que escriben `.pkl`, que ningún modelo llegue a git, y la pantalla
 Todos los datos son sintéticos.
 """
 
+import hashlib
 import json
 import os
 import pickle
@@ -72,9 +73,21 @@ def _retocar(ruta, cambio):
     """Reescribe el archivo con el manifiesto EMBEBIDO cambiado y la longitud recalculada."""
     manifiesto, objeto = mm.leer_manifiesto(ruta), mm.cargar_artefacto(ruta)
     cambio(manifiesto)
-    cuerpo = pickle.dumps(manifiesto) + pickle.dumps(objeto)
-    total = len(mm.MAGIA) + 8 + len(cuerpo)
-    ruta.write_bytes(mm.MAGIA + total.to_bytes(8, "big") + cuerpo)
+    _montar(ruta, pickle.dumps(manifiesto) + pickle.dumps(objeto))
+
+
+def _montar(ruta, cuerpo):
+    """Un archivo con la cabecera CORRECTA (longitud y sha256) para `cuerpo`, sea lo que sea."""
+    total = len(mm.MAGIA) + 8 + 32 + len(cuerpo)
+    ruta.write_bytes(mm.MAGIA + total.to_bytes(8, "big") + hashlib.sha256(cuerpo).digest() + cuerpo)
+
+
+def _alterar(ruta, antes, despues):
+    """Cambia bytes sin cambiar la longitud: el archivo sigue deserializando."""
+    original = ruta.read_bytes()
+    assert len(antes) == len(despues) and original.count(antes) == 1
+    ruta.write_bytes(original.replace(antes, despues))
+    pickle.loads(original.replace(antes, despues)[len(mm.MAGIA) + 40 :])
 
 
 def test_el_manifiesto_lleva_procedencia_y_datos_y_ninguna_metrica(artefacto):
@@ -85,7 +98,10 @@ def test_el_manifiesto_lleva_procedencia_y_datos_y_ninguna_metrica(artefacto):
     assert mm.ruta_manifiesto(artefacto).name == "m.pkl.manifest.json"
     assert set(dentro) == {"formato", "procedencia", "datos"}
     assert set(copia) == set(dentro) | {"archivo"} and {k: copia[k] for k in dentro} == dentro
-    assert set(copia["archivo"]) == {"nombre", "bytes", "sha256"}
+    assert set(copia["archivo"]) == {"nombre", "bytes", "sha256_contenido"}
+    assert (
+        copia["archivo"]["sha256_contenido"] == hashlib.sha256(artefacto.read_bytes()[len(mm.MAGIA) + 40 :]).hexdigest()
+    )
     assert copia["archivo"]["bytes"] == artefacto.stat().st_size
     assert set(dentro["procedencia"]) == {"commit", "ejecutado_utc", "python", "versiones"}
     assert set(dentro["procedencia"]["versiones"]) == {"numpy", "pandas", "scikit-learn"}  # xgboost solo si se usó
@@ -112,7 +128,9 @@ def test_sin_artefacto_no_es_lo_mismo_que_artefacto_roto(tmp_path, artefacto):
         (lambda r: r.write_bytes(r.read_bytes()[:14]), "incompleto"),
         (lambda r: r.write_bytes(r.read_bytes()[:4]), "manifiesto dentro"),
         (lambda r: r.write_bytes(pickle.dumps({"model": None})), "manifiesto dentro"),
-        (lambda r: r.write_bytes(mm.MAGIA + (30).to_bytes(8, "big") + b"x" * 11), "no se pudo leer"),
+        (lambda r: _montar(r, b"x" * 11), "no se pudo leer"),
+        (lambda r: _alterar(r, b"del modelo", b"del MODELO"), "sha256"),
+        (lambda r: _alterar(r, b"timestamp_max", b"timestamp_maX"), "sha256"),
         (lambda r: _retocar(r, lambda m: m.update(formato=99)), "formato"),
         (lambda r: _retocar(r, lambda m: m["procedencia"]["versiones"].update({"scikit-learn": "0.1"})), "0.1"),
         (lambda r: _retocar(r, lambda m: m.pop("datos")), "no se pudo leer"),
@@ -123,6 +141,8 @@ def test_sin_artefacto_no_es_lo_mismo_que_artefacto_roto(tmp_path, artefacto):
         "truncado-en-la-marca",
         "pickle-suelto",
         "cabecera-rota",
+        "modelo-alterado",
+        "manifiesto-alterado",
         "formato",
         "version-sklearn",
         "sin-datos",
@@ -136,20 +156,43 @@ def test_cada_defecto_del_artefacto_se_nombra(artefacto, estropear, esperado):
     assert problemas and any(esperado in p for p in problemas), problemas
 
 
+def test_un_archivo_alterado_no_se_deserializa(artefacto, monkeypatch):
+    """El sha256 de la cabecera se comprueba antes de tocar ningún pickle."""
+    _alterar(artefacto, b"del modelo", b"del MODELO")
+    cargas = []
+    monkeypatch.setattr(mm.pickle, "load", lambda *a: cargas.append(a))
+    assert [c for c, _ in mm.diagnosticar(artefacto)] == ["contenido"] and cargas == []
+
+
+def _copia_de_otro_guardado(ruta):
+    copia = mm.ruta_manifiesto(ruta).read_bytes()
+    _escribir(ruta, b"contenido del MODELO")  # misma longitud: solo el sha256 distingue una copia de la otra
+    assert json.loads(copia)["archivo"]["bytes"] == ruta.stat().st_size
+    mm.ruta_manifiesto(ruta).write_bytes(copia)
+
+
 @pytest.mark.parametrize(
     "estropear, nota",
     [
         (lambda r: mm.ruta_manifiesto(r).unlink(), "copia_ausente"),
         (lambda r: mm.ruta_manifiesto(r).write_text("{", encoding="utf-8"), "copia_rancia"),
-        (lambda r: r.write_bytes(r.read_bytes().replace(b"del modelo", b"del MODELO")), "copia_rancia"),
+        (_copia_de_otro_guardado, "copia_rancia"),
     ],
-    ids=["ausente", "ilegible", "sha256"],
+    ids=["ausente", "ilegible", "de-otro-guardado"],
 )
 def test_una_copia_que_no_cuadra_es_una_nota_y_no_invalida_el_modelo(artefacto, estropear, nota):
-    """Manda el manifiesto de dentro: la copia de al lado es para personas. Su sha256, mejor esfuerzo, avisa."""
+    """Manda lo que va dentro del artefacto: la copia de al lado es para personas."""
     estropear(artefacto)
     assert mm.verificar_artefacto(artefacto) == []
     assert [codigo for codigo, _ in mm.anotar(artefacto)] == [nota]
+
+
+@pytest.mark.parametrize("libreria", ["numpy", "pandas", "scikit-learn"])
+def test_otra_version_de_cualquiera_de_las_tres_librerias_rechaza_el_artefacto(artefacto, libreria):
+    """Vale para todos los artefactos, también los ensembles (sin esquema): los tres ponen objetos dentro del pickle."""
+    _retocar(artefacto, lambda m: m["procedencia"]["versiones"].update({libreria: "0.0.1"}))
+    (problema,) = mm.verificar_artefacto(artefacto)
+    assert f"{libreria} 0.0.1" in problema
 
 
 @pytest.mark.parametrize("cual", [1, 2], ids=["el-del-artefacto", "el-de-la-copia"])
@@ -510,11 +553,10 @@ def test_un_artefacto_truncado_no_se_usa_y_se_dice(pantalla):
 
 
 def test_un_modelo_que_no_deserializa_acaba_en_mensaje(pantalla):
-    """La longitud puede cuadrar y el pickle del modelo estar dañado: se dice en vez de lanzar."""
+    """La cabecera puede cuadrar y el pickle del modelo no cargar: se dice en vez de lanzar."""
     ruta = pm._ruta_artefacto("reg")
     _guardar("reg", _ingenieria(240))
-    datos = ruta.read_bytes()
-    ruta.write_bytes(datos[:-100] + bytes(100))
+    _montar(ruta, pickle.dumps(mm.leer_manifiesto(ruta)) + b"no es un pickle")
     at = _abrir()
     assert any("no se pudo deserializar" in e.value for e in at.error)
 
@@ -532,15 +574,17 @@ def _estropear(motivo, monkeypatch):
         _retocar(ruta, lambda m: m["procedencia"]["versiones"].update({"scikit-learn": "0.1"}))
     elif motivo == "incompleto":
         ruta.write_bytes(ruta.read_bytes()[:-100])
-    elif motivo == "ilegible":
+    elif motivo == "contenido":
         ruta.write_bytes(ruta.read_bytes()[:-100] + bytes(100))
+    elif motivo == "ilegible":
+        _montar(ruta, pickle.dumps(mm.leer_manifiesto(ruta)) + b"no es un pickle")
     elif motivo == "sin-manifiesto":
         ruta.write_bytes(b"cualquier cosa")
     else:
         _guardar_objeto("reg", {"model": None})
 
 
-MOTIVOS = ["esquema", "version", "incompleto", "ilegible", "sin-manifiesto", "estructura"]
+MOTIVOS = ["esquema", "version", "contenido", "incompleto", "ilegible", "sin-manifiesto", "estructura"]
 
 
 @pytest.mark.parametrize("motivo", MOTIVOS)
@@ -616,11 +660,25 @@ def _otros_estimadores(cambio):
     [
         ("DATE_CUTOFF", "2026-01-01"),
         ("_engineer_features", lambda df: df),
+        ("_complete_cases", lambda d: d),
+        ("_design_matrix", lambda d: d),
+        ("MODEL_FEATURE_COLS", ["distance_km"]),
+        ("HIGH_DELAY_THRESHOLD_MIN", 25),
         ("_objetivo", lambda clave, d: d),
         ("_estimadores", _otros_estimadores(lambda e: e | {"model": e["model"].set_params(random_state=1)})),
         ("_estimadores", _otros_estimadores(lambda e: e | {"model": e["scaler"]})),
     ],
-    ids=["fecha-de-corte", "preparacion", "objetivo", "hiperparametro", "clase-del-estimador"],
+    ids=[
+        "corte",
+        "preparacion",
+        "casos-completos",
+        "matriz",
+        "columnas",
+        "umbral",
+        "objetivo",
+        "hiperparametro",
+        "clase",
+    ],
 )
 @pytest.mark.parametrize("clave", ["clf", "reg"])
 def test_la_huella_cambia_con_todo_lo_que_invalida_un_modelo(clave, atributo, valor, monkeypatch):
@@ -631,12 +689,15 @@ def test_la_huella_cambia_con_todo_lo_que_invalida_un_modelo(clave, atributo, va
     assert pm._esquema(clave) != antes
 
 
-@pytest.mark.parametrize("libreria", [np, pd], ids=["numpy", "pandas"])
-def test_otra_version_de_numpy_o_pandas_cambia_la_huella(libreria, monkeypatch):
-    """Solo se comparaba scikit-learn, y un pickle de estas dos también depende de su versión."""
-    antes = pm._esquema("reg")
-    monkeypatch.setattr(libreria, "__version__", "0.0.1")
-    assert pm._esquema("reg") != antes
+def test_el_umbral_de_alta_demora_tiene_una_sola_definicion():
+    """La huella vigila la constante de `src.config`; una segunda copia podría cambiar sin que ningún modelo se entere."""
+    fuentes = [*(ROOT / "src").rglob("*.py"), *(ROOT / "tools").rglob("*.py"), *(ROOT / "streamlit_app").rglob("*.py")]
+    definiciones = [
+        f.relative_to(ROOT).as_posix()
+        for f in fuentes
+        if re.search(r"^HIGH_DELAY_THRESHOLD_MIN\s*=", f.read_text(encoding="utf-8"), re.M)
+    ]
+    assert definiciones == ["src/config.py"]
 
 
 def test_si_no_se_puede_guardar_se_avisa_y_el_resultado_se_ve(pantalla, monkeypatch, tmp_path):
@@ -928,7 +989,7 @@ def test_analyst_no_rehashea_los_modelos_en_cada_rerun(tmp_path, monkeypatch):
     """Regresión de revisión: se recalculaba el sha256 de cientos de MB en cada clic de cualquier pestaña. Si el
     archivo cambia se vuelve a verificar."""
     ruta = _ensemble(tmp_path)
-    hashes = _contar(monkeypatch, mm, "file_hash")
+    hashes = _contar(monkeypatch, mm, "_sha_contenido")
     at = _analyst(tmp_path, monkeypatch)
     at.run()
     at.run()
@@ -949,8 +1010,10 @@ def test_analyst_no_rehashea_los_modelos_en_cada_rerun(tmp_path, monkeypatch):
         (lambda r: r.write_bytes(b"y"), "it has no embedded manifest"),
         (lambda r: r.unlink(), "the model file itself is missing"),
         (lambda r: r.write_bytes(r.read_bytes()[:-1]), "truncated"),
+        (lambda r: _alterar(r, b"del modelo", b"del MODELO"), "does not match the sha256"),
+        (lambda r: _retocar(r, lambda m: m["procedencia"]["versiones"].update({"numpy": "0.0.1"})), "numpy 0.0.1"),
     ],
-    ids=["sin-manifiesto", "sin-pkl", "truncado"],
+    ids=["sin-manifiesto", "sin-pkl", "truncado", "alterado", "otro-numpy"],
 )
 def test_analyst_dice_el_fallo_en_un_solo_idioma_y_nombra_el_archivo_una_vez(
     tmp_path, monkeypatch, estropear, esperado
@@ -977,7 +1040,7 @@ def test_cada_problema_y_cada_commit_desconocido_tienen_frase_en_ingles():
     """Un código nuevo sin traducir rompería la pestaña justo cuando algo va mal."""
     assert set(ad._PROBLEMS) == set(mm.PROBLEMAS) and set(ad._NOTES) == set(mm.NOTAS)
     for codigo, frase in mm.PROBLEMAS.items():
-        valores = dict.fromkeys(("error", "formato", "esperado", "escrita", "actual"), "v")
+        valores = dict.fromkeys(("error", "formato", "esperado", "libreria", "escrita", "actual"), "v")
         assert ad._PROBLEMS[codigo].format(**valores) and frase.format(**valores)
     assert set(ad._UNKNOWN_COMMITS) == {mm.COMMIT_SIN_ARGUMENTO, mm.COMMIT_SIN_GIT, mm.COMMIT_GIT_FALLO}
     linea = ad._provenance_line(

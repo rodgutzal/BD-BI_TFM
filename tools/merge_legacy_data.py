@@ -33,14 +33,13 @@ import pandas as pd
 ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT_DIR))
 
+from src.config import HIGH_DELAY_THRESHOLD_MIN  # noqa: E402
 from src.database import RouteDatabase  # noqa: E402
 
 LEGACY_ORS_CSV = ROOT_DIR / "data" / "raw" / "legacy_ors_traffic_weather_data.csv"
 LEGACY_TOMTOM_CSV = ROOT_DIR / "data" / "raw" / "legacy_tomtom_route_weather_data.csv"
 UNIFIED_CSV = ROOT_DIR / "data" / "raw" / "route_weather_data.csv"
 UNIFIED_DB = ROOT_DIR / "data" / "mobility.db"
-
-HIGH_DELAY_THRESHOLD_MIN = 20
 
 UNIFIED_COLUMNS = [
     "timestamp",
