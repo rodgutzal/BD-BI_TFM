@@ -1214,10 +1214,12 @@ def _nube_bajo_demanda(res: dict) -> None:
     unos segundos. Se usa un interruptor porque su cuerpo no corre apagado, al contrario que el de una pestaña o un
     expander plegado. No se dibuja una muestra: quien lo pide ve todas las mediciones.
     """
-    if not st.toggle(f"Dibujar la nube real vs. predicho ({len(res['y_test']):,} puntos)", key="pm_reg_nube"):
+    # El conteo va en el pie y no en el rótulo: Streamlit recorta el rótulo con puntos suspensivos, sin `title` que lo
+    # rescate, y en columnas estrechas (medido a 1100 px y menos) se perdía justo la cifra que avisa del coste.
+    if not st.toggle("Dibujar la nube", key="pm_reg_nube"):
         st.caption(
-            "No se dibuja al abrir: lleva un punto por cada medición del test y, con muchas, el navegador se queda unos "
-            "segundos sin responder."
+            f"La nube real vs. predicho tiene {len(res['y_test']):,} puntos, uno por cada medición del test, y no se "
+            "dibuja al abrir: con muchos, el navegador se queda unos segundos sin responder."
         )
         return
     fig = go.Figure(

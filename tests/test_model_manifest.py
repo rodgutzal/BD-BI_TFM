@@ -18,6 +18,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
+import plotly.io as pio
 import pytest
 
 pytest.importorskip("streamlit")
@@ -600,22 +601,16 @@ def test_el_boton_reentrena_y_rehace_el_artefacto(pantalla):
 
 
 def _nubes(at):
-    """Puntos de cada traza de marcadores del gráfico real vs. predicho que la pantalla manda dibujar."""
+    """Figuras del gráfico real vs. predicho que la pantalla manda dibujar."""
     figuras = [json.loads(g.proto.spec) for g in at.get("plotly_chart")]
-    return [
-        _largo(t["x"])
-        for f in figuras
-        if f["layout"].get("title", {}).get("text") == "Gradient Boosting: real vs. predicho"
-        for t in f["data"]
-        if t["mode"] == "markers"
-    ]
+    return [f for f in figuras if f["layout"].get("title", {}).get("text") == "Gradient Boosting: real vs. predicho"]
 
 
-def _largo(valores):
+def _valores(valores):
     """Plotly serializa los arrays de numpy en binario (`bdata`), no como lista."""
     if isinstance(valores, dict):
-        return len(base64.b64decode(valores["bdata"])) // np.dtype(valores["dtype"]).itemsize
-    return len(valores)
+        return np.frombuffer(base64.b64decode(valores["bdata"]), dtype=valores["dtype"])
+    return np.asarray(valores)
 
 
 def test_la_nube_de_puntos_no_se_dibuja_hasta_que_se_pide(pantalla):
@@ -627,16 +622,52 @@ def test_la_nube_de_puntos_no_se_dibuja_hasta_que_se_pide(pantalla):
     datos["n"] = 600
     at = _abrir()
     control = at.toggle(key="pm_reg_nube")
-    assert _nubes(at) == [] and control.value is False and "(408 puntos)" in control.label
+    assert _nubes(at) == [] and control.value is False
     textos = [c.value for c in at.caption]
-    assert any("No se dibuja al abrir" in t for t in textos)
+    # el conteo va en el pie, que envuelve: en el rótulo se recortaba a 1100 px y menos
+    assert any("408 puntos" in t and "no se dibuja al abrir" in t for t in textos)
+    assert control.label == "Dibujar la nube"
     assert not any("Cada punto es una medición" in t for t in textos)  # no describe un gráfico que no está
     assert any("Qué mide" in t and "error cuadrático" in t for t in textos)  # las importancias siguen
     control.set_value(True).run()
-    assert not at.exception and _nubes(at) == [408]
+    assert not at.exception
+    (figura,) = _nubes(at)
+    (puntos,) = [t for t in figura["data"] if t["mode"] == "markers"]
+    assert len(_valores(puntos["x"])) == len(_valores(puntos["y"])) == 408
     textos = [c.value for c in at.caption]
     assert any("Cada punto es una medición" in t for t in textos)
-    assert not any("No se dibuja al abrir" in t for t in textos)
+    assert not any("no se dibuja al abrir" in t for t in textos)
+
+
+def test_la_nube_dibuja_lo_que_dicen_su_pie_y_sus_ejes(pantalla):
+    """Regresión del QA: con los ejes intercambiados o sin la diagonal, el pie («la línea roja discontinua es la
+    predicción perfecta») y los rótulos Real/Predicho describirían otro gráfico sin que nada fallara. El tema oscuro
+    se fija porque es el de los demás gráficos de la sección."""
+    datos, _ = pantalla
+    _guardar("reg", _ingenieria(240))
+    datos["n"] = 600
+    at = _abrir()
+    at.toggle(key="pm_reg_nube").set_value(True).run()
+    assert not at.exception
+    res, _ = pm._evaluar_guardado("reg", *_cargar("reg"), _ingenieria(600))
+    (figura,) = _nubes(at)
+    trazas = {t["mode"]: t for t in figura["data"]}
+    np.testing.assert_allclose(_valores(trazas["markers"]["x"]), res["y_test"])
+    np.testing.assert_allclose(_valores(trazas["markers"]["y"]), res["pred_gbr"])
+    assert figura["layout"]["xaxis"]["title"]["text"].startswith("Real")
+    assert figura["layout"]["yaxis"]["title"]["text"].startswith("Predicho")
+    ideal = trazas["lines"]
+    assert ideal["line"] == {"color": "red", "dash": "dash"}
+    extremos = [min(res["y_test"]), max(res["y_test"])]
+    np.testing.assert_allclose(_valores(ideal["x"]), extremos)
+    np.testing.assert_allclose(_valores(ideal["y"]), extremos)
+    oscuro = pio.templates["plotly_dark"].layout.paper_bgcolor
+    assert figura["layout"]["template"]["layout"]["paper_bgcolor"] == oscuro
+
+
+def test_solo_el_espacio_tras_el_icono_se_vuelve_duro():
+    """Endurecer todos los espacios impediría que el rótulo citado envolviera y lo desbordaría de la columna."""
+    assert pm._en_prosa("▶ Entrenar: Regresión lineal") == "▶\u00a0Entrenar: Regresión lineal"
 
 
 def test_si_no_hay_filas_posteriores_suficientes_la_pantalla_lo_dice_y_ofrece_reentrenar(pantalla):
