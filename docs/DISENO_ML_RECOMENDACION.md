@@ -860,12 +860,15 @@ texto no la lleva—, y conviene no redondear la frase a costa de un detalle com
 control de versiones —lo que `.gitignore` y `.dockerignore` ignoran son **patrones** dentro de `models/` y
 `src/models/trained/` (los `.pkl`, sus manifiestos y sus temporales), no las carpetas—, y con **la procedencia
 dentro del propio archivo**: el artefacto es un solo fichero con una cabecera que lleva el manifiesto y el
-sha256 de todo lo que va detrás, de modo que guardarlo es un único `os.replace`, precedido de `flush` y
+sha256 de todo lo que va detrás, de modo que **publicar el modelo** es un único `os.replace`, precedido de `flush` y
 `fsync`, y un corte no deja el modelo anterior destruido: o queda el nuevo o queda el viejo entero, nunca uno a
-medias. Dos matices que conviene no callar, porque el primero se midió y el segundo no: el `fsync` cuesta entre
-0,03 y 0,2 s en el montaje que usa la app, que es aceptable para algo que solo ocurre al entrenar; y la garantía
-depende de que el sistema de archivos lo cumpla, cosa que **no se ha comprobado** ni cortando la corriente ni en
-el montaje de Docker sobre Windows. La carpeta en sí no se sincroniza, así que un corte justo después de guardar
+medias. Hay un segundo renombrado, el de la copia legible, y ese no lleva `fsync`: un corte ahí deja la copia
+rancia, que es una nota y no invalida el modelo. Tres matices que conviene no callar, porque el primero se midió,
+el segundo depende de dónde se mida y el tercero no se ha comprobado: el `fsync` cuesta entre
+0,03 y 0,2 s **medido a través del montaje de Docker que usa la app**, que es aceptable para algo que solo ocurre
+al entrenar; sobre NTFS local, en cambio, cuesta un orden de magnitud menos, así que la cifra no es una propiedad
+del `fsync` sino de ese montaje; y la garantía depende de que el sistema de archivos lo cumpla, cosa que **no se
+ha comprobado** cortando la corriente. La carpeta en sí no se sincroniza, así que un corte justo después de guardar
 puede devolver el modelo anterior en vez del nuevo. La copia legible que queda al lado es informativa: si falta o está
 rancia, se anota y el modelo se sigue usando, porque quien manda es la cabecera. Conviene decir con precisión
 qué arregla eso y qué no: **no hace portable el pickle** —sigue atado a su versión de scikit-learn— sino
