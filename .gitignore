@@ -118,6 +118,7 @@ graphify-out/
 # carpeta. Consecuencia asumida: una hoja legitima habria que anadirla con `git add -f`.
 # `xl[st]*` cubre xls, xlsx, xlsm, xlsb y las plantillas xltx/xltm (openpyxl abre xlsm, xltx y xltm; `*.xls*` solo NO
 # alcanza a las plantillas). Las clases [xX] porque en Linux y en Docker el patron distingue mayusculas. `ods` no lo
-# lee la herramienta, pero un original en ese formato tampoco puede subirse.
+# lee la herramienta, pero un original en ese formato tampoco puede subirse. Otros formatos (numbers, fods, ots, xlam)
+# NO quedan cubiertos.
 *.[xX][lL][sStT]*
 *.[oO][dD][sS]

@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**74 archivos · 1679 funciones de test · 2020 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**74 archivos · 1681 funciones de test · 2029 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -27,7 +27,7 @@
 | [`tests/test_coast_filter.py`](#teststest_coast_filterpy) | 12 | 13 |
 | [`tests/test_collector.py`](#teststest_collectorpy) | 38 | 38+ |
 | [`tests/test_config.py`](#teststest_configpy) | 4 | 4 |
-| [`tests/test_coste_zona.py`](#teststest_coste_zonapy) | 34 | 54+ |
+| [`tests/test_coste_zona.py`](#teststest_coste_zonapy) | 36 | 63+ |
 | [`tests/test_dashboards_executive_maps.py`](#teststest_dashboards_executive_mapspy) | 42 | 53+ |
 | [`tests/test_data_profile.py`](#teststest_data_profilepy) | 15 | 15 |
 | [`tests/test_database.py`](#teststest_databasepy) | 11 | 13+ |
@@ -620,9 +620,11 @@
 - `test_una_columna_entera_con_millares_tambien_se_explica_como_formato` — Si TODAS las cifras vienen así, no vale decir que no hay columnas con cifras.
 - `test_los_millares_en_una_columna_que_no_se_elige_no_estorban` — Un recuento con separador de millares al lado del índice no puede impedir leer el índice.
 - `test_una_cifra_demasiado_baja_no_se_achaca_a_euros_ni_a_un_recuento` ×3 — QA: un negativo, un cero o una fracción sugerían «¿€/m² o un recuento?», que no es ninguna de las dos cosas.
+- `test_los_bordes_del_rango_del_indice_son_10_y_500_incluidos` ×4 — QA: mover el mínimo o el máximo no hacía fallar nada, y ese rango es la garantía de que un precio en €/m² no pasa por índice (docs/COSTE_DE_ALQUILER.md).
 - `test_solo_una_marca_de_supresion_se_atribuye_a_la_nso` — QA: un texto, un booleano o una fecha se anotaban como supresión de la NSO, con su `repr` de Python incluido. Lo que no se entiende se dice como tal, en la consola y en el manifiesto.
 - `test_sin_artefacto_no_hay_nada_que_decir` — Quien no tiene el archivo: ni valores, ni problema, ni zonas que nombrar.
 - `test_un_artefacto_estropeado_se_rechaza_sin_reventar` ×4 — Un CSV tocado a mano no cuadra con su sha256; sin manifiesto o sin año no se puede declarar el dato.
+- `test_un_csv_con_indices_imposibles_o_zonas_repetidas_se_rechaza_aunque_cuadre_el_hash` ×5 — QA: se podían quitar estas dos validaciones sin que fallara nada. El sha256 del manifiesto se rehace aquí para que la integridad no rechace antes: lo que se prueba es que el contenido se mira. `zona` None duplica una fila.
 - `test_un_manifiesto_que_declara_otra_cosa_no_se_interpreta` — QA: con «uso: comercial» editado a mano, la pantalla decía «es comercial, no comercial». El texto fijo solo vale para lo que escribe la herramienta, así que cualquier otra declaración deja el criterio sin usar.
 - `test_si_la_comprobacion_no_se_puede_importar_se_dice_y_no_se_lanza` — Code-review: el import estaba fuera del `try`, así que en un entorno donde `src.ml` no importa, solo quien tenía el artefacto recibía una excepción. Se bloquean el panorama (donde vivía la comprobación) y el módulo donde vive.
 - `test_leer_un_artefacto_presente_no_arrastra_scipy` — Code-review: la comprobación de integridad vivía en el panorama, así que con el artefacto puesto entraban grid y scipy aunque el módulo dijera evitarlos. En un proceso aparte, porque en este ya está todo importado.

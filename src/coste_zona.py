@@ -49,7 +49,9 @@ DECLARACION = {
 # Cómo puede venir escrita cada zona en el archivo de la NSO. Explícito y a propósito: quitar acentos o artículos «en
 # general» casaría nombres que nadie ha mirado, y una zona casada con la localidad equivocada cambia el ranking sin que
 # se note. Las grafías con y sin diacríticos van escritas una a una. No se han podido comprobar contra la tabla real: si
-# la NSO usa otra, la herramienta se detiene, la enseña y se añade aquí.
+# la NSO usa otra para alguna zona, tools/build_coste_zona.py escribe igualmente el artefacto, sin esa zona, enseña los
+# nombres que no reconoció y sale con código 3; solo se detiene sin escribir nada si no reconoce ninguna. En ambos casos
+# la grafía se añade aquí.
 GRAFIAS = {
     "Msida": ("Msida", "L-Imsida", "Imsida", "L-Msida", "Il-Msida"),
     "Gzira": ("Gzira", "Gżira", "Il-Gżira", "Il-Gzira"),

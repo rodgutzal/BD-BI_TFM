@@ -8,7 +8,7 @@
 
 ## 1. Por qué el dato vale, y qué dato exactamente hace falta
 
-Hoy el recomendador no sabe nada del **coste** del local. Recomienda ubicaciones por densidad de POIs, competencia, población y accesibilidad, y calla sobre lo único que el cliente va a mirar primero. Un séptimo criterio de alquiler, **invertido** (menos es mejor), cerraría esa falta.
+Cuando se planteó este bloque, el recomendador no sabía nada del **coste** del local: recomendaba ubicaciones por densidad de POIs, competencia, población y accesibilidad, y callaba sobre lo único que el cliente va a mirar primero. Lo que cerraría esa falta es un séptimo criterio de alquiler, **invertido** (menos es mejor). Lo que al final se construyó es un proxy que no es un alquiler (§6).
 
 Pero conviene decir con precisión qué hace falta, porque de ello depende todo lo demás:
 
@@ -60,7 +60,7 @@ El paso 1 del plan obliga a leer el `robots.txt` antes que nada. Hecho, el 26-di
 
 **Tres lecturas, y la tercera es la que importa:**
 
-1. Dos de los seis **no quieren** tráfico automatizado, y uno de ellos lo dice invocando el artículo 4 de la directiva europea, que es la cláusula de reserva de derechos para minería de textos y datos. Eso no es un detalle técnico: es la figura jurídica pensada exactamente para esto.
+1. Uno de los seis, Frank Salt, **rechaza** a los clientes que no son navegadores. Otro, MaltaPark, no declara ninguna restricción en su `robots.txt`, pero advierte que las que se expresan de ese modo son reserva de derechos del artículo 4 de la directiva europea, que es la cláusula para minería de textos y datos. Eso no es un detalle técnico: es la figura jurídica pensada exactamente para esto.
 2. Tres de los seis lo permiten en su `robots.txt`.
 3. **Y da igual, porque un `robots.txt` no es una licencia.** Dice si puedes *pedir* una página, no si puedes *guardar*, *derivar* o *republicar* lo que hay dentro. Lo que gobierna eso son los términos de uso, y de ninguno de los seis los he leído todavía. **Este proyecto ya tiene una cicatriz exacta de confundir esas dos cosas**: hubo que reescribir el historial de git por los datos de TomTom, cuyo portal permite consultar y prohíbe almacenar.
 
@@ -79,7 +79,7 @@ De modo que el bloque 7 no se resuelve eligiendo fuente: se resuelve **eligiendo
 1. **No añadir el criterio.** Dejar escrito en la memoria que el coste es la dimensión que falta, por qué falta, y qué haría falta para tenerla. Cuesta nada y no miente.
 2. **Añadirlo como proxy declarado.** Usar el nivel de precio residencial por localidad del NSO —*si su licencia lo permite*— como **indicador del coste relativo de la zona**, diciendo en pantalla que es residencial, que es de venta, que es experimental y que **no es el alquiler de un local**. Es defendible si lo que se afirma es «esta zona es cara», no «aquí el local cuesta X».
 3. **Citar los informes privados en la memoria sin versionar sus cifras**, como contexto para interpretar el proxy.
-4. ~~Raspar los portales y publicar medianas por zona.~~ Es el camino que el asesor sugirió y el que menos recomiendo: mezcla precios pedidos con contratados, es residencial, y dos de los seis portales ya han dicho que no.
+4. ~~Raspar los portales y publicar medianas por zona.~~ Es el camino que el asesor sugirió y el que menos recomiendo: mezcla precios pedidos con contratados, es residencial, y además uno de los seis portales rechaza a los clientes que no son navegadores y otro advierte sobre la reserva de derechos del artículo 4 (§2.4).
 
 **Mi recomendación es la 2 combinada con la 3**, y condicionada a leer antes la licencia del NSO. Si esa licencia no permite redistribuir, la recomendación pasa a ser la 1.
 
@@ -121,6 +121,6 @@ Escribe `data/ml/coste_zona.csv` y `data/ml/coste_zona_manifest.json` (año, fue
 | Los nombres se casan con una lista explícita (`GRAFIAS`, `src/coste_zona.py`) | Las grafías reales de la NSO **no se han podido comprobar**. Una grafía que falte no detiene la herramienta: **escribe igualmente el artefacto y sale con código 3**, dejando esa zona sin valor, con lo que el criterio no se ofrece y la pantalla la nombra. Entonces se añade la grafía a la lista y se vuelve a ejecutar |
 | Se rechaza un valor de zona fuera de 10-500 | Distingue un índice de un precio en €/m². **No distingue un recuento** que caiga en ese rango: por eso hay que mirar las cifras impresas |
 | El artefacto se da por **no fiable** si el sha256 no cuadra **o si su declaración no es la que el código espera** | Lo segundo evita que una declaración editada a mano se contradiga sola: el texto de pantalla es mitad manifiesto (año, fuente) y mitad fijo, así que si el manifiesto dijera «comercial» la frase llegaría a decir «es comercial, no comercial». El precio es que cambiar la declaración, en el manifiesto o en el código, **obliga a regenerar el artefacto** |
-| El sha256 cubre el CSV, no el manifiesto | Quien pueda reescribir los dos a la vez no queda detectado, y los campos declarativos (`anio`, `fuente`) van a pantalla sin contrastarse contra nada. Es un límite del diseño, no un descuido: el artefacto es local y quien lo edita es su dueño |
+| El sha256 cubre el CSV, no el manifiesto | Quien pueda reescribir los dos a la vez no queda detectado, y de lo que el manifiesto pone en pantalla solo el año (`anio`) va sin contrastar: la fuente, la publicación, el uso, la operación, el estatus y la base tienen que coincidir con lo que el código espera. Es un límite del diseño, no un descuido: el artefacto es local y quien lo edita es su dueño |
 
 Límites que siguen en pie: es un valor de **toda la localidad** para un punto con radio de 1.500 m, no entra en las celdas de 250 m, y sirve para decir «esta zona es cara», no «aquí el local cuesta tanto». Citar en la memoria los informes privados (camino 3) queda pendiente.

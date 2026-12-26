@@ -53,6 +53,6 @@ data/ml_inputs*.sqlite
 # `**/coste_zona*` dejaria src/coste_zona.py fuera de la imagen.
 **/[cC][oO][sS][tT][eE]_[zZ][oO][nN][aA]*.[cC][sS][vV]
 **/[cC][oO][sS][tT][eE]_[zZ][oO][nN][aA]*.[jJ][sS][oO][nN]
-# Toda hoja de calculo (ver .gitignore: incluye las plantillas xlt*, mayusculas y ods).
+# Hojas de calculo de Excel (xls* y xlt*) y ods, sin distinguir mayusculas; no numbers, fods, ots ni xlam (ver .gitignore).
 **/*.[xX][lL][sStT]*
 **/*.[oO][dD][sS]

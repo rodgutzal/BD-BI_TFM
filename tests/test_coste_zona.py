@@ -28,6 +28,7 @@ from src import coste_zona as cz  # noqa: E402
 from src import location_scoring as ls  # noqa: E402
 from src.database import RouteDatabase  # noqa: E402
 from src.locations import LOCATIONS  # noqa: E402
+from src.ml.inputs_bundle import file_hash  # noqa: E402
 from streamlit_app.dashboards import recommendation_dashboard as rd  # noqa: E402
 
 # Como podría escribirlas la NSO: en maltés donde el proyecto las tiene en inglés.
@@ -246,6 +247,18 @@ def test_una_cifra_demasiado_baja_no_se_achaca_a_euros_ni_a_un_recuento(tmp_path
     assert not (tmp_path / "out").exists()
 
 
+@pytest.mark.parametrize("celda, se_acepta", [(10.0, True), (500.0, True), (9.99, False), (500.01, False)])
+def test_los_bordes_del_rango_del_indice_son_10_y_500_incluidos(tmp_path, celda, se_acepta):
+    """QA: mover el mínimo o el máximo no hacía fallar nada, y ese rango es la garantía de que un precio en €/m² no pasa
+    por índice (docs/COSTE_DE_ALQUILER.md)."""
+    xlsx = libro(tmp_path / "a.xlsx", filas_completas(Sliema=celda))
+    if se_acepta:
+        assert herramienta.extraer(xlsx)["filas"]["Sliema"] == ("Tas-Sliema", celda)
+    else:
+        with pytest.raises(herramienta.ArchivoInesperado, match="Sliema"):
+            herramienta.extraer(xlsx)
+
+
 @pytest.mark.parametrize(
     "celda, dicho",
     [
@@ -292,6 +305,30 @@ def test_un_artefacto_estropeado_se_rechaza_sin_reventar(tmp_path, estropicio):
         manifiesto.write_text("[1, 2]", encoding="utf-8")
     leido = cz.read_coste(tmp_path)
     assert leido.presente and leido.problema and leido.valores is None
+
+
+@pytest.mark.parametrize(
+    "zona, indice",
+    [("Sliema", "inf"), ("Sliema", ""), ("Sliema", "0"), ("Sliema", "-5"), (None, "150")],
+    ids=["infinito", "vacio", "cero", "negativo", "zona_repetida"],
+)
+def test_un_csv_con_indices_imposibles_o_zonas_repetidas_se_rechaza_aunque_cuadre_el_hash(tmp_path, zona, indice):
+    """QA: se podían quitar estas dos validaciones sin que fallara nada. El sha256 del manifiesto se rehace aquí para que
+    la integridad no rechace antes: lo que se prueba es que el contenido se mira. `zona` None duplica una fila."""
+    artefacto(tmp_path)
+    csv, ruta = tmp_path / cz.ARCHIVOS["datos"], tmp_path / cz.ARCHIVOS["manifest"]
+    tabla = pd.read_csv(csv, dtype=str)
+    if zona is None:
+        tabla = pd.concat([tabla, tabla[tabla["zona"] == "Sliema"].assign(indice=indice)])
+    else:
+        tabla.loc[tabla["zona"] == zona, "indice"] = indice
+    tabla.to_csv(csv, index=False, lineterminator="\n", encoding="utf-8")
+    datos = json.loads(ruta.read_text(encoding="utf-8"))
+    datos["archivos"][csv.name] = {"filas": len(tabla), "sha256": file_hash(csv)}
+    ruta.write_text(json.dumps(datos), encoding="utf-8")
+    leido = cz.read_coste(tmp_path)
+    assert leido.presente and leido.valores is None
+    assert "zonas repetidas o índices que no son números positivos" in leido.problema
 
 
 @pytest.mark.parametrize("campo", list(cz.DECLARACION))
