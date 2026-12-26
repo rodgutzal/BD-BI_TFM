@@ -7,6 +7,7 @@ Todos los datos son sintéticos.
 import json
 import os
 import pickle
+import re
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
@@ -22,12 +23,14 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 import streamlit as st  # noqa: E402
+from sklearn.ensemble import RandomForestClassifier  # noqa: E402
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
 import train_ensemble_models  # noqa: E402
 import train_models  # noqa: E402
 from src import model_manifest as mm  # noqa: E402
 from src.database import RouteDatabase  # noqa: E402
+from src.models.travel_time_model import TravelTimePredictor  # noqa: E402
 from streamlit_app.dashboards import analyst_dashboard as ad  # noqa: E402
 from streamlit_app.dashboards import predictive_modeling_dashboard as pm  # noqa: E402
 from tests.test_predictive_modeling_dashboard import _datos  # noqa: E402
@@ -55,37 +58,46 @@ PATRONES_IGNORADOS = [
 
 @pytest.fixture
 def artefacto(tmp_path):
-    """Un artefacto cualquiera con su manifiesto recién escrito."""
+    """Un artefacto cualquiera recién guardado."""
     ruta = tmp_path / "m.pkl"
-    ruta.write_bytes(b"contenido del modelo")
-    mm.escribir_manifiesto(ruta, mm.resumen_datos(_datos(n=30, filas_sin_clima=())))
+    _escribir(ruta)
     return ruta
 
 
+def _escribir(ruta, objeto=b"contenido del modelo", n=30, **opciones):
+    return mm.guardar_artefacto(ruta, objeto, mm.resumen_datos(_datos(n=n, filas_sin_clima=())), **opciones)
+
+
 def _retocar(ruta, cambio):
-    destino = mm.ruta_manifiesto(ruta)
-    m = json.loads(destino.read_text(encoding="utf-8"))
-    cambio(m)
-    destino.write_text(json.dumps(m), encoding="utf-8")
+    """Reescribe el archivo con el manifiesto EMBEBIDO cambiado y la longitud recalculada."""
+    manifiesto, objeto = mm.leer_manifiesto(ruta), mm.cargar_artefacto(ruta)
+    cambio(manifiesto)
+    cuerpo = pickle.dumps(manifiesto) + pickle.dumps(objeto)
+    total = len(mm.MAGIA) + 8 + len(cuerpo)
+    ruta.write_bytes(mm.MAGIA + total.to_bytes(8, "big") + cuerpo)
 
 
 def test_el_manifiesto_lleva_procedencia_y_datos_y_ninguna_metrica(artefacto):
     """Los campos son exactamente los acordados: una métrica de más (un RMSE en minutos) sería una cifra derivada de
-    los datos en un archivo que acompaña al modelo."""
-    m = mm.leer_manifiesto(artefacto)
+    los datos dentro del modelo o en la copia que lo acompaña."""
+    dentro = mm.leer_manifiesto(artefacto)
+    copia = json.loads(mm.ruta_manifiesto(artefacto).read_text(encoding="utf-8"))
     assert mm.ruta_manifiesto(artefacto).name == "m.pkl.manifest.json"
-    assert set(m) == {"formato", "archivo", "procedencia", "datos"}
-    assert set(m["archivo"]) == {"nombre", "bytes", "sha256"} and m["archivo"]["bytes"] == artefacto.stat().st_size
-    assert set(m["procedencia"]) == {"commit", "ejecutado_utc", "python", "versiones"}
-    assert set(m["procedencia"]["versiones"]) == {"numpy", "pandas", "scikit-learn"}  # xgboost solo si se usó
-    assert set(m["datos"]) == {"filas", "timestamp_min", "timestamp_max", "filas_por_fuente"}
-    assert m["datos"]["filas"] == 30 and m["datos"]["filas_por_fuente"] == {"ors": 20, "tomtom": 10}
-    assert pd.Timestamp(m["datos"]["timestamp_max"]) == _datos(n=30)["timestamp"].max()
-    assert mm.verificar_artefacto(artefacto) == []
+    assert set(dentro) == {"formato", "procedencia", "datos"}
+    assert set(copia) == set(dentro) | {"archivo"} and {k: copia[k] for k in dentro} == dentro
+    assert set(copia["archivo"]) == {"nombre", "bytes", "sha256"}
+    assert copia["archivo"]["bytes"] == artefacto.stat().st_size
+    assert set(dentro["procedencia"]) == {"commit", "ejecutado_utc", "python", "versiones"}
+    assert set(dentro["procedencia"]["versiones"]) == {"numpy", "pandas", "scikit-learn"}  # xgboost solo si se usó
+    assert set(dentro["datos"]) == {"filas", "timestamp_min", "timestamp_max", "filas_por_fuente"}
+    assert dentro["datos"]["filas"] == 30 and dentro["datos"]["filas_por_fuente"] == {"ors": 20, "tomtom": 10}
+    assert pd.Timestamp(dentro["datos"]["timestamp_max"]) == _datos(n=30)["timestamp"].max()
+    assert mm.verificar_artefacto(artefacto) == [] == mm.anotar(artefacto)
+    assert mm.cargar_artefacto(artefacto) == b"contenido del modelo"
 
 
 def test_sin_artefacto_no_es_lo_mismo_que_artefacto_roto(tmp_path, artefacto):
-    """«Nunca se entrenó» y «hay algo y está mal» se distinguen: un manifiesto huérfano cuenta como artefacto roto."""
+    """«Nunca se entrenó» y «hay algo y está mal» se distinguen: una copia huérfana cuenta como artefacto roto."""
     assert not mm.existe_artefacto(tmp_path / "nada.pkl")
     assert "no hay artefacto" in mm.verificar_artefacto(tmp_path / "nada.pkl")[0]
     artefacto.unlink()
@@ -96,20 +108,73 @@ def test_sin_artefacto_no_es_lo_mismo_que_artefacto_roto(tmp_path, artefacto):
 @pytest.mark.parametrize(
     "estropear, esperado",
     [
-        (lambda r: r.write_bytes(b"contenido del MODELO"), "sha256"),  # mismo tamaño: solo lo ve el hash
+        (lambda r: r.write_bytes(r.read_bytes()[:-5]), "incompleto"),
+        (lambda r: r.write_bytes(r.read_bytes()[:14]), "incompleto"),
+        (lambda r: r.write_bytes(r.read_bytes()[:4]), "manifiesto dentro"),
+        (lambda r: r.write_bytes(pickle.dumps({"model": None})), "manifiesto dentro"),
+        (lambda r: r.write_bytes(mm.MAGIA + (30).to_bytes(8, "big") + b"x" * 11), "no se pudo leer"),
         (lambda r: _retocar(r, lambda m: m.update(formato=99)), "formato"),
         (lambda r: _retocar(r, lambda m: m["procedencia"]["versiones"].update({"scikit-learn": "0.1"})), "0.1"),
         (lambda r: _retocar(r, lambda m: m.pop("datos")), "no se pudo leer"),
-        (lambda r: mm.ruta_manifiesto(r).write_text("{", encoding="utf-8"), "no se pudo leer"),
-        (lambda r: mm.ruta_manifiesto(r).unlink(), "no tiene manifiesto"),
     ],
-    ids=["contenido", "formato", "version-sklearn", "sin-datos", "json-roto", "sin-manifiesto"],
+    ids=[
+        "truncado",
+        "truncado-en-la-cabecera",
+        "truncado-en-la-marca",
+        "pickle-suelto",
+        "cabecera-rota",
+        "formato",
+        "version-sklearn",
+        "sin-datos",
+    ],
 )
 def test_cada_defecto_del_artefacto_se_nombra(artefacto, estropear, esperado):
-    """Cada forma de estar mal devuelve un problema que dice cuál es, para que la pantalla pueda contarlo."""
+    """Cada forma de estar mal devuelve un problema que dice cuál es, y nunca una excepción: un archivo a medias tiene
+    que acabar en un mensaje."""
     estropear(artefacto)
     problemas = mm.verificar_artefacto(artefacto)
     assert problemas and any(esperado in p for p in problemas), problemas
+
+
+@pytest.mark.parametrize(
+    "estropear, nota",
+    [
+        (lambda r: mm.ruta_manifiesto(r).unlink(), "copia_ausente"),
+        (lambda r: mm.ruta_manifiesto(r).write_text("{", encoding="utf-8"), "copia_rancia"),
+        (lambda r: r.write_bytes(r.read_bytes().replace(b"del modelo", b"del MODELO")), "copia_rancia"),
+    ],
+    ids=["ausente", "ilegible", "sha256"],
+)
+def test_una_copia_que_no_cuadra_es_una_nota_y_no_invalida_el_modelo(artefacto, estropear, nota):
+    """Manda el manifiesto de dentro: la copia de al lado es para personas. Su sha256, mejor esfuerzo, avisa."""
+    estropear(artefacto)
+    assert mm.verificar_artefacto(artefacto) == []
+    assert [codigo for codigo, _ in mm.anotar(artefacto)] == [nota]
+
+
+@pytest.mark.parametrize("cual", [1, 2], ids=["el-del-artefacto", "el-de-la-copia"])
+def test_un_corte_en_cualquiera_de_los_renombrados_deja_un_modelo_utilizable(artefacto, monkeypatch, cual):
+    """Regresión de QA: con el manifiesto renombrado antes que el `.pkl`, un corte entre los dos (en Windows basta otro
+    lector abierto) dejaba una pareja que no casaba y se perdían el modelo anterior y el nuevo."""
+    reemplazar, llamadas = os.replace, []
+
+    def cortar(origen, destino):
+        llamadas.append(destino)
+        if len(llamadas) == cual:
+            raise OSError("interrumpido")
+        reemplazar(origen, destino)
+
+    monkeypatch.setattr(mm.os, "replace", cortar)
+    try:
+        _escribir(artefacto, b"modelo nuevo", n=40)
+    except OSError:
+        pass
+    assert len(llamadas) == cual
+    assert mm.verificar_artefacto(artefacto) == []
+    esperado = (b"contenido del modelo", 30) if cual == 1 else (b"modelo nuevo", 40)
+    assert (mm.cargar_artefacto(artefacto), mm.leer_manifiesto(artefacto)["datos"]["filas"]) == esperado
+    assert [c for c, _ in mm.anotar(artefacto)] == ([] if cual == 1 else ["copia_rancia"])
+    assert not list(artefacto.parent.glob("*.tmp"))
 
 
 # ---------------------------------------------------------------------------
@@ -141,17 +206,20 @@ def _base(tmp_path, n=120):
 
 
 def _comprobar(ruta_pkl):
-    assert mm.verificar_artefacto(ruta_pkl) == []
+    assert mm.verificar_artefacto(ruta_pkl) == [] == mm.anotar(ruta_pkl)
     datos = mm.leer_manifiesto(ruta_pkl)["datos"]
     assert datos["filas"] == 120 and datos["filas_por_fuente"] == {"ors": 80, "tomtom": 40}
 
 
 def test_train_ensemble_models_escribe_el_manifiesto(tmp_path, monkeypatch):
-    """El entrenador del ensemble deja junto a cada `.pkl` un manifiesto que lo verifica y describe sus filas."""
+    """El entrenador del ensemble deja cada `.pkl` con un manifiesto que describe sus filas, y la API lo sigue
+    pudiendo cargar."""
     _base(tmp_path)
     monkeypatch.setattr(train_ensemble_models, "ROOT_DIR", tmp_path)
     train_ensemble_models.train_all_routes()
     _comprobar(tmp_path / "models" / "Msida_Gzira_ensemble.pkl")
+    cargado = train_ensemble_models.EnsemblePredictor("Msida_Gzira", tmp_path / "models")
+    assert cargado.load()["status"] == "loaded" and cargado.is_trained
 
 
 def test_train_models_escribe_el_manifiesto(tmp_path, monkeypatch):
@@ -159,7 +227,33 @@ def test_train_models_escribe_el_manifiesto(tmp_path, monkeypatch):
     monkeypatch.setattr(train_models, "DB_PATH", _base(tmp_path))
     monkeypatch.setattr(train_models, "MODELS_DIR", tmp_path / "trained")
     assert train_models.main() == 0
-    _comprobar(tmp_path / "trained" / "Msida_Gzira_model.pkl")
+    ruta = tmp_path / "trained" / "Msida_Gzira_model.pkl"
+    _comprobar(ruta)
+    assert TravelTimePredictor(ruta).load(ruta)
+
+
+@pytest.mark.parametrize("familia", ["ensemble", "simple"])
+def test_los_entrenadores_no_escriben_encima_del_modelo_anterior(tmp_path, monkeypatch, familia):
+    """Abrían el `.pkl` vivo y volcaban encima: un corte a medias dejaba el único modelo truncado."""
+    if familia == "ensemble":
+        predictor = train_ensemble_models.EnsemblePredictor("Msida_Gzira", tmp_path)
+        ruta = tmp_path / "Msida_Gzira_ensemble.pkl"
+        guardar = predictor.save
+    else:
+        ruta = tmp_path / "m.pkl"
+        predictor = TravelTimePredictor(ruta)
+        predictor.is_trained = True
+        guardar = lambda: predictor.save(ruta)  # noqa: E731
+    ruta.write_bytes(b"el modelo de antes")
+
+    def a_medias(objeto, archivo, *_):
+        archivo.write(b"trozo")
+        raise OSError("disco lleno")
+
+    monkeypatch.setattr(mm.pickle, "dump", a_medias)
+    resultado = guardar()
+    assert resultado is False or "error" in resultado
+    assert ruta.read_bytes() == b"el modelo de antes" and list(tmp_path.glob("*.tmp")) == []
 
 
 # ---------------------------------------------------------------------------
@@ -171,13 +265,20 @@ def _git(*args):
     return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
 
 
+def _es_de_modelo(nombre: str) -> bool:
+    """El modelo, la copia de su manifiesto y los temporales de ambos: todo lo que lleva `.pkl` como extensión."""
+    return re.search(r"\.pkl(\.|$)", nombre) is not None
+
+
 @pytest.mark.skipif(not (ROOT / ".git").exists(), reason="sin repositorio git")
 def test_ningun_modelo_ni_su_manifiesto_esta_versionado():
     """El repositorio es público y un modelo entrenado sobre las mediciones es un derivado que no se puede publicar."""
     versionados = _git("ls-files").stdout.splitlines()
     assert versionados
-    prohibidos = [f for f in versionados if f.endswith((".pkl", ".pkl" + mm.SUFIJO))]
-    assert prohibidos == []
+    assert [f for f in versionados if _es_de_modelo(f)] == []
+    # el filtro tiene que ver las cuatro formas: con solo mirar la terminación, un temporal versionado pasaba
+    for sufijo in ("", mm.SUFIJO, ".0a1b.tmp", mm.SUFIJO + ".0a1b.tmp"):
+        assert _es_de_modelo("models/m.pkl" + sufijo), sufijo
 
 
 @pytest.mark.skipif(not (ROOT / ".git").exists(), reason="sin repositorio git")
@@ -356,6 +457,24 @@ def test_la_clasificacion_de_disco_no_dice_que_el_test_es_el_20_por_ciento(panta
     assert "las posteriores" in _infos(at)
 
 
+def _textos_de_particion(at):
+    particiones = [i.value for i in at.info if "Partición cronológica" in i.value]
+    return particiones, [c.value for c in at.caption if "Hay dos AUC" in c.value]
+
+
+@pytest.mark.parametrize("primera, segunda", [("clf", "reg"), ("reg", "clf")])
+def test_entrenar_la_otra_seccion_no_cambia_el_texto_de_la_primera(pantalla, primera, segunda):
+    """Regresión de revisión visual: al entrenar una sección, el aviso de partición de la otra pasaba de «las más
+    recientes» a «las posteriores», con las mismas cifras, y parecía otra partición. Tampoco cambia en otra sesión."""
+    at = _abrir()
+    at.button(key=f"pm_btn_{primera}").click().run()
+    antes, auc_antes = _textos_de_particion(at)
+    at.button(key=f"pm_btn_{segunda}").click().run()
+    for despues, auc_despues in (_textos_de_particion(at), _textos_de_particion(_abrir())):
+        assert len(antes) == 1 and antes[0] in despues
+        assert auc_antes == (auc_despues if primera == "clf" else [])
+
+
 def test_el_boton_reentrena_y_rehace_el_artefacto(pantalla):
     """Cargar de disco no impide rehacerlo: el botón entrena con los datos de hoy y sustituye el manifiesto."""
     datos, ajustes = pantalla
@@ -378,24 +497,146 @@ def test_si_no_hay_filas_posteriores_suficientes_la_pantalla_lo_dice_y_ofrece_re
     assert "pm_retrain_reg" in {b.key for b in at.button}
 
 
-def test_un_artefacto_alterado_no_se_usa_y_se_dice(pantalla):
-    """Un archivo que no cuadra con su manifiesto no se deserializa, y el fallo no pasa por «no hay modelo»."""
+def test_un_artefacto_truncado_no_se_usa_y_se_dice(pantalla):
+    """Un archivo a medias no se deserializa, y el fallo no pasa por «no hay modelo»."""
     _, ajustes = pantalla
     _guardar("reg", _ingenieria(240))
-    pm._ruta_artefacto("reg").write_bytes(b"otra cosa")
+    ruta = pm._ruta_artefacto("reg")
+    ruta.write_bytes(ruta.read_bytes()[:-100])
     ajustes.clear()
     at = _abrir()
-    assert any("no se usa" in e.value and "sha256" in e.value for e in at.error)
+    assert any("no se usa" in e.value and "incompleto" in e.value for e in at.error)
     assert ajustes == [] and "pm_btn_reg" in {b.key for b in at.button}
 
 
-def test_un_artefacto_integro_sin_la_estructura_esperada_no_tumba_la_pantalla(pantalla):
-    """El sha256 puede cuadrar y el contenido ser de otra versión del código: se dice en vez de reventar."""
+def test_un_modelo_que_no_deserializa_acaba_en_mensaje(pantalla):
+    """La longitud puede cuadrar y el pickle del modelo estar dañado: se dice en vez de lanzar."""
     ruta = pm._ruta_artefacto("reg")
-    ruta.write_bytes(pickle.dumps({"model": None}))
-    mm.escribir_manifiesto(ruta, mm.resumen_datos(_datos()), esquema=pm._esquema("reg"))
+    _guardar("reg", _ingenieria(240))
+    datos = ruta.read_bytes()
+    ruta.write_bytes(datos[:-100] + bytes(100))
     at = _abrir()
-    assert any("estructura esperada" in e.value for e in at.error)
+    assert any("no se pudo deserializar" in e.value for e in at.error)
+
+
+def _rotulos_nombrados(texto):
+    """Los botones que un mensaje manda pulsar: van en negrita y empiezan por el icono del botón."""
+    return re.findall(r"\*\*([▶↻][^*]*)\*\*", texto)
+
+
+def _estropear(motivo, monkeypatch):
+    ruta = pm._ruta_artefacto("reg")
+    if motivo == "esquema":
+        monkeypatch.setattr(pm, "DATE_CUTOFF", "2026-01-01")
+    elif motivo == "version":
+        _retocar(ruta, lambda m: m["procedencia"]["versiones"].update({"scikit-learn": "0.1"}))
+    elif motivo == "incompleto":
+        ruta.write_bytes(ruta.read_bytes()[:-100])
+    elif motivo == "ilegible":
+        ruta.write_bytes(ruta.read_bytes()[:-100] + bytes(100))
+    elif motivo == "sin-manifiesto":
+        ruta.write_bytes(b"cualquier cosa")
+    else:
+        _guardar_objeto("reg", {"model": None})
+
+
+MOTIVOS = ["esquema", "version", "incompleto", "ilegible", "sin-manifiesto", "estructura"]
+
+
+@pytest.mark.parametrize("motivo", MOTIVOS)
+def test_un_rechazo_dice_que_boton_pulsar_y_ese_boton_existe(pantalla, monkeypatch, motivo):
+    """El rechazo explicaba el porqué y se quedaba ahí. Ahora dice la acción y su consecuencia, y el rótulo que nombra
+    tiene que ser el de un botón que esté en pantalla: es lo primero que se desincroniza al retocar uno."""
+    _guardar("reg", _ingenieria(240))
+    _estropear(motivo, monkeypatch)
+    at = _abrir()
+    (error,) = [e.value for e in at.error if "no se usa" in e.value]
+    nombrados = _rotulos_nombrados(error)
+    assert nombrados and set(nombrados) <= {b.label for b in at.button}, (nombrados, [b.label for b in at.button])
+    assert "**sustituye** el artefacto guardado" in error
+
+
+def test_un_rechazo_con_la_seccion_ya_pedida_no_manda_pulsar_nada(pantalla):
+    """Tras «Entrenar los cuatro» no queda botón de entrenar: se entrena solo, y el mensaje tiene que decir eso."""
+    _, ajustes = pantalla
+    _guardar("reg", _ingenieria(240))
+    ruta = pm._ruta_artefacto("reg")
+    ruta.write_bytes(ruta.read_bytes()[:-100])
+    ajustes.clear()
+    at = _abrir()
+    at.button(key="pm_btn_all").click().run()
+    (error,) = [e.value for e in at.error if "no se usa" in e.value]
+    assert set(_rotulos_nombrados(error)) <= {b.label for b in at.button}
+    assert "se entrena de nuevo ahora" in error and "_fit_regression" in ajustes
+    assert mm.verificar_artefacto(ruta, pm._esquema("reg")) == []
+
+
+def test_sin_la_copia_legible_el_modelo_se_usa_y_se_anota(pantalla):
+    """La copia de al lado es para personas: borrarla no cuesta reentrenar."""
+    _, ajustes = pantalla
+    _guardar("reg", _ingenieria(240))
+    mm.ruta_manifiesto(pm._ruta_artefacto("reg")).unlink()
+    ajustes.clear()
+    at = _abrir()
+    assert not at.error and ajustes == [] and "cargado de disco" in _infos(at)
+    assert any("falta la copia legible" in c.value for c in at.caption)
+
+
+def _guardar_objeto(clave, objeto):
+    mm.guardar_artefacto(pm._ruta_artefacto(clave), objeto, mm.resumen_datos(_datos()), esquema=pm._esquema(clave))
+
+
+@pytest.mark.parametrize(
+    "cambio, motivo",
+    [
+        (lambda a: {"model": None}, "falta"),
+        (lambda a: a | {"model": a["logit"]}, "`model` es LogisticRegression"),
+        (lambda a: a | {"model": RandomForestClassifier()}, "sin ajustar"),
+        (lambda a: a | {"importances": []}, "`importances` es list"),
+        (lambda a: None, "se esperaba un diccionario"),
+    ],
+    ids=["sin-claves", "otro-estimador", "sin-ajustar", "otro-tipo", "no-dict"],
+)
+def test_un_artefacto_sin_la_forma_esperada_se_rechaza_con_mensaje(pantalla, cambio, motivo):
+    """Regresión de QA: mismas claves y variables con otro estimador pasaban la verificación y reventaban en
+    `estimators_[0]`, fuera de toda guarda (`AttributeError`)."""
+    _guardar_objeto("clf", cambio(pm._fit_classification(_ingenieria(240))["artefacto"]))
+    at = _abrir()
+    assert any("estructura esperada" in e.value and motivo in e.value for e in at.error)
+    assert {"pm_btn_clf", "pm_btn_cluster"} <= {b.key for b in at.button}
+
+
+def _otros_estimadores(cambio):
+    original = pm._estimadores
+    return lambda clave: cambio(original(clave))
+
+
+@pytest.mark.parametrize(
+    "atributo, valor",
+    [
+        ("DATE_CUTOFF", "2026-01-01"),
+        ("_engineer_features", lambda df: df),
+        ("_objetivo", lambda clave, d: d),
+        ("_estimadores", _otros_estimadores(lambda e: e | {"model": e["model"].set_params(random_state=1)})),
+        ("_estimadores", _otros_estimadores(lambda e: e | {"model": e["scaler"]})),
+    ],
+    ids=["fecha-de-corte", "preparacion", "objetivo", "hiperparametro", "clase-del-estimador"],
+)
+@pytest.mark.parametrize("clave", ["clf", "reg"])
+def test_la_huella_cambia_con_todo_lo_que_invalida_un_modelo(clave, atributo, valor, monkeypatch):
+    """Regresión de QA: la huella solo miraba las variables, así que un código con otro estimador, objetivo o
+    preparación daba por bueno el modelo del volumen."""
+    antes = pm._esquema(clave)
+    monkeypatch.setattr(pm, atributo, valor)
+    assert pm._esquema(clave) != antes
+
+
+@pytest.mark.parametrize("libreria", [np, pd], ids=["numpy", "pandas"])
+def test_otra_version_de_numpy_o_pandas_cambia_la_huella(libreria, monkeypatch):
+    """Solo se comparaba scikit-learn, y un pickle de estas dos también depende de su versión."""
+    antes = pm._esquema("reg")
+    monkeypatch.setattr(libreria, "__version__", "0.0.1")
+    assert pm._esquema("reg") != antes
 
 
 def test_si_no_se_puede_guardar_se_avisa_y_el_resultado_se_ve(pantalla, monkeypatch, tmp_path):
@@ -440,8 +681,7 @@ def test_analyst_muestra_la_procedencia_del_modelo_verificado(tmp_path, monkeypa
     """Un modelo íntegro se cuenta como entrenado y dice de cuándo es, con qué datos y cuántas filas por fuente."""
     (tmp_path / "models").mkdir()
     ruta = tmp_path / "models" / "Msida_Gzira_ensemble.pkl"
-    ruta.write_bytes(b"x")
-    mm.escribir_manifiesto(ruta, mm.resumen_datos(_datos(n=30, filas_sin_clima=())))
+    _escribir(ruta)
     at = _analyst(tmp_path, monkeypatch)
     texto = " ".join(m.value for m in at.markdown)
     assert "on 30 rows from 2026-09-01 to 2026-09-02 (ors: 20, tomtom: 10)" in texto
@@ -450,13 +690,14 @@ def test_analyst_muestra_la_procedencia_del_modelo_verificado(tmp_path, monkeypa
 
 @pytest.mark.parametrize("huerfano", [False, True], ids=["sin-manifiesto", "sin-pkl"])
 def test_analyst_dice_por_que_no_usa_un_modelo(tmp_path, monkeypatch, huerfano):
-    """Un `.pkl` sin manifiesto (o un manifiesto sin su `.pkl`) se nombra como fallo, no como «no hay modelos»."""
+    """Un `.pkl` sin manifiesto (o una copia sin su `.pkl`) se nombra como fallo, no como «no hay modelos»."""
     (tmp_path / "models").mkdir()
     ruta = tmp_path / "models" / "Msida_Gzira_ensemble.pkl"
-    ruta.write_bytes(b"x")
     if huerfano:
-        mm.escribir_manifiesto(ruta, mm.resumen_datos(_datos(n=30, filas_sin_clima=())))
+        _escribir(ruta)
         ruta.unlink()
+    else:
+        ruta.write_bytes(b"x")
     at = _analyst(tmp_path, monkeypatch)
     assert any("failed verification" in e.value and ruta.name in e.value for e in at.error)
     assert not any("No saved ensemble models" in i.value for i in at.info)
@@ -472,14 +713,12 @@ def test_un_artefacto_de_otro_esquema_se_rechaza(tmp_path):
     """Regresión de revisión: el sha256 y la versión de scikit-learn cuadran aunque el código ya use otras variables.
     Sin esquema en el manifiesto (los escritos antes) tampoco vale, y quien no pide esquema (el ensemble) no cambia."""
     ruta = tmp_path / "m.pkl"
-    ruta.write_bytes(b"x")
-    datos = mm.resumen_datos(_datos(n=30, filas_sin_clima=()))
     uno, otro = mm.huella_esquema({"numericas": ["a"]}), mm.huella_esquema({"numericas": ["a", "b"]})
     assert uno != otro
-    mm.escribir_manifiesto(ruta, datos, esquema=uno)
+    _escribir(ruta, esquema=uno)
     assert mm.verificar_artefacto(ruta, uno) == [] == mm.verificar_artefacto(ruta)
     assert "esquema" in mm.verificar_artefacto(ruta, otro)[0]
-    mm.escribir_manifiesto(ruta, datos)
+    _escribir(ruta)
     assert "esquema" in mm.verificar_artefacto(ruta, uno)[0]
 
 
@@ -505,11 +744,13 @@ def test_un_fallo_al_preparar_la_entrada_degrada_a_un_mensaje(pantalla, monkeypa
 
     monkeypatch.setattr(pm, "_matriz_del_modelo", falla)
     at = _abrir()
-    assert any("no se pudo evaluar" in e.value and "columnas que no casan" in e.value for e in at.error)
+    (error,) = [e.value for e in at.error if "no se pudo evaluar" in e.value]
+    assert "columnas que no casan" in error and "sustituye" in error
+    assert _rotulos_nombrados(error) and set(_rotulos_nombrados(error)) <= {b.label for b in at.button}
     assert {"pm_retrain_reg", "pm_btn_temporal", "pm_btn_cluster"} <= {b.key for b in at.button}
 
 
-@pytest.mark.parametrize("donde", ["al serializar", "al escribir el manifiesto"])
+@pytest.mark.parametrize("donde", ["al serializar", "al renombrar"])
 def test_una_interrupcion_al_guardar_no_destruye_el_modelo_vivo(monkeypatch, donde):
     """Regresión de revisión: se escribían cientos de MB encima del artefacto, así que un disco lleno o un
     `docker compose stop` dejaban uno truncado en lugar del válido. Tampoco quedan temporales."""
@@ -518,19 +759,18 @@ def test_una_interrupcion_al_guardar_no_destruye_el_modelo_vivo(monkeypatch, don
     ruta = pm._ruta_artefacto("reg")
     antes = ruta.read_bytes(), mm.ruta_manifiesto(ruta).read_bytes()
 
-    def a_medias(objeto, archivo):
+    def a_medias(objeto, archivo, *_):
         archivo.write(b"trozo")
         raise OSError("disco lleno")
 
-    def manifiesto_a_medias(self, texto, **_):
-        self.write_bytes(texto.encode("utf-8")[:20])
-        raise OSError("disco lleno")
+    def bloqueado(origen, destino):
+        raise PermissionError("otro proceso tiene el archivo abierto")
 
     with monkeypatch.context() as m:
         if donde == "al serializar":
-            m.setattr(pm.pickle, "dump", a_medias)
+            m.setattr(mm.pickle, "dump", a_medias)
         else:
-            m.setattr(Path, "write_text", manifiesto_a_medias)
+            m.setattr(mm.os, "replace", bloqueado)
         assert pm._guardar_modelo("reg", res) is None
 
     assert (ruta.read_bytes(), mm.ruta_manifiesto(ruta).read_bytes()) == antes
@@ -538,18 +778,16 @@ def test_una_interrupcion_al_guardar_no_destruye_el_modelo_vivo(monkeypatch, don
     assert sorted(p.name for p in ruta.parent.iterdir()) == [ruta.name, mm.ruta_manifiesto(ruta).name]
 
 
-def test_escribir_manifiesto_interrumpido_conserva_el_anterior(artefacto, monkeypatch):
-    """El mismo fallo en el manifiesto: truncado, el modelo que acompaña dejaba de poder cargarse."""
-    antes = mm.ruta_manifiesto(artefacto).read_bytes()
+def test_si_falla_la_copia_legible_el_modelo_cuenta_como_guardado(monkeypatch):
+    """El artefacto ya está en su sitio y vale por sí solo: decir «no se pudo guardar» sería falso."""
+    res = pm._fit_regression(_ingenieria(240))
 
-    def falla(origen, destino):
-        raise OSError("interrumpido")
+    def falla(*_, **__):
+        raise OSError("disco lleno")
 
-    monkeypatch.setattr(mm.os, "replace", falla)
-    with pytest.raises(OSError):
-        mm.escribir_manifiesto(artefacto, mm.resumen_datos(_datos()))
-    assert mm.ruta_manifiesto(artefacto).read_bytes() == antes
-    assert len(list(artefacto.parent.glob("*.tmp"))) == 0
+    monkeypatch.setattr(Path, "write_text", falla)
+    assert pm._guardar_modelo("reg", res)
+    assert mm.verificar_artefacto(pm._ruta_artefacto("reg"), pm._esquema("reg")) == []
 
 
 @pytest.mark.parametrize("sucio, esperado", [(None, "abc1234?"), ("", "abc1234"), (" M x", "abc1234+")])
@@ -680,8 +918,7 @@ def test_los_rotulos_no_se_recortan_a_1024_px(pantalla):
 def _ensemble(tmp_path, huerfano=False):
     (tmp_path / "models").mkdir()
     ruta = tmp_path / "models" / "Msida_Gzira_ensemble.pkl"
-    ruta.write_bytes(b"x")
-    mm.escribir_manifiesto(ruta, mm.resumen_datos(_datos(n=30, filas_sin_clima=())))
+    _escribir(ruta)
     if huerfano:
         ruta.unlink()
     return ruta
@@ -696,20 +933,24 @@ def test_analyst_no_rehashea_los_modelos_en_cada_rerun(tmp_path, monkeypatch):
     at.run()
     at.run()
     assert len(hashes) == 1 and _estado(at) == "✅ Trained"
-    ruta.write_bytes(b"y")
+    ruta.write_bytes(ruta.read_bytes()[:-1])
     os.utime(ruta, ns=(1, 1))
     at.run()
-    assert len(hashes) == 2 and _estado(at) == "⚠️ Failed verification"
+    assert _estado(at) == "⚠️ Failed verification"
+    _escribir(ruta)
+    at.run()
+    at.run()
+    assert len(hashes) == 3 and _estado(at) == "✅ Trained"  # 2 de los dos guardados y 1 de cada verificación
 
 
 @pytest.mark.parametrize(
     "estropear, esperado",
     [
-        (lambda r: mm.ruta_manifiesto(r).unlink(), "it has no manifest"),
+        (lambda r: r.write_bytes(b"y"), "it has no embedded manifest"),
         (lambda r: r.unlink(), "the model file itself is missing"),
-        (lambda r: r.write_bytes(b"y"), "does not match the sha256"),
+        (lambda r: r.write_bytes(r.read_bytes()[:-1]), "truncated"),
     ],
-    ids=["sin-manifiesto", "sin-pkl", "contenido"],
+    ids=["sin-manifiesto", "sin-pkl", "truncado"],
 )
 def test_analyst_dice_el_fallo_en_un_solo_idioma_y_nombra_el_archivo_una_vez(
     tmp_path, monkeypatch, estropear, esperado
@@ -724,9 +965,17 @@ def test_analyst_dice_el_fallo_en_un_solo_idioma_y_nombra_el_archivo_una_vez(
     assert not any(palabra in errores[0] for palabra in ("manifiesto", "archivo", "contenido"))
 
 
+def test_analyst_usa_un_modelo_sin_copia_legible_y_lo_anota(tmp_path, monkeypatch):
+    """La misma regla que en Modelado Predictivo: la copia es informativa."""
+    mm.ruta_manifiesto(_ensemble(tmp_path)).unlink()
+    at = _analyst(tmp_path, monkeypatch)
+    assert not at.error and _estado(at) == "✅ Trained"
+    assert any("human-readable manifest next to it is missing" in c.value for c in at.caption)
+
+
 def test_cada_problema_y_cada_commit_desconocido_tienen_frase_en_ingles():
     """Un código nuevo sin traducir rompería la pestaña justo cuando algo va mal."""
-    assert set(ad._PROBLEMS) == set(mm.PROBLEMAS)
+    assert set(ad._PROBLEMS) == set(mm.PROBLEMAS) and set(ad._NOTES) == set(mm.NOTAS)
     for codigo, frase in mm.PROBLEMAS.items():
         valores = dict.fromkeys(("error", "formato", "esperado", "escrita", "actual"), "v")
         assert ad._PROBLEMS[codigo].format(**valores) and frase.format(**valores)

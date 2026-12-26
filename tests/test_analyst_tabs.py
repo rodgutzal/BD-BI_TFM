@@ -22,7 +22,7 @@ import streamlit as st  # noqa: E402
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
 from src.database import RouteDatabase  # noqa: E402
-from src.model_manifest import escribir_manifiesto, resumen_datos  # noqa: E402
+from src.model_manifest import guardar_artefacto, resumen_datos  # noqa: E402
 from streamlit_app.dashboards import analyst_dashboard as ad  # noqa: E402
 
 AHORA = datetime.now(timezone.utc)
@@ -292,9 +292,8 @@ def test_la_pestana_de_modelos_marca_las_rutas_con_modelo_entrenado(entorno):
     """La pestaña de modelos marca como entrenadas las rutas que tienen su archivo de modelo y como no entrenadas las demás."""
     _, tmp = entorno
     (tmp / "models").mkdir()
-    (tmp / "models" / "Msida_Gzira_ensemble.pkl").write_bytes(b"x")
     datos = resumen_datos(pd.DataFrame([_fila(i) for i in range(3)]))
-    escribir_manifiesto(tmp / "models" / "Msida_Gzira_ensemble.pkl", datos)
+    guardar_artefacto(tmp / "models" / "Msida_Gzira_ensemble.pkl", {"x": 1}, datos)
     at = _abrir()
     assert not at.exception
     tabla = [d.value for d in at.dataframe if "Model Status" in d.value.columns][0].set_index("Route")

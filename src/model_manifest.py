@@ -1,17 +1,27 @@
-"""Manifiesto de los artefactos de modelo que se guardan en disco (`*.pkl`), escrito junto a cada uno.
+"""Artefactos de modelo que se guardan en disco (`*.pkl`), con su manifiesto de procedencia DENTRO del propio archivo.
 
 Un `.pkl` suelto no dice con qué datos, cuándo ni con qué versiones se hizo, y se cargaba a ciegas. El manifiesto
 guarda **procedencia, no resultados**: ni AUC ni RMSE ni MAE, porque un modelo entrenado sobre `route_measurements`
 es un derivado de datos cuya licencia no deja publicarlo ni publicar lo que se despeje de él (docs/DATOS_Y_LICENCIAS.md).
-Por eso el artefacto y su manifiesto van a rutas ignoradas por git.
+Por eso el artefacto y su copia del manifiesto van a rutas ignoradas por git.
 
-La verificación detecta archivos cambiados, a medias o escritos con otra versión de scikit-learn. **No es una firma**:
-quien pueda escribir el `.pkl` puede escribir también el manifiesto, así que solo sirve para artefactos propios.
+Disposición del archivo: `MAGIA`, 8 bytes con la longitud total, un pickle con el manifiesto y otro con el modelo.
+Van en un solo archivo para que guardar sea **un** `os.replace`: con dos (modelo y manifiesto) un corte entre ambos
+renombrados dejaba una pareja que no casaba y se perdían el modelo anterior y el nuevo. Son dos pickles seguidos y no
+uno para poder comprobar versiones y esquema ANTES de deserializar el modelo. La longitud delata un archivo truncado
+sin tener que cargarlo.
+
+Al lado se escribe `x.pkl.manifest.json`, una **copia legible para personas**. Es informativa: si falta o está rancia
+el artefacto se usa igual, con una nota. Un archivo no puede contener su propio sha256, así que ese hash solo está en
+la copia y es una comprobación de mejor esfuerzo. **No es una firma**: quien pueda escribir el `.pkl` puede escribir
+lo que quiera dentro, así que solo sirve para artefactos propios.
 """
 
 import hashlib
 import json
+import logging
 import os
+import pickle
 import platform
 import subprocess
 import uuid
@@ -26,7 +36,12 @@ import sklearn
 
 from src.ml.inputs_bundle import file_hash
 
-FORMATO = 1
+logger = logging.getLogger(__name__)
+
+# 2: el manifiesto pasa a ir dentro del artefacto (el 1 lo llevaba solo al lado).
+FORMATO = 2
+MAGIA = b"TFM-MODELO\n"
+_BYTES_LONGITUD = 8
 SUFIJO = ".manifest.json"
 FUENTE_DESCONOCIDA = "desconocida"
 _RAIZ = Path(__file__).resolve().parent.parent
@@ -37,17 +52,25 @@ COMMIT_SIN_ARGUMENTO = "desconocido: imagen construida sin el argumento GIT_COMM
 COMMIT_SIN_GIT = "desconocido: sin repositorio git ni commit en la imagen"
 COMMIT_GIT_FALLO = "desconocido: git no respondió"
 # Qué puede estar mal, por código: cada pantalla lo cuenta en su idioma. Ninguna frase repite el nombre del archivo,
-# que ya lo pone quien la muestra.
+# que ya lo pone quien la muestra. Con cualquiera de estos el modelo no se usa.
 PROBLEMAS = {
     "sin_artefacto": "no hay artefacto en disco",
-    "sin_manifiesto": "no tiene manifiesto: no se sabe con qué datos ni con qué versiones se hizo",
-    "manifiesto_ilegible": "no se pudo leer el manifiesto ({error})",
+    "sin_manifiesto": "no lleva el manifiesto dentro (lo guardó una versión anterior del código o el archivo está "
+    "dañado): no se sabe con qué datos ni con qué versiones se hizo",
+    "incompleto": "el archivo está incompleto o tiene bytes de más",
+    "manifiesto_ilegible": "no se pudo leer el manifiesto que lleva dentro ({error})",
     "formato": "formato de manifiesto {formato} desconocido (se esperaba {esperado})",
-    "sin_modelo": "está su manifiesto, pero falta el archivo del modelo que describe",
+    "sin_modelo": "está la copia de su manifiesto, pero falta el archivo del modelo",
     "ilegible": "no se pudo leer el archivo del modelo ({error})",
-    "contenido": "el contenido no coincide con el sha256 del manifiesto",
     "version": "se escribió con scikit-learn {escrita} y aquí hay {actual}",
-    "esquema": "lo escribió una versión del código con otras variables de entrada (el esquema no coincide)",
+    "esquema": "lo escribió otra versión del código o de las librerías (el esquema no coincide: variables, "
+    "estimadores, objetivo, preparación o versiones de numpy y pandas)",
+}
+# Lo que se avisa sin dejar de usar el modelo: solo afecta a la copia legible de al lado.
+NOTAS = {
+    "copia_ausente": "falta la copia legible del manifiesto que va al lado",
+    "copia_rancia": "la copia legible del manifiesto no corresponde a este archivo (está rancia, o el archivo cambió "
+    "después de guardarlo)",
 }
 
 
@@ -126,16 +149,7 @@ def archivo_temporal(destino):
         temporal.unlink(missing_ok=True)
 
 
-def escribir_manifiesto(
-    ruta, datos: Dict, usa_xgboost: bool = False, esquema: str | None = None, contenido=None
-) -> Dict:
-    """Escribe el manifiesto del artefacto `ruta` y lo devuelve. `datos` es la salida de `resumen_datos`.
-
-    `contenido` es el archivo del que salen tamaño y sha256 cuando el modelo aún está en un temporal: así el manifiesto
-    se escribe antes de tocar el modelo vivo y, si falla, el anterior sigue valiendo.
-    """
-    ruta = Path(ruta)
-    contenido = Path(contenido or ruta)
+def _manifiesto(datos: Dict, usa_xgboost: bool, esquema: str | None) -> Dict:
     versiones = {"numpy": np.__version__, "pandas": pd.__version__, "scikit-learn": sklearn.__version__}
     if usa_xgboost:
         import xgboost
@@ -143,7 +157,6 @@ def escribir_manifiesto(
         versiones["xgboost"] = xgboost.__version__
     manifiesto = {
         "formato": FORMATO,
-        "archivo": {"nombre": ruta.name, "bytes": contenido.stat().st_size, "sha256": file_hash(contenido)},
         "procedencia": {
             "commit": _commit(),
             "ejecutado_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -154,51 +167,115 @@ def escribir_manifiesto(
     }
     if esquema:
         manifiesto["esquema"] = esquema
-    destino = ruta_manifiesto(ruta)
-    with archivo_temporal(destino) as temporal:
-        temporal.write_text(json.dumps(manifiesto, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
-        os.replace(temporal, destino)
     return manifiesto
 
 
+def guardar_artefacto(
+    ruta, objeto, datos: Dict | None = None, usa_xgboost: bool = False, esquema: str | None = None
+) -> Dict | None:
+    """Guarda `objeto` en `ruta` de una vez (temporal y un solo `os.replace`) y devuelve el manifiesto que lleva dentro.
+
+    `datos` es la salida de `resumen_datos`. Sin él se escribe un pickle corriente, también de forma atómica, que las
+    pantallas darán por «sin manifiesto»: lo usan quienes llaman a `save()` sin decir con qué entrenaron. Si algo falla
+    antes del renombrado, el archivo anterior queda intacto.
+    """
+    ruta = Path(ruta)
+    manifiesto = None if datos is None else _manifiesto(datos, usa_xgboost, esquema)
+    with archivo_temporal(ruta) as temporal:
+        with open(temporal, "wb") as f:
+            if manifiesto is None:
+                pickle.dump(objeto, f)
+            else:
+                f.write(MAGIA + bytes(_BYTES_LONGITUD))
+                pickle.dump(manifiesto, f)
+                pickle.dump(objeto, f)
+                total = f.tell()
+                f.seek(len(MAGIA))
+                f.write(total.to_bytes(_BYTES_LONGITUD, "big"))
+        if manifiesto is not None:
+            archivo = {"nombre": ruta.name, "bytes": temporal.stat().st_size, "sha256": file_hash(temporal)}
+        os.replace(temporal, ruta)
+    if manifiesto is not None:
+        # El modelo ya está guardado y es válido por sí solo: que falle la copia no puede contarse como que no se guardó.
+        try:
+            _escribir_copia(ruta, {**manifiesto, "archivo": archivo})
+        except OSError as e:
+            logger.warning("No se pudo escribir la copia del manifiesto de %s: %s", ruta.name, e)
+    return manifiesto
+
+
+def _escribir_copia(ruta: Path, contenido: Dict) -> None:
+    destino = ruta_manifiesto(ruta)
+    with archivo_temporal(destino) as temporal:
+        temporal.write_text(json.dumps(contenido, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+        os.replace(temporal, destino)
+
+
 def leer_manifiesto(ruta) -> Dict:
-    return json.loads(ruta_manifiesto(ruta).read_text(encoding="utf-8"))
+    """El manifiesto que va dentro del artefacto (el que manda), sin deserializar el modelo."""
+    with open(ruta, "rb") as f:
+        if f.read(len(MAGIA)) != MAGIA:
+            raise ValueError("el archivo no lleva manifiesto dentro")
+        f.read(_BYTES_LONGITUD)
+        return pickle.load(f)
+
+
+def cargar_artefacto(ruta):
+    """El objeto guardado. Admite también un pickle corriente (los escritos antes del manifiesto embebido), porque la
+    API y `src/predictor.py` cargan sin verificar y no deben dejar de leerlos. Verificar es cosa de `diagnosticar`."""
+    with open(ruta, "rb") as f:
+        if f.read(len(MAGIA)) == MAGIA:
+            f.read(_BYTES_LONGITUD)
+            pickle.load(f)  # el manifiesto
+        else:
+            f.seek(0)
+        return pickle.load(f)
 
 
 def diagnosticar(ruta, esquema: str | None = None) -> list:
     """Problemas del artefacto `ruta` como (código de `PROBLEMAS`, datos); lista vacía = se puede cargar. Se comprueba
-    ANTES de deserializar. Con `esquema` se exige además que el manifiesto lleve ese mismo."""
+    ANTES de deserializar el modelo y solo con lo que va dentro del archivo. Con `esquema` se exige además ese mismo."""
     ruta = Path(ruta)
-    if not existe_artefacto(ruta):
-        return [("sin_artefacto", {})]
-    if not ruta_manifiesto(ruta).exists():
-        return [("sin_manifiesto", {})]
+    if not ruta.exists():
+        return [("sin_modelo" if existe_artefacto(ruta) else "sin_artefacto", {})]
     try:
-        m = leer_manifiesto(ruta)
+        with open(ruta, "rb") as f:
+            if f.read(len(MAGIA)) != MAGIA:
+                return [("sin_manifiesto", {})]
+            if int.from_bytes(f.read(_BYTES_LONGITUD), "big") != ruta.stat().st_size:
+                return [("incompleto", {})]
+            m = pickle.load(f)
         if m["formato"] != FORMATO:
             return [("formato", {"formato": repr(m["formato"]), "esperado": FORMATO})]
-        archivo, versiones, datos = m["archivo"], m["procedencia"]["versiones"], m["datos"]
-        sha, tamano, escrita = archivo["sha256"], archivo["bytes"], versiones["scikit-learn"]
+        datos, escrita = m["datos"], m["procedencia"]["versiones"]["scikit-learn"]
         # las claves que las pantallas van a mostrar: que falten se dice aquí y no con un KeyError al pintarlas
         m["procedencia"]["commit"], m["procedencia"]["ejecutado_utc"]
         datos["filas"], datos["timestamp_min"], datos["timestamp_max"], datos["filas_por_fuente"].items()
         guardado = m.get("esquema")
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+    except OSError as e:
+        return [("ilegible", {"error": f"{type(e).__name__}: {e}"})]
+    except Exception as e:  # deserializar un manifiesto dañado puede lanzar casi cualquier cosa
         return [("manifiesto_ilegible", {"error": f"{type(e).__name__}: {e}"})]
 
     problemas = []
-    try:
-        if not ruta.exists():
-            problemas.append(("sin_modelo", {}))
-        elif ruta.stat().st_size != tamano or file_hash(ruta) != sha:
-            problemas.append(("contenido", {}))
-    except OSError as e:
-        problemas.append(("ilegible", {"error": f"{type(e).__name__}: {e}"}))
     if escrita != sklearn.__version__:
         problemas.append(("version", {"escrita": escrita, "actual": sklearn.__version__}))
     if esquema and guardado != esquema:
         problemas.append(("esquema", {}))
     return problemas
+
+
+def anotar(ruta) -> list:
+    """Notas sobre la copia legible como (código de `NOTAS`, datos). No impiden usar el artefacto."""
+    ruta = Path(ruta)
+    if not ruta_manifiesto(ruta).exists():
+        return [("copia_ausente", {})]
+    try:
+        archivo = json.loads(ruta_manifiesto(ruta).read_text(encoding="utf-8"))["archivo"]
+        coincide = archivo["bytes"] == ruta.stat().st_size and archivo["sha256"] == file_hash(ruta)
+    except (OSError, ValueError, KeyError, TypeError):
+        coincide = False
+    return [] if coincide else [("copia_rancia", {})]
 
 
 def verificar_artefacto(ruta, esquema: str | None = None) -> list:

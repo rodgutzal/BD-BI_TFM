@@ -1,13 +1,14 @@
 """Travel time prediction model using historical data."""
 
 import logging
-import pickle
 from pathlib import Path
 from typing import Optional, Tuple
 
 import pandas as pd
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.preprocessing import StandardScaler
+
+from src.model_manifest import cargar_artefacto, guardar_artefacto
 
 logger = logging.getLogger(__name__)
 
@@ -203,23 +204,19 @@ class TravelTimePredictor:
 
         return importance_dict
 
-    def save(self, path: Path) -> bool:
-        """Guarda el modelo entrenado."""
+    def save(self, path: Path, datos: dict | None = None) -> bool:
+        """Guarda el modelo entrenado. `datos` (`resumen_datos`) va como manifiesto dentro del archivo."""
         if not self.is_trained:
             logger.warning("Model not trained, cannot save")
             return False
 
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            with open(path, "wb") as f:
-                pickle.dump(
-                    {
-                        "model": self.model,
-                        "scaler": self.scaler,
-                        "feature_names": self.feature_names,
-                    },
-                    f,
-                )
+            guardar_artefacto(
+                path,
+                {"model": self.model, "scaler": self.scaler, "feature_names": self.feature_names},
+                datos,
+            )
             logger.info(f"Model saved to {path}")
             return True
         except Exception as e:
@@ -233,8 +230,7 @@ class TravelTimePredictor:
             return False
 
         try:
-            with open(path, "rb") as f:
-                data = pickle.load(f)
+            data = cargar_artefacto(path)
             self.model = data["model"]
             self.scaler = data["scaler"]
             self.feature_names = data["feature_names"]

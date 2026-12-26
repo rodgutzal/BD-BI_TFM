@@ -46,14 +46,20 @@ _PROFILE_TTL = 300
 # Esta sección está en inglés: las frases de `model_manifest` (en español) se traducen por su código.
 _PROBLEMS = {
     "sin_artefacto": "there is nothing on disk",
-    "sin_manifiesto": "it has no manifest, so there is no record of the data or library versions behind it",
-    "manifiesto_ilegible": "its manifest cannot be read ({error})",
+    "sin_manifiesto": "it has no embedded manifest (written by an older version of the code, or damaged), so there is "
+    "no record of the data or library versions behind it",
+    "incompleto": "the file is truncated or has extra bytes",
+    "manifiesto_ilegible": "its embedded manifest cannot be read ({error})",
     "formato": "unknown manifest format {formato} (expected {esperado})",
-    "sin_modelo": "its manifest is there, but the model file itself is missing",
+    "sin_modelo": "the copy of its manifest is there, but the model file itself is missing",
     "ilegible": "the model file cannot be read ({error})",
-    "contenido": "its content does not match the sha256 recorded in the manifest",
     "version": "it was written with scikit-learn {escrita} and this environment has {actual}",
-    "esquema": "it was written by a version of the code with different input variables",
+    "esquema": "it was written by a different version of the code or libraries (schema mismatch)",
+}
+_NOTES = {
+    "copia_ausente": "the human-readable manifest next to it is missing",
+    "copia_rancia": "the human-readable manifest next to it does not match this file (stale, or the file changed after "
+    "it was saved)",
 }
 _UNKNOWN_COMMITS = {
     model_manifest.COMMIT_SIN_ARGUMENTO: "unknown: image built without the GIT_COMMIT argument",
@@ -64,10 +70,12 @@ _UNKNOWN_COMMITS = {
 
 @st.cache_data(show_spinner="Verifying saved models...", max_entries=200)
 def _check_saved_model(path: str, fingerprint: tuple):
-    """(problemas, manifiesto). `fingerprint` (fecha y tamaño de los dos archivos) es la clave: verificar es calcular el
-    sha256 de cientos de MB y st.tabs() ejecuta esta sección en cada rerun de cualquier pestaña."""
+    """(problemas, manifiesto, notas). `fingerprint` (fecha y tamaño de los dos archivos) es la clave: las notas calculan
+    el sha256 de cientos de MB y st.tabs() ejecuta esta sección en cada rerun de cualquier pestaña."""
     problems = model_manifest.diagnosticar(path)
-    return problems, None if problems else model_manifest.leer_manifiesto(path)
+    if problems:
+        return problems, None, []
+    return problems, model_manifest.leer_manifiesto(path), model_manifest.anotar(path)
 
 
 def _provenance_line(manifest: dict) -> str:
@@ -241,18 +249,21 @@ def render_model_performance():
         )
         verified = []
         for path in found:
-            problems, manifest = _check_saved_model(str(path), model_manifest.huella_archivos(path))
+            problems, manifest, notes = _check_saved_model(str(path), model_manifest.huella_archivos(path))
             if problems:
                 unverified.append(path)
                 reasons = "; ".join(_PROBLEMS[code].format(**values) for code, values in problems)
                 st.error(f"`{path.name}` failed verification and is not counted as trained: {reasons}.")
             else:
-                verified.append((path, manifest))
-        model_files = [path for path, _ in verified]
+                verified.append((path, manifest, notes))
+        model_files = [path for path, _, _ in verified]
         if verified:
             st.write(f"**Available Trained Models:** {len(verified)}")
-            for path, manifest in verified:
+            for path, manifest, notes in verified:
                 st.write(f"- {path.name}: {_provenance_line(manifest)}")
+                if notes:
+                    reasons = "; ".join(_NOTES[code].format(**values) for code, values in notes)
+                    st.caption(f"Note on `{path.name}`: {reasons}. The manifest inside the model file is what counts.")
         elif not unverified:
             st.info(f"No saved ensemble models yet. Run `{ENSEMBLE_TRAIN_SCRIPT}` to train and save them.")
         if unverified:

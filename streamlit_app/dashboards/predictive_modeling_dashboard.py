@@ -20,9 +20,8 @@ sobrestima la calidad con datos futuros.
 from __future__ import annotations
 
 import hashlib
+import inspect
 import io
-import os
-import pickle
 import sys
 import threading
 from pathlib import Path
@@ -50,6 +49,7 @@ from sklearn.metrics import (
 from sklearn.model_selection import GridSearchCV, TimeSeriesSplit
 from sklearn.preprocessing import StandardScaler
 from sklearn.tree import plot_tree
+from sklearn.utils.validation import check_is_fitted
 
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT_DIR))
@@ -190,8 +190,39 @@ def _ruta_artefacto(clave: str) -> Path:
     return Path(DIR_ARTEFACTOS) / ARTEFACTOS[clave]
 
 
+def _estimadores(clave: str) -> dict:
+    """Estimadores sin ajustar de cada artefacto. Los usan el entrenamiento, la huella y la comprobación del objeto
+    cargado, para que no puedan decir cosas distintas."""
+    if clave == "clf":
+        return {
+            "scaler": StandardScaler(),
+            "logit": LogisticRegression(max_iter=2000),
+            "model": RandomForestClassifier(n_estimators=300, random_state=42, n_jobs=-1),
+        }
+    return {
+        "scaler": StandardScaler(),
+        "lm": LinearRegression(),
+        "model": GradientBoostingRegressor(n_estimators=250, max_depth=4, learning_rate=0.08, random_state=42),
+    }
+
+
+def _objetivo(clave: str, d: pd.DataFrame) -> np.ndarray:
+    """Qué predice el modelo de `clave`."""
+    if clave == "clf":
+        return (d["mobility_level"] == "Alta demora").astype(int).to_numpy()
+    return d["travel_time_min"].to_numpy()
+
+
 def _esquema(clave: str) -> str:
-    """Huella de las variables con que ESTE código prepara la entrada del modelo de `clave`."""
+    """Huella de todo lo que hace que un modelo guardado siga valiendo para ESTE código: variables, estimadores e
+    hiperparámetros, objetivo, fecha de corte, preparación de las variables y versiones de numpy y pandas (la de
+    scikit-learn la compara `model_manifest` para dar su propio mensaje).
+
+    La preparación y el objetivo entran como código fuente (`inspect.getsource`). **Cualquier cambio de texto en esas
+    dos funciones, incluido un comentario o un reformateo de `black`, invalida los artefactos guardados y obliga a
+    reentrenar.** Se acepta porque falla hacia el lado seguro: rechazar un modelo bueno en vez de usar uno que ya no
+    encaja.
+    """
     return model_manifest.huella_esquema(
         {
             "numericas": NUM_COLS,
@@ -199,47 +230,71 @@ def _esquema(clave: str) -> str:
             "otras": OTHER_COLS,
             "grupos_de_clima": WEATHER_GROUPS,
             "claves": sorted(CLAVES_ARTEFACTO[clave]),
+            "estimadores": {
+                nombre: [type(e).__name__, {k: repr(v) for k, v in e.get_params(deep=False).items()}]
+                for nombre, e in _estimadores(clave).items()
+            },
+            "busqueda": [REJILLA_RF, N_PLIEGUES_CV] if clave == "clf" else None,
+            "objetivo": inspect.getsource(_objetivo),
+            "preparacion": inspect.getsource(_engineer_features),
+            "corte": DATE_CUTOFF,
+            "numpy": np.__version__,
+            "pandas": pd.__version__,
         }
     )
 
 
 def _guardar_modelo(clave: str, res: dict) -> dict | None:
-    """Guarda el artefacto y su manifiesto; devuelve el manifiesto, o None (avisando) si no se pudo escribir.
+    """Guarda el artefacto; devuelve su manifiesto, o None (avisando) si no se pudo escribir.
 
-    Todo se escribe en temporales y se renombra al final: son cientos de MB, y una interrupción a medias (disco lleno,
+    Se escribe en un temporal y se renombra una sola vez: son cientos de MB, y una interrupción a medias (disco lleno,
     `docker compose stop`, el límite de memoria) no puede llevarse por delante el modelo que ya valía.
     """
     ruta = _ruta_artefacto(clave)
     try:
         ruta.parent.mkdir(parents=True, exist_ok=True)
-        with model_manifest.archivo_temporal(ruta) as temporal:
-            with open(temporal, "wb") as f:
-                pickle.dump(res["artefacto"], f)
-            with _CANDADO_GUARDADO:
-                manifiesto = model_manifest.escribir_manifiesto(
-                    ruta, res["datos"], esquema=_esquema(clave), contenido=temporal
-                )
-                os.replace(temporal, ruta)
-        return manifiesto
+        with _CANDADO_GUARDADO:
+            return model_manifest.guardar_artefacto(ruta, res["artefacto"], res["datos"], esquema=_esquema(clave))
     except Exception as e:
         st.warning(f"El modelo se entrenó pero no se pudo guardar en disco ({type(e).__name__}: {e}).")
         return None
 
 
+def _forma_inesperada(artefacto, clave: str) -> str | None:
+    """Por qué el objeto cargado no sirve a la pantalla, o None. La huella dice con qué código se guardó, no qué hay
+    dentro; sin esto, un estimador distinto llegaba hasta `estimators_` y el `AttributeError` salía de la sección."""
+    if not isinstance(artefacto, dict):
+        return f"es {type(artefacto).__name__} y se esperaba un diccionario"
+    faltan = CLAVES_ARTEFACTO[clave] - set(artefacto)
+    if faltan:
+        return f"falta {', '.join(sorted(faltan))}"
+    for nombre, esperado in _estimadores(clave).items():
+        if type(artefacto[nombre]) is not type(esperado):
+            return f"`{nombre}` es {type(artefacto[nombre]).__name__} y se esperaba {type(esperado).__name__}"
+        try:
+            check_is_fitted(artefacto[nombre])
+        except Exception:
+            return f"`{nombre}` está sin ajustar"
+    for nombre, tipo in (("importances", pd.Series), ("categorias", dict), ("feature_names", list)):
+        if not isinstance(artefacto[nombre], tipo):
+            return f"`{nombre}` es {type(artefacto[nombre]).__name__} y se esperaba {tipo.__name__}"
+    return None
+
+
 @st.cache_resource(show_spinner="Cargando el modelo guardado en disco...", max_entries=len(ARTEFACTOS))
 def _leer_artefacto(ruta: str, clave: str, huella: tuple, esquema: str):
-    """(artefacto, manifiesto, problemas). Se verifica antes de deserializar. `huella` (fecha y tamaño de los dos
-    archivos) invalida la caché cuando cambian, sin recalcular el sha256 de cientos de MB en cada rerun."""
+    """(artefacto, manifiesto, problemas). Se verifica antes de deserializar el modelo. `huella` (fecha y tamaño de los
+    dos archivos) invalida la caché cuando cambian, sin recalcular el sha256 de cientos de MB en cada rerun."""
     problemas = model_manifest.verificar_artefacto(ruta, esquema)
     if problemas:
         return None, None, problemas
     try:
-        with open(ruta, "rb") as f:
-            artefacto = pickle.load(f)
-        faltan = CLAVES_ARTEFACTO[clave] - set(artefacto)
-        if faltan:
-            return None, None, [f"el artefacto no tiene la estructura esperada (falta {', '.join(sorted(faltan))})"]
+        artefacto = model_manifest.cargar_artefacto(ruta)
+        motivo = _forma_inesperada(artefacto, clave)
+        if motivo:
+            return None, None, [f"el artefacto no tiene la estructura esperada ({motivo})"]
         manifiesto = model_manifest.leer_manifiesto(ruta)
+        manifiesto["notas"] = [model_manifest.NOTAS[c].format(**v) for c, v in model_manifest.anotar(ruta)]
     except Exception as e:
         return None, None, [f"no se pudo deserializar: {type(e).__name__}: {e}"]
     return artefacto, manifiesto, []
@@ -287,13 +342,12 @@ def _evaluar_guardado(clave: str, artefacto: dict, manifiesto: dict, d: pd.DataF
         "n_test": len(prueba),
         "rango_prueba": _rango(prueba),
         "sin_nivel": sin_nivel,
-        "de_disco": True,
         "importances": artefacto["importances"],
         "model": artefacto["model"],
         "feature_names": artefacto["feature_names"],
     }
     if clave == "clf":
-        y = (prueba["mobility_level"] == "Alta demora").astype(int).to_numpy()
+        y = _objetivo(clave, prueba)
         if len(np.unique(y)) < 2:
             return None, (
                 f"Las {len(prueba):,} mediciones posteriores a su entrenamiento ({_fecha(hasta)}) son de una sola "
@@ -307,7 +361,7 @@ def _evaluar_guardado(clave: str, artefacto: dict, manifiesto: dict, d: pd.DataF
             "cv_auc": artefacto["cv_auc"],
         }
     else:
-        y = prueba["travel_time_min"].to_numpy()
+        y = _objetivo(clave, prueba)
         pred_lm, pred_gbr = artefacto["lm"].predict(X), artefacto["model"].predict(X)
         res |= {
             "y_test": y,
@@ -348,15 +402,15 @@ def _rango(d: pd.DataFrame) -> tuple[str, str]:
 
 
 def _texto_particion(res: dict) -> str:
-    """Con cuántas filas se entrenó, con cuántas se evalúa y de cuándo son estas; igual en las dos secciones."""
-    antiguas, recientes = (
-        ("las del entrenamiento guardado", "las posteriores")
-        if res.get("de_disco")
-        else ("las más antiguas", "las más recientes")
-    )
+    """Con cuántas filas se entrenó, con cuántas se evalúa y de cuándo son estas; igual en las dos secciones.
+
+    Una sola redacción para el modelo recién entrenado y el leído de disco. Antes había dos, y en la misma sesión el
+    aviso de una sección cambiaba de palabras, con las mismas cifras, al entrenar la otra (el rerun ya la leía de
+    disco). «Las más antiguas / las posteriores» es cierto en los dos casos.
+    """
     desde, hasta = res["rango_prueba"]
     return (
-        f"Partición cronológica: {res['n_train']:,} train ({antiguas}) / {res['n_test']:,} test ({recientes}, "
+        f"Partición cronológica: {res['n_train']:,} train (las más antiguas) / {res['n_test']:,} test (las posteriores, "
         f"de {_fecha(desde)} a {_fecha(hasta)})"
     )
 
@@ -365,11 +419,34 @@ def _marca_de_sesion(clave: str) -> str:
     return f"pm_trained_{clave}"
 
 
+def _rotulo_entrenar(clave: str) -> str:
+    return f"▶ Entrenar y mostrar: {SECCIONES[clave][0]}"
+
+
+def _rotulo_reentrenar(clave: str) -> str:
+    return f"↻ Reentrenar: {SECCIONES[clave][0]}"
+
+
+def _que_hacer_con_el_rechazado(clave: str) -> str:
+    """Qué se espera de quien lee un rechazo. El rótulo sale de la misma función que pinta el botón, para que no manden
+    pulsar algo que en pantalla se llama de otra manera. Si la sección ya se había pedido en la sesión no hay botón que
+    pulsar: se entrena en este mismo momento, y se dice así. El coste no se repite: va junto al botón."""
+    if st.session_state.get(_flag(clave)):
+        return (
+            "Como esta sección ya se pidió en esta sesión, se entrena de nuevo ahora; al guardarse, el modelo nuevo "
+            "**sustituye** el artefacto guardado."
+        )
+    return (
+        f"Hay que rehacerlo: pulsa **{_rotulo_entrenar(clave)}**, aquí debajo. El modelo nuevo **sustituye** el "
+        "artefacto guardado."
+    )
+
+
 def _resultado(clave: str, d: pd.DataFrame, ajustar) -> dict | None:
     """Resultado que se enseña en la sección: el modelo guardado si es válido; si no, uno recién entrenado cuando se
     pide. None si no hay nada que enseñar."""
     ruta = _ruta_artefacto(clave)
-    reentrenar = f"↻ Reentrenar: {SECCIONES[clave][0]}"
+    reentrenar = _rotulo_reentrenar(clave)
     if model_manifest.existe_artefacto(ruta):
         huella = model_manifest.huella_archivos(ruta)
         artefacto, manifiesto, problemas = _leer_artefacto(str(ruta), clave, huella, _esquema(clave))
@@ -377,7 +454,8 @@ def _resultado(clave: str, d: pd.DataFrame, ajustar) -> dict | None:
             st.error(
                 f"Hay un modelo guardado en `models/{ARTEFACTOS[clave]}`, pero **no se usa**: "
                 + "; ".join(problemas)
-                + "."
+                + ". "
+                + _que_hacer_con_el_rechazado(clave)
             )
         else:
             cabecera = st.empty()  # la procedencia va encima del botón aunque se sepa después si se reentrena
@@ -406,7 +484,8 @@ def _mostrar_guardado(cabecera, clave: str, huella: tuple, artefacto: dict, mani
     except Exception as e:
         cabecera.error(
             f"El modelo guardado en `models/{ARTEFACTOS[clave]}` **no se pudo evaluar** ({type(e).__name__}: {e}). "
-            "Reentrénalo con el botón."
+            f"Hay que rehacerlo: pulsa **{_rotulo_reentrenar(clave)}**, aquí debajo. El modelo nuevo **sustituye** el "
+            "artefacto guardado."
         )
         return None
     if st.session_state.get(_marca_de_sesion(clave)) == huella:
@@ -418,6 +497,8 @@ def _mostrar_guardado(cabecera, clave: str, huella: tuple, artefacto: dict, mani
             + " La base ha podido crecer desde entonces: solo se evalúa con mediciones posteriores a su último dato de "
             "entrenamiento."
         )
+    if manifiesto["notas"]:
+        st.caption(f"Nota: {'; '.join(manifiesto['notas'])}. Manda el manifiesto que va dentro del modelo.")
     if res is None:
         st.warning(motivo)
     elif res["sin_nivel"]:
@@ -452,30 +533,30 @@ def _entrenar_y_guardar(clave: str, d: pd.DataFrame, ajustar) -> dict:
 _CACHE_MODELO = dict(max_entries=1)
 # Pliegues de la validación cruzada temporal con que se elige max_features del Random Forest.
 N_PLIEGUES_CV = 5
+REJILLA_RF = {"max_features": ["sqrt", "log2", 0.3, 0.5]}
 
 
 @st.cache_resource(show_spinner="Entrenando clasificador (regresión logística + Random Forest)...", **_CACHE_MODELO)
 def _fit_classification(d: pd.DataFrame):
     d, es_entrenamiento = _particion_cronologica(_complete_cases(d))
     X = _design_matrix(d)
-    y = (d["mobility_level"] == "Alta demora").astype(int).values
+    y = _objetivo("clf", d)
 
     X_train, X_test = X[es_entrenamiento], X[~es_entrenamiento]
     y_train, y_test = y[es_entrenamiento], y[~es_entrenamiento]
 
-    scaler = StandardScaler()
+    estimadores = _estimadores("clf")
+    scaler, logit, rf = estimadores["scaler"], estimadores["logit"], estimadores["model"]
     X_train_s, X_test_s = X_train.copy(), X_test.copy()
     X_train_s[NUM_COLS] = scaler.fit_transform(X_train[NUM_COLS])
     X_test_s[NUM_COLS] = scaler.transform(X_test[NUM_COLS])
 
-    logit = LogisticRegression(max_iter=2000)
     logit.fit(X_train_s, y_train)
     prob_logit = logit.predict_proba(X_test_s)[:, 1]
 
-    rf = RandomForestClassifier(n_estimators=300, random_state=42, n_jobs=-1)
     grid = GridSearchCV(
         rf,
-        {"max_features": ["sqrt", "log2", 0.3, 0.5]},
+        REJILLA_RF,
         scoring="roc_auc",
         cv=TimeSeriesSplit(
             N_PLIEGUES_CV
@@ -738,23 +819,19 @@ def _formatear_auc(valor: float) -> str:
     return texto
 
 
-def _texto_dos_auc(n_train: int, n_test: int, de_disco: bool = False) -> str:
+def _texto_dos_auc(n_train: int, n_test: int) -> str:
     """Aclara que los dos AUC de la pantalla son medidas distintas del mismo modelo.
 
     Sin números dentro: el texto sigue siendo cierto cuando los datos cambian. Lo que sí se deriva del ajuste son
-    las filas de cada parte y los pliegues. Con un modelo de disco el test ya no es «el 20 % más reciente» sino todo lo
-    posterior a su entrenamiento.
+    las filas de cada parte y los pliegues. Tampoco dice «el 20 % más reciente»: con un modelo de disco el test es todo
+    lo posterior a su entrenamiento, y la frase es la misma para los dos (ver `_texto_particion`).
     """
-    entrenamiento = f"el {FRACCION_ENTRENAMIENTO:.0%} más antiguo"
-    prueba = f"el {1 - FRACCION_ENTRENAMIENTO:.0%} más reciente"
-    if de_disco:
-        entrenamiento, prueba = "las que se usaron al entrenarlo", "las posteriores a las de entrenamiento"
     return (
         "**Hay dos AUC y no miden lo mismo.** El de la tarjeta es la media de la validación cruzada temporal "
-        f"({N_PLIEGUES_CV} pliegues) *dentro del entrenamiento* ({n_train:,} filas, {entrenamiento}): sirve para "
-        "elegir `max_features` y no toca el test. El AUC de la curva ROC (justo bajo la gráfica) "
-        f"se calcula con el modelo ya elegido sobre el *test* ({n_test:,} filas, {prueba}), sin validación cruzada. "
-        "Accuracy y Balanced Accuracy también son del test. No tienen por qué coincidir."
+        f"({N_PLIEGUES_CV} pliegues) *dentro del entrenamiento* ({n_train:,} filas, las más antiguas): sirve para "
+        "elegir `max_features` y no toca el test. El AUC de la curva ROC (justo bajo la gráfica) se calcula con el "
+        f"modelo ya elegido sobre el *test* ({n_test:,} filas, las posteriores a las de entrenamiento), sin validación "
+        "cruzada. Accuracy y Balanced Accuracy también son del test. No tienen por qué coincidir."
     )
 
 
@@ -925,7 +1002,6 @@ def render_classification(d: pd.DataFrame) -> None:
     if res is None:
         return
     y_test = res["y_test"]
-    de_disco = res.get("de_disco", False)
 
     def summarize(prob, thr=0.5):
         pred = (prob >= thr).astype(int)
@@ -949,7 +1025,7 @@ def render_classification(d: pd.DataFrame) -> None:
             "TimeSeriesSplit dentro del entrenamiento; no usa el test (el AUC de la curva ROC sí)."
         ),
     )
-    st.caption(_texto_dos_auc(res["n_train"], res["n_test"], de_disco))
+    st.caption(_texto_dos_auc(res["n_train"], res["n_test"]))
 
     n_alta = int(y_test.sum())
     n_total = len(y_test)
@@ -1022,21 +1098,20 @@ def render_classification(d: pd.DataFrame) -> None:
 def _fit_regression(d: pd.DataFrame):
     d, es_entrenamiento = _particion_cronologica(_complete_cases(d))
     X = _design_matrix(d)
-    y = d["travel_time_min"].values
+    y = _objetivo("reg", d)
 
     X_train, X_test = X[es_entrenamiento], X[~es_entrenamiento]
     y_train, y_test = y[es_entrenamiento], y[~es_entrenamiento]
 
-    scaler = StandardScaler()
+    estimadores = _estimadores("reg")
+    scaler, lm, gbr = estimadores["scaler"], estimadores["lm"], estimadores["model"]
     X_train_s, X_test_s = X_train.copy(), X_test.copy()
     X_train_s[NUM_COLS] = scaler.fit_transform(X_train[NUM_COLS])
     X_test_s[NUM_COLS] = scaler.transform(X_test[NUM_COLS])
 
-    lm = LinearRegression()
     lm.fit(X_train_s, y_train)
     pred_lm = lm.predict(X_test_s)
 
-    gbr = GradientBoostingRegressor(n_estimators=250, max_depth=4, learning_rate=0.08, random_state=42)
     gbr.fit(X_train_s, y_train)
     pred_gbr = gbr.predict(X_test_s)
 
@@ -1780,9 +1855,9 @@ def _solicitado(key: str) -> bool:
     pide y devuelve False, para que NO se entrene nada hasta entonces."""
     if st.session_state.get(_flag(key)):
         return True
-    nombre, detalle, coste = SECCIONES[key]
+    _, detalle, coste = SECCIONES[key]
     st.caption(f"{detalle}. Coste aproximado: {coste}.")
-    if st.button(f"▶ Entrenar y mostrar: {nombre}", key=f"pm_btn_{key}", type="primary"):
+    if st.button(_rotulo_entrenar(key), key=f"pm_btn_{key}", type="primary"):
         st.session_state[_flag(key)] = True
         st.rerun()
     return False
