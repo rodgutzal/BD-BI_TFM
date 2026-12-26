@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**71 archivos · 1563 funciones de test · 1865 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**72 archivos · 1587 funciones de test · 1895 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -44,6 +44,7 @@
 | [`tests/test_locations.py`](#teststest_locationspy) | 5 | 5 |
 | [`tests/test_mapa_por_percentil.py`](#teststest_mapa_por_percentilpy) | 16 | 18 |
 | [`tests/test_maps_capas.py`](#teststest_maps_capaspy) | 19 | 25+ |
+| [`tests/test_maps_velocidad.py`](#teststest_maps_velocidadpy) | 24 | 30 |
 | [`tests/test_medallion.py`](#teststest_medallionpy) | 20 | 20 |
 | [`tests/test_merge_legacy_data.py`](#teststest_merge_legacy_datapy) | 1 | 1 |
 | [`tests/test_migrations.py`](#teststest_migrationspy) | 18 | 18 |
@@ -1077,6 +1078,37 @@
 - `test_el_calor_respeta_las_categorias_elegidas` — Si se elige solo `hospital`, el calor lleva un único punto: no mezcla las categorías no elegidas.
 - `test_si_la_capa_de_calor_falla_el_mapa_de_rutas_y_los_pines_se_dibujan` — Aislamiento: una capa de calor que añade algo y luego falla no deja restos, no tumba el mapa y se avisa.
 - `test_si_fallan_los_pines_el_calor_se_dibuja` — El aislamiento es por capa en las dos direcciones: pines rotos no se llevan el calor ni las rutas.
+
+## `tests/test_maps_velocidad.py`
+
+> Tests de los dos mapas de velocidad de Maps: rutas coloreadas por velocidad media y calor día × hora (UTC).
+>
+> Todas las velocidades son sintéticas: el repositorio es público y no versiona nada medido por TomTom.
+
+- `test_la_escala_de_velocidad_sale_de_los_datos_y_lo_rapido_es_verde` — Sin cortes escritos: la más lenta toma el extremo rojo y la más rápida el verde, sean cuales sean las cifras. Si la escala se invirtiera (`RdYlGn_r`, la de tiempo de viaje) los corredores rápidos saldrían en rojo.
+- `test_sin_dos_valores_distintos_no_hay_lenta_ni_rapida_y_no_se_divide_por_cero` ×2 — Casos degenerados: color intermedio para las que tienen dato, gris para las que no, y la leyenda lo dice.
+- `test_sin_ningun_dato_todas_las_rutas_van_en_gris_y_la_leyenda_lo_dice` — Sin mediciones no hay escala que calcular: ni excepción ni una ruta pintada como lenta.
+- `test_una_ruta_con_mediciones_pero_sin_velocidad_va_en_gris` — AVG de solo nulos es NULL: esa ruta es «sin dato», no la más lenta.
+- `test_quitar_una_ruta_del_selector_no_cambia_el_color_de_las_demas` — La escala es sobre las rutas monitorizadas, no sobre las marcadas.
+- `test_la_velocidad_media_usa_siete_dias_de_tomtom_y_no_la_ultima_hora` — Una medición de hace tres días cuenta, una de hace diez no, y ORS no entra. Con la ventana de una hora del retraso, o sin filtro de fuente, el texto del hover sería otro.
+- `test_la_pantalla_arranca_en_retraso_y_al_elegir_velocidad_cambian_todos_los_rotulos` — El retraso es el valor por defecto. Al cambiar, el aviso de fuente, la leyenda, el subtítulo y la tabla dicen la métrica que se pinta: ninguno puede seguir hablando de retraso de la última hora.
+- `test_apagar_las_rutas_tambien_las_quita_en_modo_velocidad` — El interruptor de rutas filtra trazas por nombre: el modo nuevo no puede colarle líneas.
+- `test_cada_ruta_lleva_un_reborde_oscuro_por_debajo_en_las_dos_metricas` ×2 — Sin contorno, el amarillo y el verde claros no se distinguen de las teselas del mapa base. El reborde va más ancho, oscuro, antes que TODAS las líneas de color (intercalado taparía a la ruta que cruza), sin hover ni leyenda, y también bajo las rutas sin dato.
+- `test_con_la_capa_de_rutas_apagada_no_quedan_rebordes_ni_pie_de_colores` ×2 — Apagar «Rutas» no puede dejar líneas negras en el mapa ni un pie explicando colores que no están en pantalla.
+- `test_el_aviso_de_que_el_rojo_no_es_atasco_sale_junto_al_selector_solo_en_velocidad` — El cambio de color se produce en el selector: el aviso va en su misma columna, como texto normal (no `caption`, que en tema claro no llega al contraste mínimo) y no aparece en modo retraso, donde el rojo sí es atasco.
+- `test_el_aviso_no_afirma_que_haya_un_rojo_en_pantalla` — Regresión de QA: sin ninguna ruta con dato, o con todas iguales, no hay rojo. El aviso se condiciona en el texto y no en su presencia porque decidirlo exigiría consultar la base en la zona de controles, que no se aísla.
+- `test_si_la_tabla_falla_el_aviso_nombra_la_seccion_que_esta_en_pantalla` — Regresión de QA: el subtítulo cambiaba con la métrica pero el nombre del aislamiento estaba escrito fijo, así que en velocidad un fallo de la tabla nombraba «Estado actual por ruta», que solo existe en el otro modo.
+- `test_una_diferencia_menor_que_un_decimal_no_se_anuncia_como_mas_lenta_y_mas_rapida` — Regresión de QA: con 30,01 y 30,04 el pie decía «la más lenta (30.0) → la más rápida (30.0)», que se contradice consigo mismo. El color sí las separa (la escala es relativa), y eso es lo que hay que decir.
+- `test_una_metrica_nueva_pinta_lineas_pie_y_tabla_segun_lo_que_declara` ×2 — Regresión de revisión: el pie decidía con `== "retraso"` y el mapa y la tabla con `== "velocidad"`, así que una tercera entrada en METRICAS pintaba líneas de una métrica bajo el pie de la otra. Lo que manda es la entrada.
+- `test_la_pantalla_arranca_en_la_metrica_por_defecto_aunque_cambie_el_orden` — Regresión de revisión: el selector abría en la primera clave del diccionario, no en METRICA_POR_DEFECTO.
+- `test_el_pie_de_velocidad_no_promete_que_la_escala_se_calculo_al_abrir` — Regresión de revisión: la escala se recalcula en cada rerun con datos cacheados, no una vez al abrir.
+- `test_un_fallo_de_la_consulta_por_dia_y_hora_no_se_presenta_como_falta_de_datos` — Regresión de revisión: la consulta tragaba el error y devolvía vacío, y la pantalla decía «No hay mediciones». Contra un esquema sin `average_speed_kmh` tiene que verse un fallo.
+- `test_la_agregacion_agrupa_por_dia_y_hora_utc_con_su_recuento_y_solo_la_fuente_pedida` — El recuento es el de las mediciones con velocidad (las que hacen la media) y ORS no entra.
+- `test_las_celdas_sin_mediciones_quedan_vacias_y_no_como_cero` — Un 0 diría «parado». Lunes es la primera fila y domingo la última; el resto de la rejilla es NaN.
+- `test_el_mapa_de_calor_dice_utc_cuenta_las_mediciones_y_no_invierte_la_escala` — El eje dice UTC, el pie da la diferencia con Malta, el hover enseña cuántas mediciones hay detrás y la escala es `RdYlGn` sin invertir (más velocidad es mejor), calculada por plotly con los datos.
+- `test_un_corredor_sin_mediciones_lo_dice_en_vez_de_dibujar_una_rejilla_vacia` — La vuelta de un corredor es otro corredor: tener datos de ida no dibuja nada para quien no los tiene.
+- `test_el_selector_de_corredor_cambia_el_mapa_de_calor` — La pantalla ofrece las rutas marcadas y dibuja la elegida.
+- `test_la_agregacion_por_dia_y_hora_sale_solo_del_indice` ×3 — Se exige el plan de la consulta real. Con `data_source = ...` sin el `+`, SQLite elige `idx_data_source` y vuelve a la tabla; y una columna fuera del índice haría lo mismo. El `TEMP B-TREE` del GROUP BY no se exige fuera: día y hora son expresiones y ningún índice de columnas las trae ordenadas.
 
 ## `tests/test_medallion.py`
 

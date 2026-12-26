@@ -155,14 +155,21 @@ renuncia con motivo.
 
 | Entregable | Estado | Por qué |
 |---|---|---|
-| Mapa de rutas coloreado por **velocidad media** | ✅ Entra en el alcance (se construye en el PR siguiente) | La geometría son **líneas rectas entre las siete coordenadas de `src/locations.py:22-30`**, escritas a mano y heredadas de los repos originales: dato factual, no un extracto de OpenStreetMap. No hay combinación con ODbL |
-| **Mapa de calor hora × día** de velocidad, por corredor | ✅ Entra | Solo TomTom consigo mismo. Ningún dato de terceros entra en el cruce |
+| Mapa de rutas coloreado por **velocidad media** | ✅ Construido (pantalla de Maps, selector «Colorear por») | La geometría son **líneas rectas entre las siete coordenadas de `src/locations.py:22-30`**, escritas a mano y heredadas de los repos originales: dato factual, no un extracto de OpenStreetMap. No hay combinación con ODbL |
+| **Mapa de calor hora × día** de velocidad, por corredor | ✅ Construido (pantalla de Maps, horas y días en UTC) | Solo TomTom consigo mismo. Ningún dato de terceros entra en el cruce |
 | Correlación congestión × características de celda | ❌ Sale | Cláusula 20.2.3 (ver 2.1) |
 | Explicar los modelos que ya se muestran (punto 5) | ✅ Entra | No toca datos de tráfico |
 
 **Sobre el mapa base:** los teselados son de OpenStreetMap vía MapLibre. Eso es **representación, no
 combinación de datos**, y además no es exposición nueva: la pantalla de Maps ya dibuja hoy el color de
 retraso —que es TomTom de facto, ver 2.4— sobre ese mismo mapa base.
+
+**Sobre los pines de infraestructura, por el mismo motivo:** esa pantalla dibuja además, con la capa encendida por
+defecto, los POIs de Overpass (ODbL) sobre las mismas líneas. Es **superposición visual en una pantalla, no un cruce
+de datos**: ningún POI entra en el cálculo del color ni de la velocidad, ninguna cifra de TomTom se agrega por celda,
+zona ni categoría de OSM, y nada de lo que resulta se almacena. Lo que la 20.2.3 excluye es *combinar*, y lo que este
+proyecto descartó por esa cláusula —la correlación congestión × características de celda— es justo eso: un cruce que
+produce un dato nuevo. Dibujar dos capas en el mismo lienzo no lo es.
 
 **Sobre la 11.4 y la 11.6.1, que este recorte NO resuelve.** Cortar la combinación con OpenStreetMap
 responde a la 20.2.3. Las otras dos siguen ahí, y la línea que este proyecto ya trazó una vez es la que se
@@ -182,12 +189,14 @@ O sea: la línea no se inventa aquí. Este proyecto ya decidió dónde estaba �
 
 ### 2.4 Un hallazgo del recorte: el mapa ya estaba filtrado sin saberlo
 
-**Esto describe el estado de antes de este PR, que es el que lo arregla.** El color de retraso de la pantalla de Maps (`_delay_color`, `streamlit_app/dashboards/maps_dashboard.py:142`, sobre el
-`avg_delay` que `_fetch_all_routes_statistics` pide con ventana de 1 hora en `:37` y `:159`, y que sale de
-`AVG(traffic_delay_min)` en `src/database.py:835`) **ya era TomTom de facto**: `AVG` de SQL
+**Esto es lo que se encontró al hacer el recorte, y ya está resuelto.** El color de retraso de la pantalla de Maps
+(`_delay_color`, en `streamlit_app/dashboards/maps_dashboard.py`, sobre el `avg_delay` que
+`_fetch_all_routes_statistics` pide con ventana de 1 hora, y que sale de `AVG(traffic_delay_min)` en
+`src/database.py:835`) **ya era TomTom de facto** antes de que nadie lo decidiera: `AVG` de SQL
 ignora los nulos, y `traffic_delay_min` está vacío en las 60.393 filas de ORS. Es decir, la única métrica
-de tráfico que la app mostraba ya salía de una sola fuente — **y no lo declaraba en ninguna parte**, así que el
-usuario no podía saberlo. **Ya lo declara:** este bloque añade el aviso al pie de la pantalla de Maps.
+de tráfico que la app mostraba salía de una sola fuente — **y no lo declaraba en ninguna parte**, así que el
+usuario no podía saberlo. **Ya lo declara:** la pantalla lleva el aviso de fuente bajo el título, y desde que el
+retraso convive con la velocidad media, el aviso nombra la métrica y la ventana que se están pintando.
 
 ---
 

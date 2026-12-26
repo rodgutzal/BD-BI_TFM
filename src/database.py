@@ -989,6 +989,49 @@ class RouteDatabase:
         finally:
             conn.close()
 
+    def get_route_weekday_hour_speed(self, fuente: Optional[str] = None) -> pd.DataFrame:
+        """Velocidad media por ruta, día de la semana y hora, sobre TODO el histórico. Columnas: origin, destination,
+        weekday (0 = domingo, como `strftime('%w')`), hour (0-23), avg_speed, measurements, first_measurement,
+        last_measurement.
+
+        Día y hora son **UTC**, como en el resto de la base: sin ambigüedad con el horario de verano.
+
+        Sin parámetro de ventana a propósito: son 168 celdas por ruta y con pocos días cada una se quedaría con las
+        mediciones de una sola fecha. `measurements` cuenta solo las que traen velocidad, que son las que hacen la
+        media.
+
+        Usa solo columnas de `idx_ruta_par_tiempo_fuente`, y el filtro va como `+data_source` por lo mismo que en
+        get_all_routes_statistics: sin el `+`, SQLite elige `idx_data_source` y vuelve a la tabla fila a fila. El
+        `TEMP B-TREE` del GROUP BY sí queda, con o sin índice: día y hora son expresiones y ningún índice de columnas
+        las trae ordenadas.
+
+        No captura el error de la consulta, a diferencia de sus vecinas: un DataFrame vacío es la respuesta legítima de
+        «no hay mediciones», y la pantalla presentaría como ausencia de datos un fallo (p. ej. una base sin
+        `average_speed_kmh`). Quien la llama aísla el error y lo enseña como tal."""
+        validar_fuente(fuente)
+        self.init_sqlite()
+        conn = self._connect()
+        try:
+            condicion = filtro_fuente(conn, fuente)
+            filtro = f"AND +{condicion}" if condicion else ""
+            return pd.read_sql_query(
+                f"""
+                SELECT origin, destination,
+                       CAST(strftime('%w', timestamp) AS INTEGER) AS weekday,
+                       CAST(strftime('%H', timestamp) AS INTEGER) AS hour,
+                       AVG(average_speed_kmh)                     AS avg_speed,
+                       COUNT(average_speed_kmh)                   AS measurements,
+                       MIN(timestamp)                             AS first_measurement,
+                       MAX(timestamp)                             AS last_measurement
+                FROM route_measurements
+                WHERE average_speed_kmh IS NOT NULL {filtro}
+                GROUP BY origin, destination, strftime('%w', timestamp), strftime('%H', timestamp)
+                """,
+                conn,
+            )
+        finally:
+            conn.close()
+
     def get_latest_per_route(self, require_column: Optional[str] = None) -> pd.DataFrame:
         """La medición más reciente de CADA ruta, en una sola consulta.
 

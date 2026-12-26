@@ -295,6 +295,11 @@ def test_color_segun_el_retraso(retraso, color):
     assert mp._delay_color(retraso) == color
 
 
+def _lineas_de_color(fig):
+    """Las líneas que colorean rutas, sin los rebordes oscuros que van debajo."""
+    return [t for t in fig.data if t.mode == "lines" and t.name != mp.NOMBRE_TRAZA_REBORDE]
+
+
 def test_el_mapa_dibuja_una_traza_por_ruta_mas_las_ubicaciones_y_colorea_por_retraso(base):
     """El mapa dibuja una línea por ruta más la capa de ubicaciones, y colorea cada ruta según su retraso (gris si no tiene dato)."""
     db, _ = base
@@ -306,7 +311,7 @@ def test_el_mapa_dibuja_una_traza_por_ruta_mas_las_ubicaciones_y_colorea_por_ret
         ]
     )
     fig = mp.render_route_map(db, [("Msida", "Gzira"), ("Msida", "Sliema"), ("Valletta", "Sliema")])
-    rutas = [t for t in fig.data if t.mode == "lines"]
+    rutas = _lineas_de_color(fig)
     assert len(rutas) == 3 and fig.data[-1].mode == "markers+text"
     colores = {t.name: t.line.color for t in rutas}
     assert colores["Msida → Gzira"] == "#2ecc71" and colores["Msida → Sliema"] == "#e74c3c"
@@ -338,7 +343,7 @@ def test_el_mapa_ignora_rutas_con_ubicaciones_desconocidas(base):
     """El mapa ignora las rutas con ubicaciones que no existen."""
     db, _ = base
     fig = mp.render_route_map(db, [("Msida", "Gzira"), ("Atlantis", "Gzira")])
-    assert len([t for t in fig.data if t.mode == "lines"]) == 1
+    assert len(_lineas_de_color(fig)) == 1
 
 
 def test_maps_abre_con_datos_y_la_tabla_de_estado_cubre_todas_las_rutas(base):
@@ -379,7 +384,7 @@ def test_maps_usa_solo_tomtom_y_lo_dice_en_pantalla(base):
     assert tabla.loc["Msida → Gzira", "Tiempo de viaje (1h)"] == "10.0 min"
     assert tabla.loc["Msida → Sliema", "Tiempo de viaje (1h)"] == "Sin dato"
     assert any("solo mediciones de TomTom" in c.value for c in at.caption)
-    ruta = mp.render_route_map(db, [("Msida", "Gzira")]).data[0]
+    ruta = _lineas_de_color(mp.render_route_map(db, [("Msida", "Gzira")]))[0]
     assert "Tiempo de viaje (1h): 10.0 min" in ruta.hovertemplate
 
 
@@ -593,6 +598,7 @@ SECCIONES_MAPS = [
     ("render_map_section", "Mapa de rutas"),
     ("render_poi_summary", "Resumen de infraestructura"),
     ("render_route_status_table", "Estado actual por ruta"),
+    ("render_speed_heatmap", "Velocidad por día y hora"),
 ]
 
 
@@ -664,7 +670,7 @@ def test_maps_la_capa_de_infraestructura_que_funciona_llega_a_la_figura(base, mo
     assert len(entregadas) == 1
     nombres = [t.name for t in entregadas[0].data]
     assert mp.POI_CATEGORY_STYLE["school"]["label"] in nombres
-    assert len([t for t in entregadas[0].data if t.mode == "lines"]) == 2  # y las dos rutas siguen
+    assert len(_lineas_de_color(entregadas[0])) == 2  # y las dos rutas siguen
 
 
 def test_maps_una_capa_que_falla_a_mitad_no_deja_marcadores_sueltos_en_el_mapa(base, monkeypatch):
@@ -680,7 +686,7 @@ def test_maps_una_capa_que_falla_a_mitad_no_deja_marcadores_sueltos_en_el_mapa(b
     mp.render_map_section(db, ROUTES[:2], ["school"], "overpass")
     assert len(entregadas) == 1
     assert "capa a medias" not in [t.name for t in entregadas[0].data]
-    assert len([t for t in entregadas[0].data if t.mode == "lines"]) == 2  # el mapa de rutas sí se dibuja
+    assert len(_lineas_de_color(entregadas[0])) == 2  # el mapa de rutas sí se dibuja
 
 
 def test_maps_sin_fallos_no_aparece_ningun_aviso_de_seccion(base):

@@ -82,6 +82,11 @@ def _figura(monkeypatch, db, **kw):
     return entregadas[0]
 
 
+def _lineas_de_color(fig):
+    """Las líneas que colorean rutas, sin los rebordes oscuros que van debajo."""
+    return [t for t in fig.data if getattr(t, "mode", None) == "lines" and t.name != mp.NOMBRE_TRAZA_REBORDE]
+
+
 def _tipos(fig):
     return [t.type for t in fig.data]
 
@@ -90,7 +95,7 @@ def test_el_estado_por_defecto_es_rutas_y_pines_con_el_calor_apagado(db, monkeyp
     """Sin tocar los interruptores no hay trazas de densidad: la pantalla no cambia para quien no la toca."""
     fig = _figura(monkeypatch, db)
     assert "densitymap" not in _tipos(fig)
-    assert len([t for t in fig.data if t.mode == "lines"]) == 2
+    assert len(_lineas_de_color(fig)) == 2
     assert mp.POI_CATEGORY_STYLE["school"]["label"] in [t.name for t in fig.data]
 
 
@@ -100,7 +105,7 @@ def test_los_interruptores_de_la_pantalla_nacen_con_rutas_y_pines_encendidos_y_c
     at.run()
     assert not at.exception, [e.value for e in at.exception]
     assert [(c.label, c.value) for c in at.checkbox] == [
-        ("Rutas por retraso", True),
+        ("Rutas", True),
         ("Pines de infraestructura", True),
         ("Mapa de calor de infraestructura", False),
     ]
@@ -111,8 +116,8 @@ def test_cada_interruptor_anade_y_quita_exactamente_sus_trazas(db, monkeypatch):
     calor retirara pines, o los pines arrastraran rutas, las capas no serían independientes."""
     solo_rutas = _figura(monkeypatch, db, mostrar_pines=False)
     assert set(_tipos(solo_rutas)) == {"scattermap"}
-    n_rutas = len(solo_rutas.data)  # 2 rutas + la traza de ubicaciones
-    assert n_rutas == 3
+    n_rutas = len(solo_rutas.data)  # 2 rutas (reborde y color cada una) + la traza de ubicaciones
+    assert n_rutas == 5
 
     solo_pines = _figura(monkeypatch, db, mostrar_rutas=False)
     # la traza de ubicaciones (siempre presente) y una por categoría (school, hospital)
@@ -299,7 +304,7 @@ def test_si_la_capa_de_calor_falla_el_mapa_de_rutas_y_los_pines_se_dibujan(db, m
     monkeypatch.setattr(mp.st, "warning", lambda texto, *a, **k: avisos.append(texto))
     fig = _figura(monkeypatch, db, mostrar_calor=True)
     assert "densitymap" not in _tipos(fig)
-    assert len([t for t in fig.data if t.mode == "lines"]) == 2  # las rutas siguen
+    assert len(_lineas_de_color(fig)) == 2  # las rutas siguen
     assert mp.POI_CATEGORY_STYLE["school"]["label"] in [t.name for t in fig.data]  # y los pines también
     assert any("el mapa de calor" in a and "se cayó el calor" in a for a in avisos)
 
@@ -314,4 +319,4 @@ def test_si_fallan_los_pines_el_calor_se_dibuja(db, monkeypatch):
     monkeypatch.setattr(mp.st, "warning", lambda *a, **k: None)
     fig = _figura(monkeypatch, db, mostrar_calor=True)
     assert "densitymap" in _tipos(fig)
-    assert len([t for t in fig.data if getattr(t, "mode", None) == "lines"]) == 2
+    assert len(_lineas_de_color(fig)) == 2

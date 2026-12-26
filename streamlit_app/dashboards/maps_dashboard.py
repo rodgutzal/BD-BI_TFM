@@ -8,6 +8,7 @@ from pathlib import Path
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
+from plotly.colors import sample_colorscale
 
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT_DIR))
@@ -43,6 +44,12 @@ def _fetch_all_routes_statistics(_db, hours: int = 1):
     Solo TomTom: es la única fuente que mide tráfico. El retraso ya salía de ella (ORS lo deja vacío y AVG ignora los
     nulos), pero el tiempo de viaje que se enseña al lado mezclaba las dos."""
     return _db.get_all_routes_statistics(hours=hours, fuente=FUENTE_TRAFICO)
+
+
+@st.cache_data(ttl=_CACHE_TTL, show_spinner=False)
+def _fetch_weekday_hour_speed(_db):
+    """Velocidad por ruta, día y hora. Solo TomTom, por lo mismo que las estadísticas de ruta."""
+    return _db.get_route_weekday_hour_speed(fuente=FUENTE_TRAFICO)
 
 
 @st.cache_data(ttl=_CACHE_TTL, show_spinner=False)
@@ -138,11 +145,63 @@ HEAT_ZMAX = HEAT_POIS_PARA_SATURAR / math.sqrt(2 * math.pi)
 # Nombre de la traza de las 7 zonas: el interruptor de rutas lo usa para distinguirla de las líneas de ruta.
 NOMBRE_TRAZA_UBICACIONES = "Ubicaciones"
 
+# Reborde oscuro bajo cada línea de ruta, en las dos métricas. El color de la línea no basta para verla sobre las
+# teselas: el punto medio de `RdYlGn` es casi blanco (1,12:1 de contraste) y el amarillo y el verde del retraso tampoco
+# llegan a 2:1. Cambiar de escala no lo arregla (toda escala secuencial es clara en un extremo); el contorno sí, y no
+# toca lo que el color significa. El nombre permite distinguirlo de la línea de color.
+NOMBRE_TRAZA_REBORDE = "Reborde de ruta"
+ANCHO_RUTA = 4
+ANCHO_REBORDE = ANCHO_RUTA + 4  # 2 px visibles a cada lado
+
+
+COLOR_SIN_DATO = "#95a5a6"  # gris: sin dato en la ventana; no debe confundirse con «lenta»
+
+# RdYlGn SIN invertir: aquí la métrica es velocidad, donde más es MEJOR (verde). El heatmap de Operations usa
+# `RdYlGn_r` porque pinta tiempo de viaje, donde más es peor: no copiarlo aquí.
+ESCALA_VELOCIDAD = "RdYlGn"
+
+# Orden de las filas del mapa de calor: (código de `strftime('%w')`, rótulo), de lunes a domingo.
+DIAS_SEMANA = [(1, "Lun"), (2, "Mar"), (3, "Mié"), (4, "Jue"), (5, "Vie"), (6, "Sáb"), (0, "Dom")]
+
+
+def _hay_dato(valor) -> bool:
+    return valor is not None and not pd.isna(valor)
+
+
+def _escala_velocidad(velocidades):
+    """(mínimo, máximo) de las velocidades con dato, o None si no hay ninguna.
+
+    Se calcula al vuelo sobre lo cargado y no con umbrales escritos: un corte fijo elegido mirando la distribución de
+    TomTom sería versionar un cuantil suyo (docs/ANALITICA_MOVILIDAD.md §2.3)."""
+    validas = [v for v in velocidades if _hay_dato(v)]
+    return (min(validas), max(validas)) if validas else None
+
+
+def _color_velocidad(velocidad, escala) -> str:
+    """Color relativo dentro de `escala`. Con un solo valor distinto (una ruta, o todas iguales) no hay «lenta» ni
+    «rápida», así que va el color intermedio."""
+    if escala is None or not _hay_dato(velocidad):
+        return COLOR_SIN_DATO
+    minimo, maximo = escala
+    posicion = 0.5 if maximo == minimo else (velocidad - minimo) / (maximo - minimo)
+    return sample_colorscale(ESCALA_VELOCIDAD, [min(max(posicion, 0.0), 1.0)])[0]
+
+
+def _estado_retraso(delay) -> str:
+    """Estado de la tabla, con los mismos cortes que `_delay_color`."""
+    if not _hay_dato(delay):
+        return "⚪ Sin dato"
+    if delay <= 1:
+        return "🟢 Flujo libre"
+    if delay <= 4:
+        return "🟡 Moderado"
+    return "🔴 Denso"
+
 
 def _delay_color(delay) -> str:
     """Colorea la ruta según el retraso medio (última hora)."""
     if delay is None or pd.isna(delay):
-        return "#95a5a6"  # gris: sin dato reciente
+        return COLOR_SIN_DATO
     if delay <= 1:
         return "#2ecc71"  # verde: flujo libre
     if delay <= 4:
@@ -150,15 +209,123 @@ def _delay_color(delay) -> str:
     return "#e74c3c"  # rojo: denso
 
 
-def render_route_map(db, selected_routes):
-    """Construye la figura con las ubicaciones y las rutas coloreadas por su
-    estado actual. No dibuja el gráfico — devuelve el `Figure` para que el
-    caller pueda añadir capas adicionales (ej. POIs) antes de renderizarlo."""
+def _escala_de_las_rutas(stats_by_route: dict):
+    """La escala se toma sobre TODAS las rutas monitorizadas, no sobre las marcadas: así quitar una ruta del selector
+    no cambia el color de las demás."""
+    return _escala_velocidad(stats_by_route[r]["avg_speed"] for r in ROUTES if r in stats_by_route)
+
+
+def _leyenda_retraso(periodo: str, escala) -> str:
+    return (
+        "🟢 Flujo libre (≤1 min de retraso) · 🟡 Moderado (1-4 min) · "
+        "🔴 Denso (>4 min) · ⚪ Sin datos en la última hora"
+    )
+
+
+def _leyenda_velocidad(periodo: str, escala) -> str:
+    if escala is None:
+        return f"Velocidad media {periodo}: ⚪ ninguna ruta tiene datos en ese periodo."
+    minimo, maximo = escala
+    sin_dato = "⚪ Sin datos en ese periodo"
+    if minimo == maximo:
+        return (
+            f"Velocidad media {periodo}: todas las rutas con dato coinciden en {minimo:.1f} km/h, "
+            f"color intermedio · {sin_dato}"
+        )
+    if f"{minimo:.1f}" == f"{maximo:.1f}":
+        # Los extremos difieren, pero menos de lo que enseña un decimal. El color sí los separa —rojo y verde plenos,
+        # porque la escala es relativa—, así que un pie de «la más lenta (30.0) → la más rápida (30.0)» se
+        # contradiría consigo mismo. Se dice lo que de verdad está pasando.
+        return (
+            f"Velocidad media {periodo}: todas las rutas con dato están en {minimo:.1f} km/h. El color separa "
+            f"diferencias menores de 0,1 km/h, así que aquí no distingue tráfico · {sin_dato}"
+        )
+    return (
+        f"Velocidad media {periodo}: 🔴 la más lenta ({minimo:.1f} km/h) → 🟢 la más rápida ({maximo:.1f} km/h) · "
+        f"{sin_dato}. Escala relativa entre las rutas monitorizadas: se recalcula al actualizarse la pantalla, con "
+        "datos que pueden tener hasta un minuto."
+    )
+
+
+# Qué se puede pintar sobre las rutas. Es la ÚNICA fuente de la ventana, los rótulos y el COMPORTAMIENTO de cada
+# métrica (columna, color, leyenda, estado, aviso): mapa, hover, tabla y leyenda leen de aquí y ninguno pregunta por el
+# nombre de la métrica, para que no puedan repartirse de forma distinta y decir una cosa mientras otro enseña otra.
+#
+# La velocidad media usa 7 días y no la hora del retraso: una hora de mediciones no es una «media», y dependería de la
+# hora a la que se abra la pantalla. Siete días son el ciclo semanal entero más corto: cada hora del día y cada día de
+# la semana entran una vez, y sigue siendo reciente.
+METRICA_POR_DEFECTO = "retraso"
+METRICAS = {
+    "retraso": {
+        "opcion": "Retraso de la última hora",
+        "horas": 1,
+        "sufijo": "1h",
+        "periodo": "de la última hora",
+        "fuente": "Retraso y tiempo de viaje de las rutas: solo mediciones de TomTom de la última hora.",
+        "tabla": "📊 Estado actual por ruta",
+        # Nombre de la sección para el aislamiento de errores: si la tabla falla, el aviso debe nombrar la que el
+        # usuario está viendo, no la del otro modo. Va aquí y no derivado del subtítulo, que lleva emoji.
+        "seccion": "Estado actual por ruta",
+        "columna": "avg_delay",
+        "rotulo": "Retraso",
+        "unidad": "min",
+        "escala": lambda stats: None,  # cortes fijos: no depende de lo cargado
+        "color": lambda valor, escala: _delay_color(valor),
+        "leyenda": _leyenda_retraso,
+        "estado": _estado_retraso,
+        "aviso": None,
+    },
+    "velocidad": {
+        "opcion": "Velocidad media",
+        "horas": 24 * 7,
+        "sufijo": "7 días",
+        "periodo": "de los últimos 7 días",
+        "fuente": "Velocidad media y tiempo de viaje de las rutas: solo mediciones de TomTom de los últimos 7 días.",
+        "tabla": "📊 Velocidad media por ruta",
+        "seccion": "Velocidad media por ruta",
+        "columna": "avg_speed",
+        "rotulo": "Velocidad media",
+        "unidad": "km/h",
+        "escala": _escala_de_las_rutas,
+        "color": _color_velocidad,
+        "leyenda": _leyenda_velocidad,
+        # Sin estado: serían cortes fijos de velocidad y no se fija ninguno (ver `_escala_velocidad`).
+        "estado": None,
+        # Junto al selector y no al pie: es al cambiar de métrica cuando aparecen rojos sobre el mismo mapa y se leen
+        # como «ahora hay atasco».
+        #
+        # «Si aparece» y no «marca»: con ninguna ruta con dato, o con todas iguales, no hay rojo en pantalla. Se
+        # condiciona el texto en vez de condicionar el aviso porque decidirlo exigiría consultar la base aquí, en la
+        # zona de controles, que NO está aislada: un fallo de consulta tumbaría la pantalla entera en vez de una sección.
+        "aviso": "**Aquí el rojo no es atasco:** si aparece, marca la ruta más lenta de las monitorizadas.",
+    },
+}
+
+
+def _estadisticas_por_ruta(db, metrica: str) -> dict:
+    stats_df = _fetch_all_routes_statistics(db, hours=METRICAS[metrica]["horas"])
+    return {(row["origin"], row["destination"]): row for _, row in stats_df.iterrows()}
+
+
+def _leyenda(db, metrica: str) -> str:
+    """Pie que explica los colores de las rutas para la métrica que se está pintando."""
+    m = METRICAS[metrica]
+    return m["leyenda"](m["periodo"], m["escala"](_estadisticas_por_ruta(db, metrica)))
+
+
+def render_route_map(db, selected_routes, metrica=METRICA_POR_DEFECTO):
+    """Construye la figura con las ubicaciones y las rutas coloreadas por la
+    métrica elegida (ver METRICAS). No dibuja el gráfico — devuelve el `Figure`
+    para que el caller pueda añadir capas adicionales (ej. POIs) antes de
+    renderizarlo."""
     fig = go.Figure()
 
-    stats_df = _fetch_all_routes_statistics(db, hours=1)
-    stats_by_route = {(row["origin"], row["destination"]): row for _, row in stats_df.iterrows()}
+    m = METRICAS[metrica]
+    stats_by_route = _estadisticas_por_ruta(db, metrica)
+    sufijo = m["sufijo"]
+    escala = m["escala"](stats_by_route)
 
+    rebordes, lineas = [], []
     for origin, destination in selected_routes:
         if origin not in LOCATIONS or destination not in LOCATIONS:
             continue
@@ -166,27 +333,37 @@ def render_route_map(db, selected_routes):
         d = LOCATIONS[destination]
 
         row = stats_by_route.get((origin, destination))
-        delay = row["avg_delay"] if row is not None else None
         travel_time = row["avg_travel_time"] if row is not None else None
-        color = _delay_color(delay)
-        delay_txt = f"{delay:.1f} min" if delay is not None and not pd.isna(delay) else "sin dato"
-        time_txt = f"{travel_time:.1f} min" if travel_time is not None and not pd.isna(travel_time) else "sin dato"
+        time_txt = f"{travel_time:.1f} min" if _hay_dato(travel_time) else "sin dato"
+        valor = row[m["columna"]] if row is not None else None
+        valor_txt = f"{valor:.1f} {m['unidad']}" if _hay_dato(valor) else "sin dato"
+        puntos = dict(mode="lines", lon=[o.longitude, d.longitude], lat=[o.latitude, d.latitude], showlegend=False)
 
-        fig.add_trace(
+        # También las grises (sin dato): sin contorno serían las únicas que flotan. `skip` deja el hover a la de color.
+        rebordes.append(
             go.Scattermap(
-                mode="lines",
-                lon=[o.longitude, d.longitude],
-                lat=[o.latitude, d.latitude],
-                line=dict(width=4, color=color),
+                **puntos,
+                line=dict(width=ANCHO_REBORDE, color=TEXTO_SOBRE_MAPA),
+                name=NOMBRE_TRAZA_REBORDE,
+                hoverinfo="skip",
+            )
+        )
+        lineas.append(
+            go.Scattermap(
+                **puntos,
+                line=dict(width=ANCHO_RUTA, color=m["color"](valor, escala)),
                 name=f"{origin} → {destination}",
-                showlegend=False,
                 hovertemplate=(
                     f"<b>{origin} → {destination}</b><br>"
-                    f"Tiempo de viaje (1h): {time_txt}<br>"
-                    f"Retraso (1h): {delay_txt}<extra></extra>"
+                    f"Tiempo de viaje ({sufijo}): {time_txt}<br>"
+                    f"{m['rotulo']} ({sufijo}): {valor_txt}<extra></extra>"
                 ),
             )
         )
+
+    # Todos los rebordes ANTES que todas las líneas: intercalados, el contorno de una ruta taparía el color de las que
+    # cruza o comparte trazado.
+    fig.add_traces(rebordes + lineas)
 
     location_names = list(LOCATIONS.keys())
     fig.add_trace(
@@ -302,41 +479,85 @@ def render_poi_layer(fig, db, selected_categories, source):
         )
 
 
-def render_route_status_table(db, selected_routes):
-    """Tabla con el estado actual (última hora) de las rutas seleccionadas."""
-    stats_df = _fetch_all_routes_statistics(db, hours=1)
-    stats_by_route = {(row["origin"], row["destination"]): row for _, row in stats_df.iterrows()}
+def render_route_status_table(db, selected_routes, metrica=METRICA_POR_DEFECTO):
+    """Tabla de las rutas seleccionadas con la misma métrica y ventana que el mapa.
+
+    Solo lleva columna «Estado» la métrica que declara uno en METRICAS."""
+    m = METRICAS[metrica]
+    stats_by_route = _estadisticas_por_ruta(db, metrica)
+    sufijo = m["sufijo"]
 
     rows = []
     for origin, destination in selected_routes:
         row_stats = stats_by_route.get((origin, destination))
-        delay = row_stats["avg_delay"] if row_stats is not None else None
         travel_time = row_stats["avg_travel_time"] if row_stats is not None else None
+        valor = row_stats[m["columna"]] if row_stats is not None else None
+        ruta = {"Ruta": f"{origin} → {destination}"}
+        tiempo = {f"Tiempo de viaje ({sufijo})": f"{travel_time:.1f} min" if _hay_dato(travel_time) else "Sin dato"}
+        medida = {f"{m['rotulo']} ({sufijo})": f"{valor:.1f} {m['unidad']}" if _hay_dato(valor) else "Sin dato"}
 
-        if delay is None or pd.isna(delay):
-            status = "⚪ Sin dato"
-        elif delay <= 1:
-            status = "🟢 Flujo libre"
-        elif delay <= 4:
-            status = "🟡 Moderado"
+        if m["estado"] is None:
+            rows.append({**ruta, **medida, **tiempo})
         else:
-            status = "🔴 Denso"
-
-        rows.append(
-            {
-                "Ruta": f"{origin} → {destination}",
-                "Estado": status,
-                "Tiempo de viaje (1h)": (
-                    f"{travel_time:.1f} min" if travel_time is not None and not pd.isna(travel_time) else "Sin dato"
-                ),
-                "Retraso (1h)": f"{delay:.1f} min" if delay is not None and not pd.isna(delay) else "Sin dato",
-            }
-        )
+            rows.append({**ruta, "Estado": m["estado"](valor), **tiempo, **medida})
 
     if rows:
         st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
     else:
         st.info("Selecciona al menos una ruta para ver su estado.")
+
+
+def render_speed_heatmap(db, ruta):
+    """Mapa de calor día × hora (UTC) de la velocidad media de un corredor (una ruta, con su sentido).
+
+    Las celdas sin mediciones van vacías (NaN), nunca a 0: 0 km/h diría «parado», que es lo contrario de «no se sabe».
+    La escala la calcula plotly con las celdas de este corredor, sin cortes escritos (ver `_escala_velocidad`)."""
+    origin, destination = ruta
+    df = _fetch_weekday_hour_speed(db)
+    if not df.empty:
+        df = df[(df["origin"] == origin) & (df["destination"] == destination)]
+    if df.empty:
+        st.info(f"No hay mediciones de velocidad de TomTom para {origin} → {destination}.")
+        return
+
+    codigos = [codigo for codigo, _ in DIAS_SEMANA]
+
+    def rejilla(columna):
+        return df.pivot(index="weekday", columns="hour", values=columna).reindex(index=codigos, columns=range(24))
+
+    fig = go.Figure(
+        go.Heatmap(
+            z=rejilla("avg_speed").to_numpy(),
+            x=[f"{h:02d}:00" for h in range(24)],
+            y=[rotulo for _, rotulo in DIAS_SEMANA],
+            customdata=rejilla("measurements").to_numpy(),
+            colorscale=ESCALA_VELOCIDAD,
+            colorbar=dict(title="km/h"),
+            hoverongaps=False,
+            xgap=1,
+            ygap=1,
+            hovertemplate=(
+                "%{y} %{x} UTC<br>Velocidad media: %{z:.1f} km/h<br>Mediciones: %{customdata:.0f}<extra></extra>"
+            ),
+        )
+    )
+    fig.update_layout(
+        xaxis_title="Hora UTC",
+        yaxis=dict(title="Día (UTC)", autorange="reversed"),  # lunes arriba
+        height=350,
+        margin=dict(l=0, r=0, t=10, b=0),
+    )
+    st.plotly_chart(fig, width="stretch")
+
+    desde = df["first_measurement"].min()[:10]
+    hasta = df["last_measurement"].max()[:10]
+    st.caption(
+        f"Solo mediciones de TomTom, todo el histórico disponible de este corredor ({desde} a {hasta}). "
+        "Día y hora son UTC: Malta va una hora por delante en invierno (UTC+1) y dos en verano (UTC+2), así que la "
+        "casilla de las 06:00 son las 07:00 u 08:00 de allí. Verde es más rápido; la escala es relativa a este "
+        "corredor y no sirve para comparar colores entre corredores. Una casilla vacía es una hora sin mediciones; "
+        "al pasar por encima de las demás se ve cuántas hay detrás: con una o dos, la media es poco firme."
+    )
 
 
 def _aplicar_capa(fig, nombre, aplicar):
@@ -352,7 +573,14 @@ def _aplicar_capa(fig, nombre, aplicar):
 
 
 def render_map_section(
-    db, selected_routes, poi_labels, poi_source_key, mostrar_rutas=True, mostrar_pines=True, mostrar_calor=False
+    db,
+    selected_routes,
+    poi_labels,
+    poi_source_key,
+    mostrar_rutas=True,
+    mostrar_pines=True,
+    mostrar_calor=False,
+    metrica=METRICA_POR_DEFECTO,
 ):
     """El mapa con tres capas independientes (rutas, pines de POIs, mapa de calor) y la leyenda de colores de las rutas.
 
@@ -365,7 +593,7 @@ def render_map_section(
 
     Las capas de POIs son opcionales: si una falla, el resto del mapa se dibuja igualmente y se avisa. Cada una se
     aplica a una copia de la figura para que una capa a medias no quede mezclada con el mapa."""
-    fig = render_route_map(db, selected_routes)
+    fig = render_route_map(db, selected_routes, metrica)
     if not mostrar_rutas:
         # Solo se retiran las líneas de ruta. Las ubicaciones se quedan siempre, como el mapa base: son las 7 zonas,
         # el marco de referencia y la unidad de análisis del proyecto; sin ellas el mapa no tendría ningún rótulo.
@@ -418,10 +646,9 @@ def render_map_section(
             f"({type(error).__name__}: {error})"
         )
 
-    st.caption(
-        "🟢 Flujo libre (≤1 min de retraso) · 🟡 Moderado (1-4 min) · "
-        "🔴 Denso (>4 min) · ⚪ Sin datos en la última hora"
-    )
+    # Sin líneas en el mapa no hay colores que explicar.
+    if mostrar_rutas:
+        st.caption(_leyenda(db, metrica))
 
 
 def render_poi_summary(db, poi_source, poi_labels):
@@ -468,11 +695,9 @@ def main():
     st.set_page_config(page_title="Maps Dashboard", layout="wide")
 
     st.markdown("# 🗺️ Mapa de Rutas")
-    st.markdown("Visualización geográfica de las rutas monitorizadas y su estado de tráfico actual")
-    st.caption(
-        "Retraso y tiempo de viaje de las rutas: solo mediciones de TomTom de la última hora. "
-        "OpenRouteService no mide tráfico y no entra en estas cifras."
-    )
+    st.markdown("Visualización geográfica de las rutas monitorizadas: estado del tráfico y velocidad")
+    # Hueco: el aviso de fuente depende de la métrica, que se elige más abajo, y debe seguir saliendo bajo el título.
+    aviso_fuente = st.empty()
 
     db = get_database()
 
@@ -489,6 +714,15 @@ def main():
             wrap=True,
         )
         selected_routes = [ROUTES[route_labels.index(label)] for label in selected_labels]
+        metrica = st.selectbox(
+            "Colorear por",
+            list(METRICAS),
+            index=list(METRICAS).index(METRICA_POR_DEFECTO),
+            format_func=lambda m: METRICAS[m]["opcion"],
+        )
+        # Hueco: el aviso depende además de la casilla «Rutas», que se dibuja más abajo, y debe salir junto al selector.
+        aviso_metrica = st.empty()
+    aviso_fuente.caption(f"{METRICAS[metrica]['fuente']} OpenRouteService no mide tráfico y no entra en estas cifras.")
 
     with col2:
         poi_source = st.radio(
@@ -523,7 +757,7 @@ def main():
 
     # Interruptores de capa: casillas independientes (no un radio) para poder combinarlas. El calor nace apagado.
     capa1, capa2, capa3 = st.columns(3)
-    mostrar_rutas = capa1.checkbox("Rutas por retraso", value=True, wrap=True)
+    mostrar_rutas = capa1.checkbox("Rutas", value=True, wrap=True)
     mostrar_pines = capa2.checkbox("Pines de infraestructura", value=True, wrap=True)
     mostrar_calor = capa3.checkbox(
         "Mapa de calor de infraestructura",
@@ -532,19 +766,35 @@ def main():
         help="Densidad de los mismos POIs que los pines (misma fuente y categorías). Útil donde los pines se solapan.",
     )
 
+    # Solo si hay rutas pintadas, por lo mismo que el pie de leyenda: sin la capa no hay colores que malinterpretar, y
+    # avisar sobre un rojo que no está en pantalla manda a buscarlo. `markdown` y no `caption`: el texto atenuado no
+    # llega a 4,5:1 en tema claro y este aviso no puede perderse.
+    if mostrar_rutas and METRICAS[metrica]["aviso"]:
+        aviso_metrica.markdown(METRICAS[metrica]["aviso"])
+
     # Cada sección va aislada: si una falla (una consulta, el mapa), las demás se siguen viendo.
     _aislar(
         "Mapa de rutas",
         lambda: render_map_section(
-            db, selected_routes, poi_labels, poi_source_key, mostrar_rutas, mostrar_pines, mostrar_calor
+            db, selected_routes, poi_labels, poi_source_key, mostrar_rutas, mostrar_pines, mostrar_calor, metrica
         ),
     )
     _aislar("Resumen de infraestructura", lambda: render_poi_summary(db, poi_source, poi_labels))
 
     st.divider()
 
-    st.subheader("📊 Estado actual por ruta")
-    _aislar("Estado actual por ruta", lambda: render_route_status_table(db, selected_routes))
+    st.subheader(METRICAS[metrica]["tabla"])
+    _aislar(METRICAS[metrica]["seccion"], lambda: render_route_status_table(db, selected_routes, metrica))
+
+    st.divider()
+
+    st.subheader("🕒 Velocidad media por día y hora")
+    if not selected_routes:
+        st.info("Selecciona al menos una ruta para ver su patrón por día y hora.")
+        return
+    # El selector va fuera del aislamiento, como los demás controles (ver el límite descrito en `render_aislado`).
+    corredor = st.selectbox("Corredor", selected_routes, format_func=lambda r: f"{r[0]} → {r[1]}")
+    _aislar("Velocidad por día y hora", lambda: render_speed_heatmap(db, corredor))
 
 
 if __name__ == "__main__":
