@@ -817,6 +817,14 @@ en el commit `7a841f7` (14-nov-2026), que **vació los valores** de `esperado`, 
 publicaban *valores* de un modelo; aquí se publicaría *el modelo*. Ver
 [`ANALITICA_MOVILIDAD.md`](ANALITICA_MOVILIDAD.md) §2.3 y [`DATOS_Y_LICENCIAS.md`](DATOS_Y_LICENCIAS.md).
 
+   Dos precisiones para no afirmar de más. **Primera:** el mensaje de aquel commit da un segundo motivo además
+   de la licencia —el modelo de brecha **no estaba validado**—, así que el precedente no se sostiene solo en la
+   11.6.1. **Segunda:** cómo debe interpretarse esa cláusula es una de las **preguntas abiertas con el asesor**
+   (ver §7 y la nota de `notas_locales/`), así que lo que aquí se afirma no es «la 11.6.1 prohíbe esto», sino
+   algo más modesto y más defendible: es la interpretación que este proyecto **ya aplicó una vez a su costa**, y
+   mientras la consulta siga abierta se mantiene la lectura conservadora. Si la respuesta la relaja, lo que
+   cambia es qué se puede publicar; nada de lo construido en el paso 5 depende de ello, porque no versiona nada.
+
 **2. Un pickle ejecuta código al cargarse.** `pickle.load` no lee datos: instancia lo que el archivo le diga.
 Versionar uno en un repositorio **público** es publicar un ejecutable en un sitio donde cualquiera puede
 proponer su sustitución por un PR o servir una copia desde un *fork*. Para este proyecto el riesgo no es
@@ -838,25 +846,31 @@ para un tribunal como para quien herede el repositorio.
 
 | Artefacto | Formato | Qué lo hace comprobable |
 |---|---|---|
-| `data/ml/text_classifier.json` | JSON (vocabulario, `idf`, coeficientes, intercepto) | Inferencia en **numpy puro** (`src/ml/text_classifier.py`), y **dos tests que lo convierten en demostración**: `test_las_probabilidades_coinciden_con_scikit_learn_en_todas_las_frases` (error < 1e-9) y `test_el_modulo_de_inferencia_no_importa_scikit_learn`, que **falla si la inferencia llega a importar scikit-learn** |
+| `data/ml/text_classifier.json` | JSON (vocabulario, `idf`, coeficientes, intercepto) | Inferencia en **numpy puro** (`src/ml/text_classifier.py`), y **dos tests que lo convierten en demostración**: `test_las_probabilidades_coinciden_con_scikit_learn_en_todas_las_frases` (error < 1e-9) y `test_el_modulo_de_inferencia_no_importa_scikit_learn`, que **ejecuta la inferencia en un subproceso y falla si scikit-learn aparece después entre los módulos cargados**. El nombre dice «módulo» por herencia: hasta el 26-dic-2026 solo comprobaba la importación, y con eso la afirmación de este párrafo era un sobreclaim que el QA independiente destapó. Se reforzó el test en vez de rebajar la frase |
 | `data/ml/panorama.csv` y `cell_counts.csv` | CSV + manifiesto con sha256 | `verify_outputs` (`src/ml/panorama.py`) comprueba formato, existencia y hash, y `read_panorama` **se niega a leer** si algo no cuadra |
 | Paquete de entrada del ML (§I) | SQLite + manifiesto | `tools/export_ml_inputs.py --verify` lo comprueba en la máquina de entrenamiento, sin la base; el entrenamiento se detiene si no coincide |
 
-Los tres comparten la forma: **archivo + sha256 + procedencia + fecha**, y un lector que prefiere negarse a leer
-antes que leer algo que no es lo que dice ser.
+Los tres comparten la forma: **archivo + sha256 + procedencia**, y un lector que prefiere negarse a leer antes
+que leer algo que no es lo que dice ser. La **fecha** no está en los tres —el manifiesto del clasificador de
+texto no la lleva—, y conviene no redondear la frase a costa de un detalle comprobable.
 
 **Dónde sí vale un pickle, y es lo que el paso 5 construyó:** como **caché local descartable**, fuera del
-control de versiones (`models/` y `src/models/trained/` están ignorados en `.gitignore` y `.dockerignore`, y
-desde este paso también sus manifiestos y sus temporales), con un manifiesto al lado. Conviene decir con
-precisión qué arregla ese manifiesto y qué no: **no hace portable el pickle** —sigue atado a su versión de
-scikit-learn— sino **auditable**. El desajuste de versión, o un artefacto escrito por otra versión del código,
+control de versiones —lo que `.gitignore` y `.dockerignore` ignoran son **patrones** dentro de `models/` y
+`src/models/trained/` (los `.pkl`, sus manifiestos y sus temporales), no las carpetas—, y con **la procedencia
+dentro del propio archivo**: el artefacto es un solo fichero con una cabecera que lleva el manifiesto y el
+sha256 de todo lo que va detrás, de modo que guardarlo es un único `os.replace` y no existe ninguna ventana en
+la que un corte destruya el modelo anterior. La copia legible que queda al lado es informativa: si falta o está
+rancia, se anota y el modelo se sigue usando, porque quien manda es la cabecera. Conviene decir con precisión
+qué arregla eso y qué no: **no hace portable el pickle** —sigue atado a su versión de scikit-learn— sino
+**auditable**. El desajuste de versión, o un artefacto escrito por otra versión del código,
 dejan de ser una excepción a mitad de pantalla y pasan a ser una negativa que dice por qué; y la antigüedad del
 modelo deja de ser invisible, que era el riesgo de verdad de guardar predicciones: una pantalla que enseña un
 modelo de hace semanas junto a datos de hoy **sin avisar**.
 
 **El límite honesto, para no vender el manifiesto como lo que no es:** ese pickle local sigue ejecutando código
-al cargarse, y el manifiesto **no es una firma** —quien pueda escribir el `.pkl` puede reescribir el sha256 que
-tiene al lado—. Lo que lo hace aceptable no es el manifiesto, es que lo produce la propia máquina con las
+al cargarse, y la comprobación **no es una firma**. El sha256 de la cabecera detecta que el modelo se ha
+alterado, incluso sin cambiar de longitud; lo que no detecta es a quien reescriba **el archivo entero**,
+cabecera incluida. Lo que lo hace aceptable no es el manifiesto, es que lo produce la propia máquina con las
 herramientas del repositorio y nunca se descarga de ningún sitio. Si alguna vez hubiera que mover uno entre
 máquinas, la respuesta correcta no es firmarlo: es exportarlo a JSON como el clasificador de texto, que es
 precisamente el caso para el que se construyó ese precedente.
