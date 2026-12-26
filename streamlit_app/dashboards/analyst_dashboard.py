@@ -55,6 +55,7 @@ _PROBLEMS = {
     "ilegible": "the model file cannot be read ({error})",
     "contenido": "its content does not match the sha256 in its header (altered or damaged after it was saved)",
     "version": "it was written with {libreria} {escrita} and this environment has {actual}",
+    "falta_libreria": "it was written with {libreria} {escrita}, which cannot be imported here",
     "esquema": "it was written by a different version of the code or libraries (schema mismatch)",
 }
 _NOTES = {

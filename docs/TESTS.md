@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**73 archivos · 1638 funciones de test · 1956 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**73 archivos · 1641 funciones de test · 1962 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -59,7 +59,7 @@
 | [`tests/test_ml_places.py`](#teststest_ml_placespy) | 31 | 31 |
 | [`tests/test_ml_text_classifier.py`](#teststest_ml_text_classifierpy) | 44 | 57 |
 | [`tests/test_ml_validation.py`](#teststest_ml_validationpy) | 31 | 33+ |
-| [`tests/test_model_manifest.py`](#teststest_model_manifestpy) | 51 | 61+ |
+| [`tests/test_model_manifest.py`](#teststest_model_manifestpy) | 54 | 67+ |
 | [`tests/test_normalize_bronze_timestamps.py`](#teststest_normalize_bronze_timestampspy) | 15 | 15 |
 | [`tests/test_operations_dashboard.py`](#teststest_operations_dashboardpy) | 7 | 7+ |
 | [`tests/test_operations_status.py`](#teststest_operations_statuspy) | 11 | 16 |
@@ -1610,6 +1610,9 @@
 - `test_una_copia_que_no_cuadra_es_una_nota_y_no_invalida_el_modelo` — Manda lo que va dentro del artefacto: la copia de al lado es para personas.
 - `test_otra_version_de_cualquiera_de_las_tres_librerias_rechaza_el_artefacto` ×3 — Vale para todos los artefactos, también los ensembles (sin esquema): los tres ponen objetos dentro del pickle.
 - `test_un_corte_en_cualquiera_de_los_renombrados_deja_un_modelo_utilizable` ×2 — Regresión de QA: con el manifiesto renombrado antes que el `.pkl`, un corte entre los dos (en Windows basta otro lector abierto) dejaba una pareja que no casaba y se perdían el modelo anterior y el nuevo.
+- `test_la_longitud_se_compara_con_el_archivo_abierto_y_no_con_la_ruta` — Regresión de QA: en Linux otro guardado puede renombrar encima entre la apertura y el `stat`, y un modelo entero se rechazaba como incompleto. En Windows ese renombrado no puede ocurrir, así que se inyecta el desajuste: mirar la ruta da otro tamaño que mirar el descriptor.
+- `test_el_contenido_entero_va_a_disco_antes_de_renombrar` ×2 — Regresión de QA: sin `flush` y `fsync`, un corte de corriente tras el renombrado podía dejar un archivo vacío en lugar del modelo anterior. Al sincronizar, el temporal ya tiene byte a byte lo que acabará publicado.
+- `test_un_artefacto_con_xgboost_exige_el_mismo_xgboost` ×3 — La imagen Docker no lleva xgboost: un ensemble entrenado con él en el host se daba por disponible allí y no se podía cargar.
 - `test_train_ensemble_models_escribe_el_manifiesto` — El entrenador del ensemble deja cada `.pkl` con un manifiesto que describe sus filas, y la API lo sigue pudiendo cargar.
 - `test_train_models_escribe_el_manifiesto` — El entrenador del modelo simple por ruta, igual.
 - `test_los_entrenadores_no_escriben_encima_del_modelo_anterior` ×2 — Abrían el `.pkl` vivo y volcaban encima: un corte a medias dejaba el único modelo truncado.

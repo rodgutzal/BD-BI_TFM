@@ -65,6 +65,7 @@ PROBLEMAS = {
     "ilegible": "no se pudo leer el archivo del modelo ({error})",
     "contenido": "el contenido no coincide con el sha256 de su cabecera (se alteró o se dañó después de guardarlo)",
     "version": "se escribió con {libreria} {escrita} y aquí hay {actual}",
+    "falta_libreria": "se escribió con {libreria} {escrita} y aquí no se puede importar",
     "esquema": "lo escribió otra versión del código o de las librerías (el esquema no coincide: variables, "
     "estimadores, objetivo o preparación)",
 }
@@ -151,12 +152,20 @@ def archivo_temporal(destino):
         temporal.unlink(missing_ok=True)
 
 
+def _version_xgboost() -> str | None:
+    """La versión de xgboost que hay aquí, o None si no se puede importar. Es opcional (solo en requirements-dev.txt: la
+    imagen Docker no lo lleva), así que se importa solo cuando un artefacto lo usa."""
+    try:
+        import xgboost
+    except Exception:  # sin el paquete, o con él pero sin su librería nativa
+        return None
+    return xgboost.__version__
+
+
 def _manifiesto(datos: Dict, usa_xgboost: bool, esquema: str | None) -> Dict:
     versiones = {"numpy": np.__version__, "pandas": pd.__version__, "scikit-learn": sklearn.__version__}
     if usa_xgboost:
-        import xgboost
-
-        versiones["xgboost"] = xgboost.__version__
+        versiones["xgboost"] = _version_xgboost()
     manifiesto = {
         "formato": FORMATO,
         "procedencia": {
@@ -204,6 +213,11 @@ def guardar_artefacto(
                 sha = _sha_contenido(f)  # releyendo lo escrito: así no hay que tener el modelo serializado en memoria
                 f.seek(len(MAGIA))
                 f.write(total.to_bytes(_BYTES_LONGITUD, "big") + sha)
+            # A disco ANTES de renombrar: sin esto, un corte de corriente puede dejar el nombre nuevo apuntando a un
+            # archivo vacío o a medias, con el modelo anterior ya perdido. No se sincroniza la carpeta: tras el corte
+            # puede quedar el anterior en vez del nuevo, que sigue siendo un modelo entero.
+            f.flush()
+            os.fsync(f.fileno())
         if manifiesto is not None:
             archivo = {"nombre": ruta.name, "bytes": total, "sha256_contenido": sha.hex()}
         os.replace(temporal, ruta)
@@ -255,7 +269,9 @@ def diagnosticar(ruta, esquema: str | None = None) -> list:
             if f.read(len(MAGIA)) != MAGIA:
                 return [("sin_manifiesto", {})]
             longitud, sha = int.from_bytes(f.read(_BYTES_LONGITUD), "big"), f.read(_BYTES_SHA)
-            if longitud != ruta.stat().st_size:
+            # Del descriptor abierto y no de la ruta: en Linux (el contenedor) otro guardado puede renombrar encima
+            # mientras se lee, y el tamaño del archivo nuevo haría rechazar como incompleto uno que está entero.
+            if longitud != os.fstat(f.fileno()).st_size:
                 return [("incompleto", {})]
             if _sha_contenido(f) != sha:
                 return [("contenido", {})]
@@ -265,6 +281,8 @@ def diagnosticar(ruta, esquema: str | None = None) -> list:
             return [("formato", {"formato": repr(m["formato"]), "esperado": FORMATO})]
         datos, versiones = m["datos"], m["procedencia"]["versiones"]
         actuales = {"numpy": np.__version__, "pandas": pd.__version__, "scikit-learn": sklearn.__version__}
+        if "xgboost" in versiones:  # solo la declaran los ensembles que lo llevan dentro
+            actuales["xgboost"] = _version_xgboost()
         escritas = {libreria: versiones[libreria] for libreria in actuales}
         # las claves que las pantallas van a mostrar: que falten se dice aquí y no con un KeyError al pintarlas
         m["procedencia"]["commit"], m["procedencia"]["ejecutado_utc"]
@@ -275,9 +293,13 @@ def diagnosticar(ruta, esquema: str | None = None) -> list:
     except Exception as e:  # deserializar un manifiesto dañado puede lanzar casi cualquier cosa
         return [("manifiesto_ilegible", {"error": f"{type(e).__name__}: {e}"})]
 
-    # Las tres cuyos objetos van dentro del pickle: deserializarlos con otra versión no está garantizado.
+    # Las librerías cuyos objetos van dentro del pickle: deserializarlos con otra versión no está garantizado, y sin la
+    # librería no se puede.
     problemas = [
-        ("version", {"libreria": libreria, "escrita": escritas[libreria], "actual": actual})
+        (
+            "falta_libreria" if actual is None else "version",
+            {"libreria": libreria, "escrita": escritas[libreria], "actual": actual},
+        )
         for libreria, actual in actuales.items()
         if escritas[libreria] != actual
     ]
@@ -294,10 +316,8 @@ def anotar(ruta) -> list:
     try:
         archivo = json.loads(ruta_manifiesto(ruta).read_text(encoding="utf-8"))["archivo"]
         with open(ruta, "rb") as f:  # solo la cabecera: que el contenido cuadra con ella lo comprueba `diagnosticar`
-            cabecera = f.read(_PREFIJO)
-        coincide = (
-            archivo["bytes"] == ruta.stat().st_size and archivo["sha256_contenido"] == cabecera[-_BYTES_SHA:].hex()
-        )
+            cabecera, tamano = f.read(_PREFIJO), os.fstat(f.fileno()).st_size  # el mismo archivo los dos
+        coincide = archivo["bytes"] == tamano and archivo["sha256_contenido"] == cabecera[-_BYTES_SHA:].hex()
     except (OSError, ValueError, KeyError, TypeError):
         coincide = False
     return [] if coincide else [("copia_rancia", {})]

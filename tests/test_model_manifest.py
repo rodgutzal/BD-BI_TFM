@@ -13,6 +13,7 @@ import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -218,6 +219,72 @@ def test_un_corte_en_cualquiera_de_los_renombrados_deja_un_modelo_utilizable(art
     assert (mm.cargar_artefacto(artefacto), mm.leer_manifiesto(artefacto)["datos"]["filas"]) == esperado
     assert [c for c, _ in mm.anotar(artefacto)] == ([] if cual == 1 else ["copia_rancia"])
     assert not list(artefacto.parent.glob("*.tmp"))
+
+
+def test_la_longitud_se_compara_con_el_archivo_abierto_y_no_con_la_ruta(artefacto, monkeypatch):
+    """Regresión de QA: en Linux otro guardado puede renombrar encima entre la apertura y el `stat`, y un modelo entero
+    se rechazaba como incompleto. En Windows ese renombrado no puede ocurrir, así que se inyecta el desajuste: mirar la
+    ruta da otro tamaño que mirar el descriptor."""
+    real = os.stat
+
+    def otro_archivo_en_la_ruta(ruta, *args, **kwargs):
+        estado = real(ruta, *args, **kwargs)
+        if str(ruta) != str(artefacto):
+            return estado
+        campos = list(estado)
+        campos[6] += 100  # st_size
+        return os.stat_result(campos)
+
+    monkeypatch.setattr(os, "stat", otro_archivo_en_la_ruta)
+    assert artefacto.stat().st_size != len(artefacto.read_bytes())  # la inyección alcanza a quien mire la ruta
+    assert mm.diagnosticar(artefacto) == [] == mm.anotar(artefacto)
+
+
+@pytest.mark.parametrize("con_manifiesto", [True, False], ids=["con-manifiesto", "pickle-corriente"])
+def test_el_contenido_entero_va_a_disco_antes_de_renombrar(tmp_path, monkeypatch, con_manifiesto):
+    """Regresión de QA: sin `flush` y `fsync`, un corte de corriente tras el renombrado podía dejar un archivo vacío en
+    lugar del modelo anterior. Al sincronizar, el temporal ya tiene byte a byte lo que acabará publicado."""
+    ruta = tmp_path / "m.pkl"
+    pasos, sincronizar, reemplazar = [], os.fsync, os.replace
+
+    def fsync(descriptor):
+        (temporal,) = tmp_path.glob("m.pkl.*.tmp")
+        pasos.append(("fsync", temporal.read_bytes()))
+        sincronizar(descriptor)
+
+    def replace(origen, destino):
+        if Path(destino) == ruta:
+            pasos.append(("replace", Path(origen).read_bytes()))
+        reemplazar(origen, destino)
+
+    monkeypatch.setattr(mm.os, "fsync", fsync)
+    monkeypatch.setattr(mm.os, "replace", replace)
+    if con_manifiesto:
+        _escribir(ruta)
+    else:
+        mm.guardar_artefacto(ruta, b"contenido del modelo")
+    assert [paso for paso, _ in pasos] == ["fsync", "replace"]
+    assert pasos[0][1] == pasos[1][1] == ruta.read_bytes()
+
+
+@pytest.mark.parametrize(
+    "instalado, codigo",
+    [("2.0.0", None), ("9.9.9", "version"), (None, "falta_libreria")],
+    ids=["la-misma", "otra", "sin-xgboost"],
+)
+def test_un_artefacto_con_xgboost_exige_el_mismo_xgboost(tmp_path, monkeypatch, instalado, codigo):
+    """La imagen Docker no lleva xgboost: un ensemble entrenado con él en el host se daba por disponible allí y no se
+    podía cargar."""
+    ruta = tmp_path / "m.pkl"
+    monkeypatch.setitem(sys.modules, "xgboost", SimpleNamespace(__version__="2.0.0"))
+    _escribir(ruta, usa_xgboost=True)
+    # None en sys.modules hace que `import xgboost` falle como si no estuviera instalado
+    monkeypatch.setitem(sys.modules, "xgboost", instalado and SimpleNamespace(__version__=instalado))
+    problemas = mm.diagnosticar(ruta)
+    assert [c for c, _ in problemas] == ([codigo] if codigo else [])
+    for c, valores in problemas:
+        assert "xgboost 2.0.0" in mm.PROBLEMAS[c].format(**valores)
+        assert "xgboost 2.0.0" in ad._PROBLEMS[c].format(**valores)
 
 
 # ---------------------------------------------------------------------------
