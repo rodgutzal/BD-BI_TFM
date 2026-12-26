@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**73 archivos · 1609 funciones de test · 1919 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**73 archivos · 1625 funciones de test · 1938 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -59,7 +59,7 @@
 | [`tests/test_ml_places.py`](#teststest_ml_placespy) | 31 | 31 |
 | [`tests/test_ml_text_classifier.py`](#teststest_ml_text_classifierpy) | 44 | 57 |
 | [`tests/test_ml_validation.py`](#teststest_ml_validationpy) | 31 | 33+ |
-| [`tests/test_model_manifest.py`](#teststest_model_manifestpy) | 22 | 24+ |
+| [`tests/test_model_manifest.py`](#teststest_model_manifestpy) | 38 | 43+ |
 | [`tests/test_normalize_bronze_timestamps.py`](#teststest_normalize_bronze_timestampspy) | 15 | 15 |
 | [`tests/test_operations_dashboard.py`](#teststest_operations_dashboardpy) | 7 | 7+ |
 | [`tests/test_operations_status.py`](#teststest_operations_statuspy) | 11 | 16 |
@@ -1625,6 +1625,22 @@
 - `test_si_no_se_puede_guardar_se_avisa_y_el_resultado_se_ve` — Una carpeta no escribible no puede costar el modelo recién entrenado.
 - `test_analyst_muestra_la_procedencia_del_modelo_verificado` — Un modelo íntegro se cuenta como entrenado y dice de cuándo es, con qué datos y cuántas filas por fuente.
 - `test_analyst_dice_por_que_no_usa_un_modelo` ×2 — Un `.pkl` sin manifiesto (o un manifiesto sin su `.pkl`) se nombra como fallo, no como «no hay modelos».
+- `test_un_artefacto_de_otro_esquema_se_rechaza` — Regresión de revisión: el sha256 y la versión de scikit-learn cuadran aunque el código ya use otras variables. Sin esquema en el manifiesto (los escritos antes) tampoco vale, y quien no pide esquema (el ensemble) no cambia.
+- `test_con_otras_variables_la_pantalla_lo_dice_y_no_revienta` — Regresión de revisión: los `.pkl` sobreviven en el volumen al reconstruir la imagen. Con otras variables, el `scaler.transform` lanzaba una excepción que se llevaba las pestañas de detrás.
+- `test_un_fallo_al_preparar_la_entrada_degrada_a_un_mensaje` — La huella del esquema no lo prevé todo: si preparar o predecir falla, se dice en la sección, se puede reentrenar y las pestañas posteriores siguen.
+- `test_una_interrupcion_al_guardar_no_destruye_el_modelo_vivo` ×2 — Regresión de revisión: se escribían cientos de MB encima del artefacto, así que un disco lleno o un `docker compose stop` dejaban uno truncado en lugar del válido. Tampoco quedan temporales.
+- `test_escribir_manifiesto_interrumpido_conserva_el_anterior` — El mismo fallo en el manifiesto: truncado, el modelo que acompaña dejaba de poder cargarse.
+- `test_el_commit_sobrevive_a_un_status_que_no_termina` ×3 — Regresión de revisión: `rev-parse` y `status` compartían `try`, y el `status` (que recorre data/) al agotar el tiempo convertía en «desconocido» un commit ya leído.
+- `test_sin_git_el_commit_sale_de_la_imagen_o_se_dice_por_que` — Dentro de Docker no hay `.git`: el manifiesto usa el commit horneado y, si no lo hay, dice qué faltó.
+- `test_la_imagen_hornea_el_commit_que_le_pasa_compose` — El nombre del archivo y del argumento tienen que casar entre Dockerfile, compose y el módulo; si no, el manifiesto vuelve a no saber el commit sin que nada falle.
+- `test_un_rerun_no_vuelve_a_evaluar_ni_a_dibujar_el_arbol_y_un_modelo_nuevo_si` — Regresión de revisión visual: con un modelo guardado cada clic volvía a predecir con el bosque toda la ventana y a rasterizar el árbol. Guardar otro modelo invalida las dos cachés.
+- `test_lo_entrenado_en_la_sesion_lo_sigue_diciendo` — Regresión de revisión visual: al pulsar el botón de regresión, el aviso de clasificación pasaba a «cargado de disco, no se ha reentrenado». Una sesión nueva sí lo carga de disco.
+- `test_sin_modelo_guardado_la_pantalla_lo_dice` — Antes solo se veían el coste y el botón: no quedaba claro que no hubiera modelo. Con uno guardado, no sale.
+- `test_regresion_dice_con_cuantas_filas_evalua_y_de_cuando_como_clasificacion` — Regresión de revisión visual: regresión daba RMSE sin decir sobre cuántas filas ni de qué fechas, ni recién entrenada ni cargada de disco.
+- `test_los_rotulos_no_se_recortan_a_1024_px` — Recortes vistos en el navegador a 1024 px: la etiqueta de la tarjeta de AUC y los títulos de importancia, que van en media columna. Se acortan o parten en líneas; agrandar la figura no ayudaría (el navegador la reescala).
+- `test_analyst_no_rehashea_los_modelos_en_cada_rerun` — Regresión de revisión: se recalculaba el sha256 de cientos de MB en cada clic de cualquier pestaña. Si el archivo cambia se vuelve a verificar.
+- `test_analyst_dice_el_fallo_en_un_solo_idioma_y_nombra_el_archivo_una_vez` — Regresión de revisión visual: la frase mezclaba inglés y español, repetía el nombre del archivo y la del manifiesto huérfano se leía al revés.
+- `test_cada_problema_y_cada_commit_desconocido_tienen_frase_en_ingles` — Un código nuevo sin traducir rompería la pestaña justo cuando algo va mal.
 
 ## `tests/test_normalize_bronze_timestamps.py`
 

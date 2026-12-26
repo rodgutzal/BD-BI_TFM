@@ -19,9 +19,12 @@ sobrestima la calidad con datos futuros.
 
 from __future__ import annotations
 
+import hashlib
 import io
+import os
 import pickle
 import sys
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -178,30 +181,56 @@ CLAVES_ARTEFACTO = {
 # Un modelo de disco solo se evalúa con filas posteriores a su entrenamiento. Con menos de un ciclo diario de horas
 # (la estacionalidad dominante del tráfico) la métrica depende de en qué horas cayeron, así que no se enseña.
 MIN_HORAS_EVALUACION = 24
+# Las sesiones de Streamlit son hilos del mismo proceso: sin esto, dos guardados a la vez podían dejar el manifiesto de
+# uno junto al modelo del otro.
+_CANDADO_GUARDADO = threading.Lock()
 
 
 def _ruta_artefacto(clave: str) -> Path:
     return Path(DIR_ARTEFACTOS) / ARTEFACTOS[clave]
 
 
+def _esquema(clave: str) -> str:
+    """Huella de las variables con que ESTE código prepara la entrada del modelo de `clave`."""
+    return model_manifest.huella_esquema(
+        {
+            "numericas": NUM_COLS,
+            "categoricas": CAT_COLS,
+            "otras": OTHER_COLS,
+            "grupos_de_clima": WEATHER_GROUPS,
+            "claves": sorted(CLAVES_ARTEFACTO[clave]),
+        }
+    )
+
+
 def _guardar_modelo(clave: str, res: dict) -> dict | None:
-    """Guarda el artefacto y su manifiesto; devuelve el manifiesto, o None (avisando) si no se pudo escribir."""
+    """Guarda el artefacto y su manifiesto; devuelve el manifiesto, o None (avisando) si no se pudo escribir.
+
+    Todo se escribe en temporales y se renombra al final: son cientos de MB, y una interrupción a medias (disco lleno,
+    `docker compose stop`, el límite de memoria) no puede llevarse por delante el modelo que ya valía.
+    """
     ruta = _ruta_artefacto(clave)
     try:
         ruta.parent.mkdir(parents=True, exist_ok=True)
-        with open(ruta, "wb") as f:
-            pickle.dump(res["artefacto"], f)
-        return model_manifest.escribir_manifiesto(ruta, res["datos"])
+        with model_manifest.archivo_temporal(ruta) as temporal:
+            with open(temporal, "wb") as f:
+                pickle.dump(res["artefacto"], f)
+            with _CANDADO_GUARDADO:
+                manifiesto = model_manifest.escribir_manifiesto(
+                    ruta, res["datos"], esquema=_esquema(clave), contenido=temporal
+                )
+                os.replace(temporal, ruta)
+        return manifiesto
     except Exception as e:
         st.warning(f"El modelo se entrenó pero no se pudo guardar en disco ({type(e).__name__}: {e}).")
         return None
 
 
 @st.cache_resource(show_spinner="Cargando el modelo guardado en disco...", max_entries=len(ARTEFACTOS))
-def _leer_artefacto(ruta: str, clave: str, huella: tuple):
+def _leer_artefacto(ruta: str, clave: str, huella: tuple, esquema: str):
     """(artefacto, manifiesto, problemas). Se verifica antes de deserializar. `huella` (fecha y tamaño de los dos
     archivos) invalida la caché cuando cambian, sin recalcular el sha256 de cientos de MB en cada rerun."""
-    problemas = model_manifest.verificar_artefacto(ruta)
+    problemas = model_manifest.verificar_artefacto(ruta, esquema)
     if problemas:
         return None, None, problemas
     try:
@@ -210,14 +239,10 @@ def _leer_artefacto(ruta: str, clave: str, huella: tuple):
         faltan = CLAVES_ARTEFACTO[clave] - set(artefacto)
         if faltan:
             return None, None, [f"el artefacto no tiene la estructura esperada (falta {', '.join(sorted(faltan))})"]
+        manifiesto = model_manifest.leer_manifiesto(ruta)
     except Exception as e:
         return None, None, [f"no se pudo deserializar: {type(e).__name__}: {e}"]
-    return artefacto, model_manifest.leer_manifiesto(ruta), []
-
-
-def _huella(ruta: Path) -> tuple:
-    estados = (p.stat() if p.exists() else None for p in (ruta, model_manifest.ruta_manifiesto(ruta)))
-    return tuple((e.st_mtime_ns, e.st_size) if e else None for e in estados)
+    return artefacto, manifiesto, []
 
 
 def _filas_de_evaluacion(d: pd.DataFrame, categorias: dict, timestamp_max: str) -> tuple[pd.DataFrame, int]:
@@ -260,6 +285,7 @@ def _evaluar_guardado(clave: str, artefacto: dict, manifiesto: dict, d: pd.DataF
     res = {
         "n_train": manifiesto["datos"]["filas"],
         "n_test": len(prueba),
+        "rango_prueba": _rango(prueba),
         "sin_nivel": sin_nivel,
         "de_disco": True,
         "importances": artefacto["importances"],
@@ -293,6 +319,14 @@ def _evaluar_guardado(clave: str, artefacto: dict, manifiesto: dict, d: pd.DataF
     return res, ""
 
 
+@st.cache_resource(show_spinner="Evaluando el modelo guardado...", max_entries=len(ARTEFACTOS))
+def _evaluar_en_cache(clave: str, ruta: str, huella: tuple, d: pd.DataFrame, _artefacto: dict, _manifiesto: dict):
+    """`_evaluar_guardado` una sola vez por modelo y datos: sin caché, predecir con el bosque toda la ventana posterior
+    al corte se repetía en cada clic de la pantalla. El artefacto no se hashea; lo identifica `huella`, así que un
+    modelo nuevo se vuelve a evaluar."""
+    return _evaluar_guardado(clave, _artefacto, _manifiesto, d)
+
+
 def _fecha(iso: str) -> str:
     return f"{pd.Timestamp(iso):%Y-%m-%d %H:%M} UTC"
 
@@ -308,35 +342,51 @@ def _texto_artefacto(clave: str, manifiesto: dict) -> str:
     )
 
 
+def _rango(d: pd.DataFrame) -> tuple[str, str]:
+    """Primera y última marca de tiempo de las filas de prueba."""
+    return d["timestamp"].min().isoformat(), d["timestamp"].max().isoformat()
+
+
+def _texto_particion(res: dict) -> str:
+    """Con cuántas filas se entrenó, con cuántas se evalúa y de cuándo son estas; igual en las dos secciones."""
+    antiguas, recientes = (
+        ("las del entrenamiento guardado", "las posteriores")
+        if res.get("de_disco")
+        else ("las más antiguas", "las más recientes")
+    )
+    desde, hasta = res["rango_prueba"]
+    return (
+        f"Partición cronológica: {res['n_train']:,} train ({antiguas}) / {res['n_test']:,} test ({recientes}, "
+        f"de {_fecha(desde)} a {_fecha(hasta)})"
+    )
+
+
+def _marca_de_sesion(clave: str) -> str:
+    return f"pm_trained_{clave}"
+
+
 def _resultado(clave: str, d: pd.DataFrame, ajustar) -> dict | None:
     """Resultado que se enseña en la sección: el modelo guardado si es válido; si no, uno recién entrenado cuando se
     pide. None si no hay nada que enseñar."""
     ruta = _ruta_artefacto(clave)
     reentrenar = f"↻ Reentrenar: {SECCIONES[clave][0]}"
     if model_manifest.existe_artefacto(ruta):
-        artefacto, manifiesto, problemas = _leer_artefacto(str(ruta), clave, _huella(ruta))
+        huella = model_manifest.huella_archivos(ruta)
+        artefacto, manifiesto, problemas = _leer_artefacto(str(ruta), clave, huella, _esquema(clave))
         if problemas:
-            st.error("Hay un modelo guardado en disco, pero **no se usa**: " + "; ".join(problemas) + ".")
+            st.error(
+                f"Hay un modelo guardado en `models/{ARTEFACTOS[clave]}`, pero **no se usa**: "
+                + "; ".join(problemas)
+                + "."
+            )
         else:
             cabecera = st.empty()  # la procedencia va encima del botón aunque se sepa después si se reentrena
             if not st.button(reentrenar, key=f"pm_retrain_{clave}"):
-                res, motivo = _evaluar_guardado(clave, artefacto, manifiesto, d)
-                cabecera.info(
-                    "💾 **Modelo cargado de disco, no se ha reentrenado.** "
-                    + _texto_artefacto(clave, manifiesto)
-                    + " La base ha podido crecer desde entonces: solo se evalúa con mediciones posteriores a su "
-                    "último dato de entrenamiento."
-                )
-                if res is None:
-                    st.warning(motivo)
-                elif res["sin_nivel"]:
-                    st.caption(
-                        f"{res['sin_nivel']:,} mediciones posteriores quedan fuera de la evaluación: traen un corredor, "
-                        "fuente o clima que el modelo no vio al entrenar."
-                    )
-                return res
+                return _mostrar_guardado(cabecera, clave, huella, artefacto, manifiesto, d)
             ajustar.clear()  # sin esto, «Reentrenar» con los mismos datos devolvería el objeto cacheado
             return _entrenar_y_guardar(clave, d, ajustar)
+    elif not st.session_state.get(_flag(clave)):
+        st.info("**No hay ningún modelo guardado** para esta sección. Se entrena al pulsar el botón.")
     if not _solicitado(clave):
         return None
     # Solo se llega con «Reentrenar» pulsado aquí si no se pudo guardar: sin artefacto, el ajuste sigue en caché.
@@ -347,12 +397,46 @@ def _resultado(clave: str, d: pd.DataFrame, ajustar) -> dict | None:
     return res
 
 
+def _mostrar_guardado(cabecera, clave: str, huella: tuple, artefacto: dict, manifiesto: dict, d: pd.DataFrame):
+    """Procedencia y evaluación del modelo de disco. Un fallo al preparar la entrada o predecir se dice en la sección:
+    la comprobación del esquema no puede preverlo todo y una excepción se llevaba las pestañas de detrás."""
+    try:
+        res, motivo = _evaluar_en_cache(clave, str(_ruta_artefacto(clave)), huella, d, artefacto, manifiesto)
+        procedencia = _texto_artefacto(clave, manifiesto)
+    except Exception as e:
+        cabecera.error(
+            f"El modelo guardado en `models/{ARTEFACTOS[clave]}` **no se pudo evaluar** ({type(e).__name__}: {e}). "
+            "Reentrénalo con el botón."
+        )
+        return None
+    if st.session_state.get(_marca_de_sesion(clave)) == huella:
+        cabecera.info("💾 **Entrenado en esta sesión y guardado.** " + procedencia)
+    else:
+        cabecera.info(
+            "💾 **Modelo cargado de disco, no se ha reentrenado.** "
+            + procedencia
+            + " La base ha podido crecer desde entonces: solo se evalúa con mediciones posteriores a su último dato de "
+            "entrenamiento."
+        )
+    if res is None:
+        st.warning(motivo)
+    elif res["sin_nivel"]:
+        st.caption(
+            f"{res['sin_nivel']:,} mediciones posteriores quedan fuera de la evaluación: traen un corredor, fuente o "
+            "clima que el modelo no vio al entrenar."
+        )
+    return res
+
+
 def _entrenar_y_guardar(clave: str, d: pd.DataFrame, ajustar) -> dict:
     res = ajustar(d)
     manifiesto = _guardar_modelo(clave, res)
     if manifiesto:
         ajustar.clear()  # el siguiente rerun lee el de disco: no tener dos copias de un bosque de cientos de MB
-        st.info("💾 **Entrenado ahora y guardado.** " + _texto_artefacto(clave, manifiesto))
+        _leer_artefacto.clear()  # ni el modelo sustituido retenido en las cachés de carga y evaluación
+        _evaluar_en_cache.clear()
+        st.session_state[_marca_de_sesion(clave)] = model_manifest.huella_archivos(_ruta_artefacto(clave))
+        st.info("💾 **Entrenado en esta sesión y guardado.** " + _texto_artefacto(clave, manifiesto))
     return res
 
 
@@ -413,6 +497,7 @@ def _fit_classification(d: pd.DataFrame):
         "importances": importances,
         "n_train": len(X_train),
         "n_test": len(X_test),
+        "rango_prueba": _rango(d[~es_entrenamiento]),
         "model": rf_best,
         "feature_names": list(X.columns),
         "datos": model_manifest.resumen_datos(d[es_entrenamiento]),
@@ -625,7 +710,8 @@ def _figura_roc(y_test, curvas: list[tuple[str, np.ndarray]]) -> go.Figure:
         fpr, tpr, _ = roc_curve(y_test, prob)
         fig.add_trace(go.Scatter(x=fpr, y=tpr, mode="lines", name=nombre))
     fig.add_trace(go.Scatter(x=[0, 1], y=[0, 1], mode="lines", line=dict(dash="dash", color="gray"), name="Azar"))
-    fig.update_xaxes(title="1 - Especificidad", range=[0, 1], constrain="domain")
+    # «allow»: la marca «1» cae en el borde del área y, a 1024 px, Plotly la ocultaba por sobresalir.
+    fig.update_xaxes(title="1 - Especificidad", range=[0, 1], constrain="domain", ticklabeloverflow="allow")
     fig.update_yaxes(title="Sensibilidad", range=[0, 1], scaleanchor="x", scaleratio=1, constrain="domain")
     fig.update_layout(
         title="Curva ROC (test)",
@@ -809,6 +895,24 @@ def _png_arbol(fig) -> bytes:
     return buf.getvalue()
 
 
+def _huella_arbol(arbol, feature_names: list[str]) -> str:
+    """Identifica lo que se dibuja (cortes, proporciones y nombres): vale igual para un modelo de disco que para uno
+    recién entrenado, y cuesta milisegundos."""
+    t = arbol.tree_
+    h = hashlib.sha256("\0".join(feature_names).encode("utf-8"))
+    for parte in (t.children_left, t.feature, t.threshold, t.value, t.n_node_samples):
+        h.update(np.ascontiguousarray(parte).tobytes())
+    return h.hexdigest()
+
+
+@st.cache_resource(show_spinner="Dibujando el árbol...", max_entries=4)  # una por profundidad del deslizador
+def _arbol_en_cache(huella: str, max_depth_view: int, _modelo, _feature_names: list[str]) -> tuple[bytes, dict]:
+    """(PNG, medidas) del árbol de ejemplo. Dibujarlo son dos pasadas de matplotlib más el PNG a 200 dpi, y Streamlit
+    ejecuta un desplegable aunque esté cerrado: con el modelo cargado de disco se pagaba en cada clic."""
+    fig, info = _plot_tree_figure(_modelo, _feature_names, max_depth_view)
+    return _png_arbol(fig), info
+
+
 def render_classification(d: pd.DataFrame) -> None:
     st.subheader("🚦 Clasificación: `mobility_level`")
     st.caption(
@@ -838,7 +942,7 @@ def render_classification(d: pd.DataFrame) -> None:
     c1.metric("Accuracy — Random Forest", f"{m_rf['Accuracy']:.1%}", f"vs {m_logit['Accuracy']:.1%} logística")
     c2.metric("Balanced Accuracy — RF", f"{m_rf['Balanced Accuracy']:.1%}")
     c3.metric(
-        f"AUC — RF (CV temporal {N_PLIEGUES_CV} pliegues)",
+        "AUC (CV temporal) — RF",  # corto a propósito: con los pliegues se recortaba a 1024 px
         _formatear_auc(res["cv_auc"]),
         help=(
             f"max_features óptimo: {res['best_max_features']}. Media del AUC en los {N_PLIEGUES_CV} pliegues de "
@@ -849,14 +953,7 @@ def render_classification(d: pd.DataFrame) -> None:
 
     n_alta = int(y_test.sum())
     n_total = len(y_test)
-    partes = (
-        ("las del entrenamiento guardado", "las posteriores") if de_disco else ("las más antiguas", "las más recientes")
-    )
-    st.info(
-        f"Partición cronológica: {res['n_train']:,} train ({partes[0]}) / {res['n_test']:,} test ({partes[1]}) · "
-        f"{n_alta}/{n_total} ({n_alta/n_total:.1%}) en 'Alta demora'.",
-        icon="ℹ️",
-    )
+    st.info(f"{_texto_particion(res)} · {n_alta}/{n_total} ({n_alta/n_total:.1%}) en 'Alta demora'.", icon="ℹ️")
 
     col_roc, col_imp = st.columns(2)
 
@@ -868,7 +965,8 @@ def render_classification(d: pd.DataFrame) -> None:
     with col_imp:
         top = res["importances"].head(12).sort_values()
         fig = go.Figure(go.Bar(x=top.values, y=top.index, orientation="h", marker_color="#2c7fb8"))
-        fig.update_layout(title="Importancia de variables — Random Forest", template="plotly_dark", height=420)
+        # en dos líneas: a 1024 px la media columna no da para el título en una
+        fig.update_layout(title="Importancia de variables<br>Random Forest", template="plotly_dark", height=420)
         st.plotly_chart(fig, width="stretch")
         st.caption(_texto_importancia_rf(res["importances"], len(top)))
 
@@ -896,8 +994,8 @@ def render_classification(d: pd.DataFrame) -> None:
             key="pm_tree_depth",
             help="Solo limita lo que se dibuja; el árbol entrenado internamente es más profundo.",
         )
-        fig_tree, info_arbol = _plot_tree_figure(res["model"], res["feature_names"], max_depth_view)
-        png = _png_arbol(fig_tree)
+        huella = _huella_arbol(res["model"].estimators_[0], res["feature_names"])
+        png, info_arbol = _arbol_en_cache(huella, max_depth_view, res["model"], res["feature_names"])
         st.image(png, width="stretch")
         st.download_button(
             f"⬇️ Descargar el árbol en PNG a tamaño completo ({info_arbol['png_ancho_px']:,.0f} px de ancho)",
@@ -945,6 +1043,9 @@ def _fit_regression(d: pd.DataFrame):
     importances = pd.Series(gbr.feature_importances_, index=X.columns).sort_values(ascending=False)
 
     return {
+        "n_train": len(X_train),
+        "n_test": len(X_test),
+        "rango_prueba": _rango(d[~es_entrenamiento]),
         "y_test": y_test,
         "pred_lm": pred_lm,
         "pred_gbr": pred_gbr,
@@ -1028,6 +1129,7 @@ def render_regression(d: pd.DataFrame) -> None:
     res = _resultado("reg", d, _fit_regression)
     if res is None:
         return
+    st.info(f"{_texto_particion(res)}.", icon="ℹ️")
 
     c1, c2 = st.columns(2)
     with c1:
@@ -1068,7 +1170,7 @@ def render_regression(d: pd.DataFrame) -> None:
     with col_imp:
         top = res["importances"].head(12).sort_values()
         fig = go.Figure(go.Bar(x=top.values, y=top.index, orientation="h", marker_color="#d95f02"))
-        fig.update_layout(title="Importancia de variables — Gradient Boosting", template="plotly_dark", height=420)
+        fig.update_layout(title="Importancia de variables<br>Gradient Boosting", template="plotly_dark", height=420)
         st.plotly_chart(fig, width="stretch")
         st.caption(_texto_importancia_gbr(res["importances"], len(top)))
 

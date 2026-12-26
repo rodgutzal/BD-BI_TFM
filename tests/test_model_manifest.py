@@ -5,6 +5,7 @@ Todos los datos son sintéticos.
 """
 
 import json
+import os
 import pickle
 import subprocess
 import sys
@@ -42,6 +43,8 @@ PATRONES_IGNORADOS = [
     "models/*.manifest.json",
     "src/models/trained/*.pkl",
     "src/models/trained/*.manifest.json",
+    "models/*.tmp",
+    "src/models/trained/*.tmp",
 ]
 
 
@@ -188,7 +191,7 @@ def test_ningun_modelo_ni_su_manifiesto_esta_versionado():
             ("models", pm.ARTEFACTOS["reg"]),
             ("src/models/trained", "Msida_Gzira_model.pkl"),
         ]
-        for sufijo in ("", mm.SUFIJO)
+        for sufijo in ("", mm.SUFIJO, ".0a1b.tmp", mm.SUFIJO + ".0a1b.tmp")
     ],
 )
 def test_git_ignora_cada_artefacto_y_su_manifiesto(ruta):
@@ -221,7 +224,9 @@ def _guardar(clave, d):
 
 def _cargar(clave):
     ruta = pm._ruta_artefacto(clave)
-    artefacto, manifiesto, problemas = pm._leer_artefacto(str(ruta), clave, pm._huella(ruta))
+    artefacto, manifiesto, problemas = pm._leer_artefacto(
+        str(ruta), clave, mm.huella_archivos(ruta), pm._esquema(clave)
+    )
     assert problemas == []
     return artefacto, manifiesto
 
@@ -326,7 +331,7 @@ def test_al_volver_a_entrar_se_carga_de_disco_sin_reentrenar(pantalla):
     datos, ajustes = pantalla
     at = _abrir()
     at.button(key="pm_btn_reg").click().run()
-    assert ajustes == ["_fit_regression"] and "Entrenado ahora y guardado" in _infos(at)
+    assert ajustes == ["_fit_regression"] and "Entrenado en esta sesión y guardado" in _infos(at)
     assert pm._ruta_artefacto("reg").exists() and mm.verificar_artefacto(pm._ruta_artefacto("reg")) == []
 
     st.cache_resource.clear()
@@ -388,7 +393,7 @@ def test_un_artefacto_integro_sin_la_estructura_esperada_no_tumba_la_pantalla(pa
     """El sha256 puede cuadrar y el contenido ser de otra versión del código: se dice en vez de reventar."""
     ruta = pm._ruta_artefacto("reg")
     ruta.write_bytes(pickle.dumps({"model": None}))
-    mm.escribir_manifiesto(ruta, mm.resumen_datos(_datos()))
+    mm.escribir_manifiesto(ruta, mm.resumen_datos(_datos()), esquema=pm._esquema("reg"))
     at = _abrir()
     assert any("estructura esperada" in e.value for e in at.error)
 
@@ -456,3 +461,280 @@ def test_analyst_dice_por_que_no_usa_un_modelo(tmp_path, monkeypatch, huerfano):
     assert any("failed verification" in e.value and ruta.name in e.value for e in at.error)
     assert not any("No saved ensemble models" in i.value for i in at.info)
     assert _estado(at) == "⚠️ Failed verification"
+
+
+# ---------------------------------------------------------------------------
+# Esquema de variables, escritura atómica y commit
+# ---------------------------------------------------------------------------
+
+
+def test_un_artefacto_de_otro_esquema_se_rechaza(tmp_path):
+    """Regresión de revisión: el sha256 y la versión de scikit-learn cuadran aunque el código ya use otras variables.
+    Sin esquema en el manifiesto (los escritos antes) tampoco vale, y quien no pide esquema (el ensemble) no cambia."""
+    ruta = tmp_path / "m.pkl"
+    ruta.write_bytes(b"x")
+    datos = mm.resumen_datos(_datos(n=30, filas_sin_clima=()))
+    uno, otro = mm.huella_esquema({"numericas": ["a"]}), mm.huella_esquema({"numericas": ["a", "b"]})
+    assert uno != otro
+    mm.escribir_manifiesto(ruta, datos, esquema=uno)
+    assert mm.verificar_artefacto(ruta, uno) == [] == mm.verificar_artefacto(ruta)
+    assert "esquema" in mm.verificar_artefacto(ruta, otro)[0]
+    mm.escribir_manifiesto(ruta, datos)
+    assert "esquema" in mm.verificar_artefacto(ruta, uno)[0]
+
+
+def test_con_otras_variables_la_pantalla_lo_dice_y_no_revienta(pantalla, monkeypatch):
+    """Regresión de revisión: los `.pkl` sobreviven en el volumen al reconstruir la imagen. Con otras variables, el
+    `scaler.transform` lanzaba una excepción que se llevaba las pestañas de detrás."""
+    _, ajustes = pantalla
+    _guardar("reg", _ingenieria(240))
+    ajustes.clear()
+    monkeypatch.setattr(pm, "NUM_COLS", pm.NUM_COLS[:-1])
+    at = _abrir()
+    assert any("no se usa" in e.value and "esquema" in e.value for e in at.error)
+    assert ajustes == [] and {"pm_btn_reg", "pm_btn_cluster"} <= {b.key for b in at.button}
+
+
+def test_un_fallo_al_preparar_la_entrada_degrada_a_un_mensaje(pantalla, monkeypatch):
+    """La huella del esquema no lo prevé todo: si preparar o predecir falla, se dice en la sección, se puede reentrenar
+    y las pestañas posteriores siguen."""
+    _guardar("reg", _ingenieria(240))
+
+    def falla(*_):
+        raise ValueError("columnas que no casan")
+
+    monkeypatch.setattr(pm, "_matriz_del_modelo", falla)
+    at = _abrir()
+    assert any("no se pudo evaluar" in e.value and "columnas que no casan" in e.value for e in at.error)
+    assert {"pm_retrain_reg", "pm_btn_temporal", "pm_btn_cluster"} <= {b.key for b in at.button}
+
+
+@pytest.mark.parametrize("donde", ["al serializar", "al escribir el manifiesto"])
+def test_una_interrupcion_al_guardar_no_destruye_el_modelo_vivo(monkeypatch, donde):
+    """Regresión de revisión: se escribían cientos de MB encima del artefacto, así que un disco lleno o un
+    `docker compose stop` dejaban uno truncado en lugar del válido. Tampoco quedan temporales."""
+    _guardar("reg", _ingenieria(240))
+    res = pm._fit_regression(_ingenieria(400))  # otro modelo: con el mismo, un reemplazo a destiempo no se notaría
+    ruta = pm._ruta_artefacto("reg")
+    antes = ruta.read_bytes(), mm.ruta_manifiesto(ruta).read_bytes()
+
+    def a_medias(objeto, archivo):
+        archivo.write(b"trozo")
+        raise OSError("disco lleno")
+
+    def manifiesto_a_medias(self, texto, **_):
+        self.write_bytes(texto.encode("utf-8")[:20])
+        raise OSError("disco lleno")
+
+    with monkeypatch.context() as m:
+        if donde == "al serializar":
+            m.setattr(pm.pickle, "dump", a_medias)
+        else:
+            m.setattr(Path, "write_text", manifiesto_a_medias)
+        assert pm._guardar_modelo("reg", res) is None
+
+    assert (ruta.read_bytes(), mm.ruta_manifiesto(ruta).read_bytes()) == antes
+    assert mm.verificar_artefacto(ruta, pm._esquema("reg")) == []
+    assert sorted(p.name for p in ruta.parent.iterdir()) == [ruta.name, mm.ruta_manifiesto(ruta).name]
+
+
+def test_escribir_manifiesto_interrumpido_conserva_el_anterior(artefacto, monkeypatch):
+    """El mismo fallo en el manifiesto: truncado, el modelo que acompaña dejaba de poder cargarse."""
+    antes = mm.ruta_manifiesto(artefacto).read_bytes()
+
+    def falla(origen, destino):
+        raise OSError("interrumpido")
+
+    monkeypatch.setattr(mm.os, "replace", falla)
+    with pytest.raises(OSError):
+        mm.escribir_manifiesto(artefacto, mm.resumen_datos(_datos()))
+    assert mm.ruta_manifiesto(artefacto).read_bytes() == antes
+    assert len(list(artefacto.parent.glob("*.tmp"))) == 0
+
+
+@pytest.mark.parametrize("sucio, esperado", [(None, "abc1234?"), ("", "abc1234"), (" M x", "abc1234+")])
+def test_el_commit_sobrevive_a_un_status_que_no_termina(tmp_path, monkeypatch, sucio, esperado):
+    """Regresión de revisión: `rev-parse` y `status` compartían `try`, y el `status` (que recorre data/) al agotar el
+    tiempo convertía en «desconocido» un commit ya leído."""
+    (tmp_path / ".git").mkdir()
+    monkeypatch.setattr(mm, "_RAIZ", tmp_path)
+
+    def run(orden, **_):
+        if orden[1] == "status" and sucio is None:
+            raise subprocess.TimeoutExpired(orden, 10)
+        return subprocess.CompletedProcess(orden, 0, stdout="abc1234" if orden[1] == "rev-parse" else sucio)
+
+    monkeypatch.setattr(mm.subprocess, "run", run)
+    assert mm._commit() == esperado
+
+
+@pytest.mark.parametrize(
+    "horneado, esperado",
+    [("abc1234\n", "abc1234"), ("", mm.COMMIT_SIN_ARGUMENTO), (None, mm.COMMIT_SIN_GIT)],
+    ids=["con-argumento", "sin-argumento", "sin-archivo"],
+)
+def test_sin_git_el_commit_sale_de_la_imagen_o_se_dice_por_que(tmp_path, monkeypatch, horneado, esperado):
+    """Dentro de Docker no hay `.git`: el manifiesto usa el commit horneado y, si no lo hay, dice qué faltó."""
+    monkeypatch.setattr(mm, "_RAIZ", tmp_path)
+    if horneado is not None:
+        (tmp_path / mm.ARCHIVO_COMMIT).write_text(horneado, encoding="utf-8")
+    assert mm._commit() == esperado
+
+
+def test_la_imagen_hornea_el_commit_que_le_pasa_compose():
+    """El nombre del archivo y del argumento tienen que casar entre Dockerfile, compose y el módulo; si no, el
+    manifiesto vuelve a no saber el commit sin que nada falle."""
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert "ARG GIT_COMMIT=" in dockerfile and f'"$GIT_COMMIT" > {mm.ARCHIVO_COMMIT}' in dockerfile
+    assert dockerfile.index("COPY . .") < dockerfile.index(f"> {mm.ARCHIVO_COMMIT}")
+    compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    assert "GIT_COMMIT: ${GIT_COMMIT:-}" in compose
+    assert compose.count("build: *build") + compose.count("build: &build") == compose.count("\n    build:")
+
+
+# ---------------------------------------------------------------------------
+# Coste de cada rerun y textos de la pantalla
+# ---------------------------------------------------------------------------
+
+
+def _contar(monkeypatch, objeto, nombre):
+    llamadas = []
+    original = getattr(objeto, nombre)
+    monkeypatch.setattr(objeto, nombre, lambda *a, **k: llamadas.append(a) or original(*a, **k))
+    return llamadas
+
+
+def test_un_rerun_no_vuelve_a_evaluar_ni_a_dibujar_el_arbol_y_un_modelo_nuevo_si(pantalla, monkeypatch):
+    """Regresión de revisión visual: con un modelo guardado cada clic volvía a predecir con el bosque toda la ventana
+    y a rasterizar el árbol. Guardar otro modelo invalida las dos cachés."""
+    datos, _ = pantalla
+    pm._guardar_modelo("clf", pm._fit_classification(_ingenieria(240)))
+    datos["n"] = 600
+    evaluaciones = _contar(monkeypatch, pm, "_evaluar_guardado")
+    dibujos = _contar(monkeypatch, pm, "_plot_tree_figure")
+    at = _abrir()
+    at.run()
+    at.run()
+    assert (len(evaluaciones), len(dibujos)) == (1, 1)
+    pm._guardar_modelo("clf", pm._fit_classification(_ingenieria(400)))
+    at.run()
+    assert not at.exception and (len(evaluaciones), len(dibujos)) == (2, 2)
+
+
+def test_lo_entrenado_en_la_sesion_lo_sigue_diciendo(pantalla):
+    """Regresión de revisión visual: al pulsar el botón de regresión, el aviso de clasificación pasaba a «cargado de
+    disco, no se ha reentrenado». Una sesión nueva sí lo carga de disco."""
+    at = _abrir()
+    at.button(key="pm_btn_clf").click().run()
+    at.button(key="pm_btn_reg").click().run()
+    at.run()
+    assert _infos(at).count("Entrenado en esta sesión y guardado") == 2
+    assert "cargado de disco" not in _infos(at)
+    assert _infos(_abrir()).count("cargado de disco") == 2
+
+
+def test_sin_modelo_guardado_la_pantalla_lo_dice(pantalla):
+    """Antes solo se veían el coste y el botón: no quedaba claro que no hubiera modelo. Con uno guardado, no sale."""
+    assert _infos(_abrir()).count("No hay ningún modelo guardado") == 2
+    _guardar("reg", _ingenieria(240))
+    assert _infos(_abrir()).count("No hay ningún modelo guardado") == 1
+
+
+def test_regresion_dice_con_cuantas_filas_evalua_y_de_cuando_como_clasificacion(pantalla):
+    """Regresión de revisión visual: regresión daba RMSE sin decir sobre cuántas filas ni de qué fechas, ni recién
+    entrenada ni cargada de disco."""
+    at = _abrir()
+    at.button(key="pm_btn_reg").click().run()
+    at.button(key="pm_btn_clf").click().run()
+    d = _ingenieria(240).sort_values("timestamp")
+    prueba = d.iloc[192:]
+    rango = f"de {pm._fecha(prueba['timestamp'].iloc[0].isoformat())} a {pm._fecha(d['timestamp'].max().isoformat())}"
+    particiones = [i.value for i in at.info if "Partición cronológica" in i.value]
+    assert len(particiones) == 2
+    assert all("192 train" in p and "48 test" in p and rango in p for p in particiones), particiones
+    de_disco = [i.value for i in _abrir().info if "Partición cronológica" in i.value]
+    assert len(de_disco) == 2 and all("48 test (las posteriores" in p and rango in p for p in de_disco)
+
+
+def test_los_rotulos_no_se_recortan_a_1024_px(pantalla):
+    """Recortes vistos en el navegador a 1024 px: la etiqueta de la tarjeta de AUC y los títulos de importancia, que
+    van en media columna. Se acortan o parten en líneas; agrandar la figura no ayudaría (el navegador la reescala)."""
+    at = _abrir()
+    at.button(key="pm_btn_reg").click().run()
+    at.button(key="pm_btn_clf").click().run()
+    etiquetas = [m.label for m in at.metric if m.label.startswith("AUC")]
+    assert len(etiquetas) == 1 and len(etiquetas[0]) <= len("Balanced Accuracy — RF")
+    titulos = [json.loads(g.proto.spec)["layout"]["title"]["text"] for g in at.get("plotly_chart")]
+    importancias = [t for t in titulos if t.startswith("Importancia de variables")]
+    assert len(importancias) == 2 and all(max(map(len, t.split("<br>"))) <= 26 for t in importancias)
+    roc = [json.loads(g.proto.spec)["layout"] for g in at.get("plotly_chart")]
+    roc = [f for f in roc if f["title"]["text"] == "Curva ROC (test)"]
+    assert roc[0]["xaxis"]["ticklabeloverflow"] == "allow"  # sin esto la marca «1» desaparecía
+
+
+# ---------------------------------------------------------------------------
+# Analyst: coste e idioma
+# ---------------------------------------------------------------------------
+
+
+def _ensemble(tmp_path, huerfano=False):
+    (tmp_path / "models").mkdir()
+    ruta = tmp_path / "models" / "Msida_Gzira_ensemble.pkl"
+    ruta.write_bytes(b"x")
+    mm.escribir_manifiesto(ruta, mm.resumen_datos(_datos(n=30, filas_sin_clima=())))
+    if huerfano:
+        ruta.unlink()
+    return ruta
+
+
+def test_analyst_no_rehashea_los_modelos_en_cada_rerun(tmp_path, monkeypatch):
+    """Regresión de revisión: se recalculaba el sha256 de cientos de MB en cada clic de cualquier pestaña. Si el
+    archivo cambia se vuelve a verificar."""
+    ruta = _ensemble(tmp_path)
+    hashes = _contar(monkeypatch, mm, "file_hash")
+    at = _analyst(tmp_path, monkeypatch)
+    at.run()
+    at.run()
+    assert len(hashes) == 1 and _estado(at) == "✅ Trained"
+    ruta.write_bytes(b"y")
+    os.utime(ruta, ns=(1, 1))
+    at.run()
+    assert len(hashes) == 2 and _estado(at) == "⚠️ Failed verification"
+
+
+@pytest.mark.parametrize(
+    "estropear, esperado",
+    [
+        (lambda r: mm.ruta_manifiesto(r).unlink(), "it has no manifest"),
+        (lambda r: r.unlink(), "the model file itself is missing"),
+        (lambda r: r.write_bytes(b"y"), "does not match the sha256"),
+    ],
+    ids=["sin-manifiesto", "sin-pkl", "contenido"],
+)
+def test_analyst_dice_el_fallo_en_un_solo_idioma_y_nombra_el_archivo_una_vez(
+    tmp_path, monkeypatch, estropear, esperado
+):
+    """Regresión de revisión visual: la frase mezclaba inglés y español, repetía el nombre del archivo y la del
+    manifiesto huérfano se leía al revés."""
+    ruta = _ensemble(tmp_path)
+    estropear(ruta)
+    errores = [e.value for e in _analyst(tmp_path, monkeypatch).error]
+    assert len(errores) == 1 and esperado in errores[0], errores
+    assert errores[0].count(ruta.name) == 1
+    assert not any(palabra in errores[0] for palabra in ("manifiesto", "archivo", "contenido"))
+
+
+def test_cada_problema_y_cada_commit_desconocido_tienen_frase_en_ingles():
+    """Un código nuevo sin traducir rompería la pestaña justo cuando algo va mal."""
+    assert set(ad._PROBLEMS) == set(mm.PROBLEMAS)
+    for codigo, frase in mm.PROBLEMAS.items():
+        valores = dict.fromkeys(("error", "formato", "esperado", "escrita", "actual"), "v")
+        assert ad._PROBLEMS[codigo].format(**valores) and frase.format(**valores)
+    assert set(ad._UNKNOWN_COMMITS) == {mm.COMMIT_SIN_ARGUMENTO, mm.COMMIT_SIN_GIT, mm.COMMIT_GIT_FALLO}
+    linea = ad._provenance_line(
+        {
+            "procedencia": {"commit": mm.COMMIT_SIN_ARGUMENTO, "ejecutado_utc": "2026-09-01T00:00:00+00:00"},
+            "datos": {"filas": 1, "timestamp_min": "2026-09-01", "timestamp_max": "2026-09-02", "filas_por_fuente": {}},
+        }
+    )
+    assert "without the GIT_COMMIT argument" in linea and "desconocido" not in linea

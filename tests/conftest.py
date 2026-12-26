@@ -24,6 +24,7 @@ def artefactos_de_modelado_aislados(tmp_path_factory, monkeypatch):
     carpeta = tmp_path_factory.mktemp("modelos")
     monkeypatch.setattr(pm, "DIR_ARTEFACTOS", carpeta)
     pm._leer_artefacto.clear()
+    pm._arbol_en_cache.clear()  # se indexa por contenido: un test que sustituya el dibujo recibiría el de otro
     return carpeta
 
 

@@ -58,6 +58,9 @@ models/*.pkl
 # Y sus manifiestos (src/model_manifest.py): describen un modelo entrenado sobre datos que no se pueden redistribuir.
 src/models/trained/*.manifest.json
 models/*.manifest.json
+# Temporales de guardado: si el proceso muere a medias queda un modelo (o un trozo) con esta extensión.
+src/models/trained/*.tmp
+models/*.tmp
 
 # --- IDE ---
 .vscode/

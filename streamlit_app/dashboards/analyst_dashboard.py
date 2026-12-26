@@ -12,10 +12,10 @@ import streamlit as st
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT_DIR))
 
+from src import model_manifest
 from src.analytics import MobilityAnalytics
 from src.analytics.time_series_analysis import TimeSeriesAnalytics
 from src.database import RouteDatabase
-from src.model_manifest import SUFIJO, leer_manifiesto, verificar_artefacto
 from streamlit_app.dashboards import predictive_modeling_dashboard
 from streamlit_app.dashboards.aislado import render_aislado
 
@@ -43,12 +43,40 @@ _ROUTE_ROW_LIMIT = 100_000
 _PROFILE_TTL = 300
 
 
+# Esta sección está en inglés: las frases de `model_manifest` (en español) se traducen por su código.
+_PROBLEMS = {
+    "sin_artefacto": "there is nothing on disk",
+    "sin_manifiesto": "it has no manifest, so there is no record of the data or library versions behind it",
+    "manifiesto_ilegible": "its manifest cannot be read ({error})",
+    "formato": "unknown manifest format {formato} (expected {esperado})",
+    "sin_modelo": "its manifest is there, but the model file itself is missing",
+    "ilegible": "the model file cannot be read ({error})",
+    "contenido": "its content does not match the sha256 recorded in the manifest",
+    "version": "it was written with scikit-learn {escrita} and this environment has {actual}",
+    "esquema": "it was written by a version of the code with different input variables",
+}
+_UNKNOWN_COMMITS = {
+    model_manifest.COMMIT_SIN_ARGUMENTO: "unknown: image built without the GIT_COMMIT argument",
+    model_manifest.COMMIT_SIN_GIT: "unknown: no git repository and no commit in the image",
+    model_manifest.COMMIT_GIT_FALLO: "unknown: git did not answer",
+}
+
+
+@st.cache_data(show_spinner="Verifying saved models...", max_entries=200)
+def _check_saved_model(path: str, fingerprint: tuple):
+    """(problemas, manifiesto). `fingerprint` (fecha y tamaño de los dos archivos) es la clave: verificar es calcular el
+    sha256 de cientos de MB y st.tabs() ejecuta esta sección en cada rerun de cualquier pestaña."""
+    problems = model_manifest.diagnosticar(path)
+    return problems, None if problems else model_manifest.leer_manifiesto(path)
+
+
 def _provenance_line(manifest: dict) -> str:
     """Procedencia de un modelo guardado, en una línea: cuándo se hizo, con qué datos y cuántas filas por fuente."""
     data, origin = manifest["datos"], manifest["procedencia"]
     by_source = ", ".join(f"{source}: {rows:,}" for source, rows in data["filas_por_fuente"].items())
+    commit = _UNKNOWN_COMMITS.get(origin["commit"], origin["commit"])
     return (
-        f"trained {origin['ejecutado_utc'][:10]} (commit {origin['commit']}) on {data['filas']:,} rows from "
+        f"trained {origin['ejecutado_utc'][:10]} (commit {commit}) on {data['filas']:,} rows from "
         f"{data['timestamp_min'][:10]} to {data['timestamp_max'][:10]} ({by_source})"
     )
 
@@ -206,16 +234,20 @@ def render_model_performance():
         # También los manifiestos huérfanos: un modelo que se perdió no es lo mismo que uno que nunca se entrenó.
         found = sorted(
             set(models_dir.glob("*_ensemble.pkl"))
-            | {p.with_name(p.name[: -len(SUFIJO)]) for p in models_dir.glob(f"*_ensemble.pkl{SUFIJO}")}
+            | {
+                p.with_name(p.name[: -len(model_manifest.SUFIJO)])
+                for p in models_dir.glob(f"*_ensemble.pkl{model_manifest.SUFIJO}")
+            }
         )
         verified = []
         for path in found:
-            problems = verificar_artefacto(path)
+            problems, manifest = _check_saved_model(str(path), model_manifest.huella_archivos(path))
             if problems:
                 unverified.append(path)
-                st.error(f"`{path.name}` failed verification and is not counted as trained: {'; '.join(problems)}")
+                reasons = "; ".join(_PROBLEMS[code].format(**values) for code, values in problems)
+                st.error(f"`{path.name}` failed verification and is not counted as trained: {reasons}.")
             else:
-                verified.append((path, leer_manifiesto(path)))
+                verified.append((path, manifest))
         model_files = [path for path, _ in verified]
         if verified:
             st.write(f"**Available Trained Models:** {len(verified)}")

@@ -359,8 +359,8 @@ def test_la_pantalla_de_clasificacion_muestra_las_aclaraciones_y_el_auc_del_test
         r"AUC en el test \(\d[\d,]* filas, sin validación cruzada\): Random Forest \*\*0\.\d{3}\*\*", captions
     )
     assert "Qué es este árbol" in captions and "primero de los 300" in captions  # n_estimators del modelo real
-    tarjeta = [m for m in at.metric if m.label.startswith("AUC — RF")][0]
-    assert f"CV temporal {pm.N_PLIEGUES_CV} pliegues" in tarjeta.label
+    tarjeta = [m for m in at.metric if m.label.startswith("AUC (CV")][0]
+    assert "CV temporal" in tarjeta.label and f"{pm.N_PLIEGUES_CV} pliegues" in tarjeta.help
     assert "no usa el test" in tarjeta.help
     assert at.slider(key="pm_tree_depth").value == pm.PROFUNDIDAD_ARBOL_INICIAL
 

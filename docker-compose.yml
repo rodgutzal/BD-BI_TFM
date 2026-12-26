@@ -100,7 +100,11 @@ services:
   # ambas APIs con las 12 rutas configuradas — ver PRODUCTION.md.
   # Escribe en ./data (CSV + SQLite) y en TimescaleDB.
   collector:
-    build: .
+    build: &build
+      context: .
+      args:
+        # Ver Dockerfile: sin él, los modelos guardados no saben de qué commit son.
+        GIT_COMMIT: ${GIT_COMMIT:-}
     container_name: movilidad-collector
     command: python -m src.route_extraction --hybrid --ors-interval 15 --tomtom-interval 27
     env_file:
@@ -155,7 +159,7 @@ services:
   # API key. A diferencia de `collector` (tráfico/clima, ciclos cada
   # 1-27 min), este dato cambia muy poco: se refresca una vez por semana.
   poi-collector:
-    build: .
+    build: *build
     container_name: movilidad-poi-collector
     command: python -m src.poi_extraction --interval-hours 168
     env_file:
@@ -196,7 +200,7 @@ services:
   #   docker compose --profile foursquare up -d poi-collector-foursquare
   poi-collector-foursquare:
     profiles: ["foursquare"]
-    build: .
+    build: *build
     container_name: movilidad-poi-collector-foursquare
     command: python -m src.poi_extraction_foursquare --interval-hours 168
     env_file:
@@ -224,7 +228,7 @@ services:
   # Operations / Analyst). Lee de ./data/mobility.db (SQLite), no de
   # TimescaleDB directamente.
   dashboard:
-    build: .
+    build: *build
     container_name: movilidad-streamlit
     command: streamlit run streamlit_app/app.py --server.port 8501 --server.address 0.0.0.0
     env_file:
