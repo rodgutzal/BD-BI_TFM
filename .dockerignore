@@ -48,9 +48,11 @@ tests
 data/ml_inputs*.sqlite
 
 # Coste por zona (NSO): no se hornea en la imagen. El contenedor lo ve por el volumen ./data.
-# Por nombre en cualquier carpeta (`**/`), porque `--out` admite otras ademas de data/ml.
-**/coste_zona.csv
-**/coste_zona_manifest.json
+# Por nombre en cualquier carpeta (`**/`), porque `--out` admite otras ademas de data/ml. Sin distinguir mayusculas
+# (clases [xX]) y con `*` antes de la extension, para copias como coste_zona_v2.csv. La extension no se quita:
+# `**/coste_zona*` dejaria src/coste_zona.py fuera de la imagen.
+**/[cC][oO][sS][tT][eE]_[zZ][oO][nN][aA]*.[cC][sS][vV]
+**/[cC][oO][sS][tT][eE]_[zZ][oO][nN][aA]*.[jJ][sS][oO][nN]
 # Toda hoja de calculo (ver .gitignore: incluye las plantillas xlt*, mayusculas y ods).
 **/*.[xX][lL][sStT]*
 **/*.[oO][dD][sS]

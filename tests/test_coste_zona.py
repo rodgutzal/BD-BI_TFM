@@ -522,12 +522,29 @@ def test_la_pantalla_avisa_de_un_artefacto_estropeado(tmp_path, monkeypatch):
 # openpyxl abre xlsx, xlsm, xltx y xltm; los demás son formatos en que también podría llegar el original.
 HOJAS_DE_CALCULO = tuple(f"nso.{e}" for e in ("xls", "xlsx", "xlsm", "xlsb", "xltx", "xltm", "ods", "XLSX", "Xltm"))
 
+# El artefacto, tal cual, en mayúsculas, capitalizado, con solo la extensión en mayúsculas y como copia renombrada.
+# Derivadas de `cz.ARCHIVOS` para que un cambio de nombre no deje la prueba vigilando el nombre viejo.
+VARIANTES_DEL_ARTEFACTO = tuple(
+    variante
+    for nombre in cz.ARCHIVOS.values()
+    for base, extension in [(Path(nombre).stem, Path(nombre).suffix)]
+    for variante in (
+        nombre,
+        nombre.upper(),
+        base.title() + extension,
+        base + extension.upper(),
+        f"{base}_v2{extension}",
+    )
+)
+
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="hace falta git para preguntarle qué ignora")
 def test_git_ignora_el_artefacto_en_cualquier_carpeta(tmp_path):
     """Code-review: los patrones estaban anclados a `data/ml/`, pero `--out` admite cualquier carpeta; con `--out data/` un
-    `git add -A` subía cifras del NSO a un repositorio público. Se le pregunta a git, en un repositorio de usar y tirar
-    con este `.gitignore`, para que valga también en una copia exportada sin `.git`."""
+    `git add -A` subía cifras del NSO a un repositorio público. Y en QA, los del artefacto solo cazaban minúsculas, así
+    que en Linux `COSTE_ZONA.CSV` era versionable. El código `src/coste_zona.py` tiene que seguir versionándose. Se le
+    pregunta a git, en un repositorio de usar y tirar con este `.gitignore`, para que valga también en una copia
+    exportada sin `.git`."""
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     shutil.copy(ROOT / ".gitignore", tmp_path / ".gitignore")
 
@@ -537,7 +554,7 @@ def test_git_ignora_el_artefacto_en_cualquier_carpeta(tmp_path):
         orden += ["check-ignore", "-q", ruta]
         return subprocess.run(orden).returncode == 0
 
-    for nombre in cz.ARCHIVOS.values():
+    for nombre in VARIANTES_DEL_ARTEFACTO:
         for carpeta in ("", "data/", "data/ml/", "data/otra/mas/", "salida/"):
             assert ignorado(carpeta + nombre), carpeta + nombre
     for nombre in HOJAS_DE_CALCULO:
@@ -545,14 +562,17 @@ def test_git_ignora_el_artefacto_en_cualquier_carpeta(tmp_path):
             assert ignorado(carpeta + nombre), carpeta + nombre
     # se ignoran esos archivos, no `data/ml/`, que sí se versiona
     assert not ignorado("data/ml/panorama.csv") and not ignorado("data/ml/panorama_manifest.json")
+    assert not ignorado("src/coste_zona.py") and not ignorado("tests/test_coste_zona.py")
 
 
 def test_docker_ignora_el_artefacto_en_cualquier_carpeta():
-    """En `.dockerignore` un patrón sin `**/` solo vale para la raíz del contexto, así que aquí se exige el prefijo."""
+    """En `.dockerignore` un patrón sin `**/` solo vale para la raíz del contexto, así que solo cuentan los que lo llevan.
+    Han de cazar el artefacto en cualquier combinación de mayúsculas sin llevarse `src/coste_zona.py`, que la imagen
+    necesita para arrancar."""
     lineas = (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
-    for nombre in cz.ARCHIVOS.values():
-        assert f"**/{nombre}" in lineas
     patrones = [linea[3:] for linea in lineas if linea.startswith("**/")]
-    for nombre in HOJAS_DE_CALCULO:
+    for nombre in (*VARIANTES_DEL_ARTEFACTO, *HOJAS_DE_CALCULO):
         assert any(fnmatchcase(nombre, p) for p in patrones), nombre
+    for nombre in ("coste_zona.py", "panorama.csv", "panorama_manifest.json"):
+        assert not any(fnmatchcase(nombre, p) for p in patrones), nombre
     assert "data/ml/" not in lineas and "data/ml" not in lineas

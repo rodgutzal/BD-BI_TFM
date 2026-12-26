@@ -635,8 +635,8 @@
 - `test_la_pantalla_nombra_la_zona_sin_valor_y_no_ofrece_el_coste` — Con una zona sin valor no se puntúa a medias: se nombra la zona y el criterio no aparece.
 - `test_lo_que_se_lee_antes_del_aviso_no_puede_tomarse_por_alquiler` — Revisión visual: el resumen y el gráfico decían «Coste bajo (proxy)» a unas cuatro pantallas del aviso. El nombre que se ve en el resumen, el gráfico y las tablas tiene que decir ya que es venta y residencial.
 - `test_la_pantalla_avisa_de_un_artefacto_estropeado` — Quien puso el archivo y no lo ve puntuar tiene que saber por qué.
-- `test_git_ignora_el_artefacto_en_cualquier_carpeta` — Code-review: los patrones estaban anclados a `data/ml/`, pero `--out` admite cualquier carpeta; con `--out data/` un `git add -A` subía cifras del NSO a un repositorio público. Se le pregunta a git, en un repositorio de usar y tirar con este `.gitignore`, para que valga también en una copia exportada sin `.git`.
-- `test_docker_ignora_el_artefacto_en_cualquier_carpeta` — En `.dockerignore` un patrón sin `**/` solo vale para la raíz del contexto, así que aquí se exige el prefijo.
+- `test_git_ignora_el_artefacto_en_cualquier_carpeta` — Code-review: los patrones estaban anclados a `data/ml/`, pero `--out` admite cualquier carpeta; con `--out data/` un `git add -A` subía cifras del NSO a un repositorio público. Y en QA, los del artefacto solo cazaban minúsculas, así que en Linux `COSTE_ZONA.CSV` era versionable. El código `src/coste_zona.py` tiene que seguir versionándose. Se le pregunta a git, en un repositorio de usar y tirar con este `.gitignore`, para que valga también en una copia exportada sin `.git`.
+- `test_docker_ignora_el_artefacto_en_cualquier_carpeta` — En `.dockerignore` un patrón sin `**/` solo vale para la raíz del contexto, así que solo cuentan los que lo llevan. Han de cazar el artefacto en cualquier combinación de mayúsculas sin llevarse `src/coste_zona.py`, que la imagen necesita para arrancar.
 
 ## `tests/test_dashboards_executive_maps.py`
 
