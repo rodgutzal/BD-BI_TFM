@@ -9,6 +9,8 @@ Qué hace y qué NO hace:
   - Escribe data/ml/cell_places.csv y cell_places_manifest.json (sha256, fecha de la base de OSM, atribución ODbL).
   - NO toca panorama.csv, cell_counts.csv ni la base de datos.
   - `--dry-run` muestra la consulta sin hacer ninguna llamada de red.
+  - `--crudo` y `--crudo-calles` leen respuestas ya descargadas. El manifiesto no anota entonces ninguna consulta,
+    porque no se envió, y la aplicación avisa de que la caja está sin confirmar.
 
 Uso (desde la raíz del proyecto):
     python tools/build_cell_places.py --dry-run
@@ -41,7 +43,8 @@ def construir_consulta() -> str:
     """Los límites de las localidades (consejos locales)."""
     return (
         f"[out:json][timeout:{TIMEOUT_SERVIDOR_S}];\n"
-        f'relation["boundary"="administrative"]["admin_level"="{city_config.NIVEL_LOCALIDAD}"]({places.bbox_consulta()});\n'
+        f'relation["boundary"="administrative"]["admin_level"="{city_config.NIVEL_LOCALIDAD}"]'
+        f"({places.bbox_consulta()});\n"
         "out geom;"
     )
 
@@ -74,9 +77,7 @@ def main(argv: Optional[list] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--data-dir", default=str(ROOT / "data" / "ml"), help="directorio con panorama.csv (y destino)")
     ap.add_argument("--dry-run", action="store_true", help="muestra la consulta sin hacer ninguna llamada de red")
-    ap.add_argument(
-        "--crudo", help="JSON de una respuesta de Overpass ya descargada con esta misma consulta (no se llama a la red)"
-    )
+    ap.add_argument("--crudo", help="JSON de una respuesta de Overpass ya descargada (no se llama a la red)")
     ap.add_argument("--crudo-calles", help="JSON de la consulta de calles ya descargado (no se llama a la red)")
     args = ap.parse_args(argv)
     consulta, consulta_calles = construir_consulta(), construir_consulta_calles()
@@ -122,8 +123,8 @@ def main(argv: Optional[list] = None) -> int:
         data_dir,
         tabla,
         {
-            "consulta": consulta,
-            "consulta_calles": consulta_calles,
+            "consulta": places.SIN_CONSULTA if args.crudo else consulta,
+            "consulta_calles": places.SIN_CONSULTA if args.crudo_calles else consulta_calles,
             "espejo": espejo,
             "base_osm": datos.get("osm3s", {}).get("timestamp_osm_base", ""),
             "ejecutado": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -138,6 +139,8 @@ def main(argv: Optional[list] = None) -> int:
         f"| por cercanía: {manifiesto['por_cercania']} | sin localidad: {manifiesto['sin_localidad']} "
         f"| sin calle: {manifiesto['sin_calle']} | escrito en {data_dir}"
     )
+    if args.crudo or args.crudo_calles:
+        print("AVISO: hecho desde un volcado; la aplicación dirá que la caja de la consulta está sin confirmar.")
     return 0
 
 

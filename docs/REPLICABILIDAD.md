@@ -530,6 +530,10 @@ sitio y lo que puede fallar está en el borde. `data/ml/cell_places.csv` sigue s
 que ese aviso sale hasta que se regenere. El contexto de OSM no tiene un control así: un directorio descargado
 antes de este cambio se lee sin ningún aviso.
 
+Tampoco se puede confirmar la caja de unas calles rehechas desde respuestas ya descargadas (`--crudo` y
+`--crudo-calles` de `tools/build_cell_places.py`): no se envía ninguna consulta, el manifiesto lo dice así y el
+aviso sale aunque el volcado fuera bueno. Para quitarlo hay que consultar de nuevo.
+
 Los otros dos **siguen sin corregir**, y habría que cambiarlos a la vez porque uno mide contra lo que descarga el
 otro:
 

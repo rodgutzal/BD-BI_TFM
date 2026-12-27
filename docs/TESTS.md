@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**75 archivos · 1755 funciones de test · 2145 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**75 archivos · 1758 funciones de test · 2154 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -58,7 +58,7 @@
 | [`tests/test_ml_lenses.py`](#teststest_ml_lensespy) | 38 | 38+ |
 | [`tests/test_ml_panorama.py`](#teststest_ml_panoramapy) | 36 | 36 |
 | [`tests/test_ml_panorama_view.py`](#teststest_ml_panorama_viewpy) | 50 | 58 |
-| [`tests/test_ml_places.py`](#teststest_ml_placespy) | 35 | 35+ |
+| [`tests/test_ml_places.py`](#teststest_ml_placespy) | 38 | 44+ |
 | [`tests/test_ml_text_classifier.py`](#teststest_ml_text_classifierpy) | 44 | 57 |
 | [`tests/test_ml_validation.py`](#teststest_ml_validationpy) | 31 | 33+ |
 | [`tests/test_model_manifest.py`](#teststest_model_manifestpy) | 57 | 70+ |
@@ -1594,6 +1594,9 @@
 - `test_escribir_y_leer_devuelve_la_calle_y_la_localidad_por_celda`
 - `test_un_csv_alterado_o_ausente_no_se_lee`
 - `test_una_consulta_de_otra_caja_se_detecta_y_se_avisa_sin_perder_los_rotulos` — La huella de rejilla no ve la caja consultada, así que cambiarla dejaba el CSV rancio sin que nada lo notase. El lector compara la de CADA consulta guardada (o su falta) y dice con qué regenerar; no descarta, porque los cell_id siguen señalando su sitio y solo puede fallar el borde.
+- `test_una_consulta_que_no_es_texto_avisa_en_vez_de_reventar` ×5 — Regresión de code-review: con `"consulta": null` el lector lanzaba `TypeError` y tumbaba la sección del panorama.
+- `test_lo_hecho_desde_un_volcado_no_se_presenta_como_consultado_hoy` ×3 — Regresión de code-review: la herramienta anotaba la consulta construida al ejecutar, así que rehacer el CSV con respuestas viejas declaraba la caja nueva y borraba el aviso sin haber descargado nada. Lo leído de un volcado queda dicho como tal; lo que sí se pidió conserva su consulta.
+- `test_lo_consultado_de_verdad_nace_sin_aviso` — El otro lado del anterior: si las dos consultas se envían, el manifiesto las anota y no se avisa de nada.
 - `test_el_aviso_de_caja_no_tapa_un_archivo_que_si_hay_que_descartar` — Que la caja solo se avise no puede abrir la puerta a un CSV alterado que además la tenga vieja.
 - `test_las_dos_consultas_llegan_al_borde_real_de_la_rejilla_y_no_mas_alla` — Regresión: límites y calles se pedían hasta la caja configurada, que la rejilla sobrepasa. Los cuatro lados se acotan por arriba y por abajo, y el borde se recalcula desde la configuración, no con lo que usa el código.
 - `test_la_tabla_publicada_se_consulto_con_la_caja_de_hoy` — Estricto a propósito: en cuanto se regenere el CSV este test pasa, falla como XPASS y obliga a quitar la marca.

@@ -137,7 +137,8 @@ def test_el_contexto_y_las_calles_llegan_al_borde_real_de_la_rejilla_de_otra_ciu
         "import json\n"
         "from tools import build_cell_places as b, download_osm_context as d\n"
         "f = d.bbox_franjas(3)\n"
-        "print(json.dumps([[f[0][0], f[0][1], f[-1][2], f[-1][3]], b.construir_consulta(), b.construir_consulta_calles()]))",
+        "consultas = [b.construir_consulta(), b.construir_consulta_calles()]\n"
+        "print(json.dumps([[f[0][0], f[0][1], f[-1][2], f[-1][3]], *consultas]))",
     )
     contexto, *consultas = json.loads(salida)
 
@@ -158,14 +159,14 @@ def test_la_pantalla_avisa_si_las_calles_se_pidieron_con_otra_caja(copia_ml):
     for clave in places.CLAVES_CONSULTA:
         manifiesto[clave] = f'way["highway"]({places.bbox_consulta()});'
     ruta.write_text(json.dumps(manifiesto), encoding="utf-8")
-    assert not [w for w in _pantalla(copia_ml).warning if places.CAJA_DISTINTA in w.value]
+    assert not [w for w in _pantalla(copia_ml).warning if places.CAJA_SIN_CONFIRMAR in w.value]
 
     manifiesto["consulta_calles"] = 'way["highway"](35.840000,14.440000,35.940000,14.580000);'
     ruta.write_text(json.dumps(manifiesto), encoding="utf-8")
     at = _pantalla(copia_ml)
 
     assert not at.exception
-    (aviso,) = [w.value for w in at.warning if places.CAJA_DISTINTA in w.value]
+    (aviso,) = [w.value for w in at.warning if places.CAJA_SIN_CONFIRMAR in w.value]
     assert places.ARCHIVOS["manifest"] in aviso and "tools/build_cell_places.py" in aviso
 
 

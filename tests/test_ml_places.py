@@ -196,6 +196,7 @@ CAJA_ANTERIOR = "(35.840000,14.440000,35.940000,14.580000)"  # la de Malta cuand
         {"consulta_calles": CAJA_ANTERIOR},
         {"consulta_calles": None},
     ],
+    ids=["las-dos", "limites", "calles", "calles-ausente"],
 )
 def test_una_consulta_de_otra_caja_se_detecta_y_se_avisa_sin_perder_los_rotulos(tmp_path, cambios):
     """La huella de rejilla no ve la caja consultada, así que cambiarla dejaba el CSV rancio sin que nada lo notase. El
@@ -214,8 +215,85 @@ def test_una_consulta_de_otra_caja_se_detecta_y_se_avisa_sin_perder_los_rotulos(
     ruta.write_text(json.dumps(manifiesto), encoding="utf-8")
 
     (problema,) = places.verify_places(tmp_path)
-    assert problema.startswith(places.CAJA_DISTINTA) and "tools/build_cell_places.py" in problema
+    assert problema.startswith(places.CAJA_SIN_CONFIRMAR) and "tools/build_cell_places.py" in problema
+    # Nombra la consulta que falla y solo esa: con una buena y otra rancia se presentaban las dos
+    # cajas como registradas.
+    assert {clave for clave in places.CLAVES_CONSULTA if f"`{clave}`" in problema} == set(cambios)
     assert places.read_places(tmp_path).loc["r02c03", "calle"] == "Triq il-Kbira"
+
+
+@pytest.mark.parametrize("valor", [None, 7, ["x"], {"a": 1}, True])
+def test_una_consulta_que_no_es_texto_avisa_en_vez_de_reventar(tmp_path, valor):
+    """Regresión de code-review: con `"consulta": null` el lector lanzaba `TypeError` y tumbaba la sección del
+    panorama."""
+    places.write_places(tmp_path, tabla_ejemplo(), {"consulta": valor, "consulta_calles": valor})
+    (problema,) = places.verify_places(tmp_path)
+    assert problema.startswith(places.CAJA_SIN_CONFIRMAR)
+    assert places.read_places(tmp_path) is not None
+
+
+@pytest.mark.parametrize(
+    "volcadas",
+    [("consulta",), ("consulta_calles",), ("consulta", "consulta_calles")],
+    ids=["limites", "calles", "las-dos"],
+)
+def test_lo_hecho_desde_un_volcado_no_se_presenta_como_consultado_hoy(tmp_path, monkeypatch, capsys, volcadas):
+    """Regresión de code-review: la herramienta anotaba la consulta construida al ejecutar, así que rehacer el CSV con
+    respuestas viejas declaraba la caja nueva y borraba el aviso sin haber descargado nada. Lo leído de un volcado queda
+    dicho como tal; lo que sí se pidió conserva su consulta."""
+    destino = _destino_sin_lugares(tmp_path)
+    celda = panorama.read_panorama(destino).iloc[0]
+    lat, lon = celda["lat"], celda["lon"]
+    cuadro = via(
+        (lat - 0.01, lon - 0.01),
+        (lat - 0.01, lon + 0.01),
+        (lat + 0.01, lon + 0.01),
+        (lat + 0.01, lon - 0.01),
+        (lat - 0.01, lon - 0.01),
+    )
+    respuestas = {
+        "consulta": {"elements": [relacion(5, "Prueba", [cuadro])]},
+        "consulta_calles": {"elements": [calle("Triq tal-Prova", (lat, lon), (lat, lon + 0.001))]},
+    }
+    argv = ["--data-dir", str(destino)]
+    for clave, opcion in (("consulta", "--crudo"), ("consulta_calles", "--crudo-calles")):
+        if clave in volcadas:
+            volcado = tmp_path / f"{clave}.json"
+            volcado.write_text(json.dumps(respuestas[clave]), encoding="utf-8")
+            argv += [opcion, str(volcado)]
+    monkeypatch.setattr(tool, "PAUSA_S", 0)
+    monkeypatch.setattr(
+        tool,
+        "pedir",
+        lambda _, q: (respuestas["consulta_calles" if "highway" in q else "consulta"], "https://espejo"),
+    )
+
+    assert tool.main(argv) == 0
+
+    manifiesto = json.loads((destino / places.ARCHIVOS["manifest"]).read_text(encoding="utf-8"))
+    for clave in places.CLAVES_CONSULTA:
+        assert (manifiesto[clave] == places.SIN_CONSULTA) is (clave in volcadas)
+    (problema,) = places.verify_places(destino)
+    assert {clave for clave in places.CLAVES_CONSULTA if f"`{clave}`" in problema} == set(volcadas)
+    assert (
+        "volcado" in problema and "--crudo" in problema and "AVISO: hecho desde un volcado" in capsys.readouterr().out
+    )
+
+
+def test_lo_consultado_de_verdad_nace_sin_aviso(tmp_path, monkeypatch, capsys):
+    """El otro lado del anterior: si las dos consultas se envían, el manifiesto las anota y no se avisa de nada."""
+    destino = _destino_sin_lugares(tmp_path)
+    celda = panorama.read_panorama(destino).iloc[0]
+    lat, lon = celda["lat"], celda["lon"]
+    cuadro = via((lat - 0.01, lon - 0.01), (lat - 0.01, lon + 0.01), (lat + 0.01, lon), (lat - 0.01, lon - 0.01))
+    elementos = [relacion(5, "Prueba", [cuadro]), calle("Triq tal-Prova", (lat, lon), (lat, lon + 0.001))]
+    monkeypatch.setattr(tool, "PAUSA_S", 0)
+    monkeypatch.setattr(tool, "pedir", lambda _, q: ({"elements": elementos}, "https://espejo"))
+
+    assert tool.main(["--data-dir", str(destino)]) == 0
+
+    assert places.verify_places(destino) == []
+    assert "volcado" not in capsys.readouterr().out
 
 
 def test_el_aviso_de_caja_no_tapa_un_archivo_que_si_hay_que_descartar(tmp_path):
@@ -246,7 +324,8 @@ def test_las_dos_consultas_llegan_al_borde_real_de_la_rejilla_y_no_mas_alla():
     strict=True, reason="data/ml/cell_places.csv se consultó con la caja anterior; quitar la marca al regenerarlo"
 )
 def test_la_tabla_publicada_se_consulto_con_la_caja_de_hoy():
-    """Estricto a propósito: en cuanto se regenere el CSV este test pasa, falla como XPASS y obliga a quitar la marca."""
+    """Estricto a propósito: en cuanto se regenere el CSV este test pasa, falla como XPASS y obliga a quitar
+    la marca."""
     assert places.verify_places(DATA_ML) == []
 
 
@@ -311,9 +390,11 @@ def test_la_herramienta_asigna_desde_una_respuesta_guardada(tmp_path, monkeypatc
     assert len(lugares) == panorama.read_panorama(destino)["cell_id"].nunique()
     manifiesto = json.loads((destino / places.ARCHIVOS["manifest"]).read_text(encoding="utf-8"))
     assert manifiesto["base_osm"] == "2026-11-15T00:00:00Z" and manifiesto["localidades"] == 1
-    assert manifiesto["calles"] == 1 and "highway" in manifiesto["consulta_calles"]
+    assert manifiesto["calles"] == 1
     assert manifiesto["nivel_admin"] == 9
-    assert places.verify_places(destino) == []  # lo que escribe la herramienta no nace avisado
+    # Las dos respuestas venían de archivo: no consta ninguna consulta y se avisa.
+    assert manifiesto["consulta"] == manifiesto["consulta_calles"] == places.SIN_CONSULTA
+    assert places.verify_places(destino)[0].startswith(places.CAJA_SIN_CONFIRMAR)
     assert (destino / "panorama.csv").read_bytes() == antes  # el panorama no cambia
 
 

@@ -105,7 +105,8 @@ def motivo_sin_filtro_costa(ruta: Path) -> str:
 
 def avisos_de_rejilla(ruta: Path) -> List[str]:
     """Por qué la costa o las calles presentes en `ruta` no se usan (son de otra rejilla, o la costa se escribió con
-    tramos sin cerrar), o por qué las calles que sí se usan pueden fallar en el borde (se pidieron con otra caja). Sin este aviso la pantalla degradaría en silencio («cerca de …») y no se sabría qué regenerar. El
+    tramos sin cerrar), o por qué las calles que sí se usan pueden fallar en el borde (no consta que se pidieran con la
+    caja de hoy). Sin este aviso la pantalla degradaría en silencio («cerca de …») y no se sabría qué regenerar. El
     panorama no entra: si está rancio, la sección entera ya lo dice."""
     avisos = []
     for nombre, verificar in (
@@ -117,7 +118,7 @@ def avisos_de_rejilla(ruta: Path) -> List[str]:
                 if p.startswith(places.COSTA_NO_FIABLE):
                     # No el texto de `verify_coast`: en pantalla hay que decir además qué cambia y qué se puede hacer.
                     avisos.append(AVISO_COSTA_ABIERTA)
-                elif p.startswith(("artefacto rancio", places.CAJA_DISTINTA)):
+                elif p.startswith(("artefacto rancio", places.CAJA_SIN_CONFIRMAR)):
                     avisos.append(f"`{nombre}`: {p}")
     return avisos
 
