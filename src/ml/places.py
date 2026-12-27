@@ -35,7 +35,6 @@ from src import city_config
 from src.ml import grid
 from src.ml.inputs_bundle import file_hash
 
-NIVEL_LOCALIDAD = city_config.NIVEL_LOCALIDAD
 CALLE_MAX_M = 150.0  # más lejos que esto, la calle ya no describe la celda (que mide 250 m de lado)
 K_LAT_M = 111_320.0  # metros por grado de latitud; la longitud se corrige por el coseno de la latitud de referencia
 FORMATO = 2
@@ -106,9 +105,12 @@ def nombre_de(etiquetas: Dict[str, str]) -> str:
     return (etiquetas.get(f"name:{city_config.IDIOMA_NOMBRES_OSM}") or etiquetas.get("name") or "").strip()
 
 
-def parse_boundaries(elementos: Sequence[dict], nivel: int = NIVEL_LOCALIDAD) -> List[Localidad]:
+def parse_boundaries(elementos: Sequence[dict], nivel: Optional[int] = None) -> List[Localidad]:
     """Localidades de una respuesta de Overpass (`out geom` de relaciones administrativas). Ignora las de otro nivel,
     las sin nombre y los miembros sin geometría."""
+    # Se lee al llamar, como el idioma en `nombre_de`: dos claves del mismo bloque de configuración no pueden enlazarse en
+    # momentos distintos, o quien las cambie en caliente vería aplicada una e ignorada la otra sin ningún aviso.
+    nivel = city_config.NIVEL_LOCALIDAD if nivel is None else nivel
     salida: List[Localidad] = []
     for el in elementos:
         etiquetas = el.get("tags", {})

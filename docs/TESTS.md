@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**75 archivos · 1692 funciones de test · 2045 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**75 archivos · 1698 funciones de test · 2058 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -20,7 +20,7 @@
 | [`tests/test_causal_analysis.py`](#teststest_causal_analysispy) | 49 | 59 |
 | [`tests/test_celdas_coropleticas.py`](#teststest_celdas_coropleticaspy) | 13 | 14 |
 | [`tests/test_check_collection_gaps.py`](#teststest_check_collection_gapspy) | 10 | 10 |
-| [`tests/test_city_config.py`](#teststest_city_configpy) | 11 | 16+ |
+| [`tests/test_city_config.py`](#teststest_city_configpy) | 12 | 17+ |
 | [`tests/test_closure_features.py`](#teststest_closure_featurespy) | 22 | 23+ |
 | [`tests/test_closure_labels.py`](#teststest_closure_labelspy) | 93 | 175+ |
 | [`tests/test_closure_validation.py`](#teststest_closure_validationpy) | 32 | 37+ |
@@ -34,7 +34,7 @@
 | [`tests/test_database.py`](#teststest_databasepy) | 11 | 13+ |
 | [`tests/test_database_windows.py`](#teststest_database_windowspy) | 12 | 12 |
 | [`tests/test_demographics.py`](#teststest_demographicspy) | 15 | 15 |
-| [`tests/test_download_osm_history.py`](#teststest_download_osm_historypy) | 128 | 170+ |
+| [`tests/test_download_osm_history.py`](#teststest_download_osm_historypy) | 133 | 182+ |
 | [`tests/test_ensemble_predictor.py`](#teststest_ensemble_predictorpy) | 17 | 17 |
 | [`tests/test_forecasting.py`](#teststest_forecastingpy) | 9 | 9 |
 | [`tests/test_formatter_pins.py`](#teststest_formatter_pinspy) | 4 | 4 |
@@ -332,6 +332,7 @@
 > Configuración de ciudad (src/city_config.py) y huella de rejilla de los artefactos por celda de data/ml/.
 
 - `test_la_configuracion_llega_a_quien_la_usa` — Cambiar city_config cambia localidades, rutas, rejilla, nivel administrativo, idioma de los nombres, costa y canario. Importa porque una clave que nadie lee haría creer que se replicó la ciudad mientras todo sigue en Malta.
+- `test_nivel_e_idioma_de_la_localidad_se_leen_al_mismo_tiempo` — Regresión de la revisión: el nivel administrativo se enlazaba al importar y el idioma al llamar, así que cambiar los dos en caliente aplicaba el idioma e ignoraba el nivel en silencio. Ambos se leen al llamar, también en la consulta.
 - `test_el_pais_de_data_commons_sale_de_la_configuracion` — El país decide la tasa de crecimiento de la población: un `--country` fijado a Malta escalaría otra ciudad con el crecimiento maltés (docs/REPLICABILIDAD.md).
 - `test_la_rejilla_configurada_es_la_de_los_artefactos_versionados` — Los artefactos de data/ml/ no traen la clave y se les atribuye la rejilla histórica: con la configuración de Malta deben seguir valiendo. Si alguien mueve la rejilla, este test dice que hay que regenerarlos.
 - `test_la_huella_cambia_solo_si_cambian_las_celdas` ×6 — Dos configuraciones con los mismos `cell_id` en los mismos lugares no pueden dar por rancio nada; cualquier otra diferencia sí, aunque el número de filas y columnas no se mueva.
@@ -914,6 +915,11 @@
 - `test_exigir_datos_verificados_se_niega_si_algo_no_esta_verificado` — Descargado pero sin `--verificar`: el análisis no puede usarlo.
 - `test_exigir_datos_verificados_se_niega_si_el_archivo_en_disco_ya_no_es_el_verificado` — Una descarga interrumpida (archivo nuevo junto a un manifiesto antiguo «completo») no pasa: se compara el sha256 del archivo EN DISCO con el verificado.
 - `test_exigir_datos_verificados_lista_todos_los_problemas_y_sin_manifiesto_falla` — Sin descargar nada: error claro. Con varios problemas: se listan todos, no solo el primero.
+- `test_datos_descargados_para_otra_caja_no_se_analizan` ×4 — Regresión de la revisión: mover la extensión en city_config dejaba analizar con la rejilla nueva lo descargado para la caja vieja. El caso del borde este no cambia ninguna celda pero sí la cobertura: por eso se compara la caja.
+- `test_las_herramientas_de_cierre_se_detienen_si_la_caja_cambio` ×2 — Las dos vías por las que el histórico llega a las celdas: salen con 1 y dicen qué pasa y qué hacer.
+- `test_la_huella_y_el_manifiesto_se_comparan_por_separado` ×2 — Cualquiera de los dos que declare otra caja basta: el manifiesto vive junto a los datos y se puede reescribir, y una huella sin `area` no dice para qué caja se ancló.
+- `test_no_se_descarga_otra_caja_sobre_la_misma_carpeta` ×3 — El agravante: al volver a descargar tras el cambio, los archivos conservados (anclados o de otros instantes) seguían en la carpeta mientras `area` pasaba a la caja nueva. Ahora no se pide ni se escribe nada.
+- `test_la_caja_nueva_se_descarga_en_otra_carpeta_y_main_lo_explica` — La salida que promete el mensaje existe: una carpeta vacía se descarga aunque la huella sea de la caja vieja. Y sobre la carpeta vieja, la descarga y `--verificar` salen con 1 sin traceback ni marcar nada como INCOMPLETO.
 - `test_exigir_datos_verificados_detecta_una_alteracion_conjunta_si_se_da_la_huella` — Archivo y manifiesto alterados a juego: con la huella del repo, el análisis se niega.
 - `test_escribir_huella_se_niega_a_anclar_un_archivo_distinto_del_verificado` — Si en disco hay otro archivo (descarga interrumpida) con el manifiesto antiguo «completo», no se ancla su hash viejo.
 - `test_main_con_una_huella_rota_sale_con_error_claro_no_con_un_traceback` — Una huella ilegible no se ignora en silencio, pero tampoco revienta: mensaje y código 1 (en cualquier modo).

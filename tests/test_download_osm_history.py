@@ -8,6 +8,7 @@ también en una respuesta con datos de 2022. Por eso la fecha se comprueba con u
 elemento) y NO con esa hora base; una prueba de regresión fija que una respuesta histórica con hora base actual se acepta.
 """
 
+import importlib
 import json
 import sys
 from pathlib import Path
@@ -1489,6 +1490,93 @@ def test_exigir_datos_verificados_lista_todos_los_problemas_y_sin_manifiesto_fal
     with pytest.raises(ValueError) as e:
         dh.exigir_datos_verificados(tmp_path)
     assert "hoy_0.json: no está descargado" in str(e.value) and "2022-01-01_1.json: no está verificado" in str(e.value)
+
+
+def _anclado(tmp_path):
+    """Descarga verificada y anclada en la huella temporal que leen las herramientas."""
+    _descargado_y_verificado(tmp_path)
+    return dh.escribir_huella(tmp_path, dh.HUELLA_POR_DEFECTO)
+
+
+@pytest.mark.parametrize("lado,paso", [("SOUTH", -0.01), ("NORTH", 0.01), ("WEST", -0.01), ("EAST", 0.0001)])
+def test_datos_descargados_para_otra_caja_no_se_analizan(tmp_path, monkeypatch, lado, paso):
+    """Regresión de la revisión: mover la extensión en city_config dejaba analizar con la rejilla nueva lo descargado para
+    la caja vieja. El caso del borde este no cambia ninguna celda pero sí la cobertura: por eso se compara la caja."""
+    huella = _anclado(tmp_path)
+    assert len(dh.exigir_datos_verificados(tmp_path, huella)) == 7
+    monkeypatch.setattr(dh.grid, lado, getattr(dh.grid, lado) + paso)
+    for ancla in (huella, None):
+        with pytest.raises(ValueError, match="registra otra área.*--out"):
+            dh.exigir_datos_verificados(tmp_path, ancla)
+
+
+@pytest.mark.parametrize("herramienta", ["build_closure_labels", "validate_closure_risk"])
+def test_las_herramientas_de_cierre_se_detienen_si_la_caja_cambio(tmp_path, monkeypatch, capsys, herramienta):
+    """Las dos vías por las que el histórico llega a las celdas: salen con 1 y dicen qué pasa y qué hacer."""
+    _anclado(tmp_path)
+    monkeypatch.setattr(dh.grid, "SOUTH", 35.830)
+    modulo = importlib.import_module(f"tools.{herramienta}")
+    assert modulo.main(["--out", str(tmp_path)]) == 1
+    salida = capsys.readouterr().out
+    assert "registra otra área" in salida and "Restaura la extensión" in salida
+
+
+@pytest.mark.parametrize("donde", ["el manifest.json", "la huella versionada"])
+def test_la_huella_y_el_manifiesto_se_comparan_por_separado(tmp_path, donde):
+    """Cualquiera de los dos que declare otra caja basta: el manifiesto vive junto a los datos y se puede reescribir, y
+    una huella sin `area` no dice para qué caja se ancló."""
+    huella = _anclado(tmp_path)
+    if donde == "la huella versionada":
+        del huella["area"]
+    else:
+        manifiesto = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
+        del manifiesto["area"]
+        (tmp_path / "manifest.json").write_text(json.dumps(manifiesto), encoding="utf-8")
+    with pytest.raises(ValueError, match=f"{donde} registra otra área"):
+        dh.exigir_datos_verificados(tmp_path, huella)
+
+
+@pytest.mark.parametrize(
+    "instantes,con_huella,sobrescribir",
+    [(None, True, False), (["hoy"], True, True), (["hoy"], False, False)],
+)
+def test_no_se_descarga_otra_caja_sobre_la_misma_carpeta(tmp_path, monkeypatch, instantes, con_huella, sobrescribir):
+    """El agravante: al volver a descargar tras el cambio, los archivos conservados (anclados o de otros instantes)
+    seguían en la carpeta mientras `area` pasaba a la caja nueva. Ahora no se pide ni se escribe nada."""
+    huella = _anclado(tmp_path)
+    antes = {p.name: dh.sha256_de(p) for p in tmp_path.glob("*.json")}
+    monkeypatch.setattr(dh.grid, "SOUTH", 35.830)
+    cliente = ClienteFalso({"https://x": servidor_con_recuento(n=9)})
+    with pytest.raises(ValueError, match="registra otra área"):
+        dh.descargar(
+            cliente,
+            tmp_path,
+            instantes,
+            pausa_s=0,
+            log=lambda *_: None,
+            huella=huella if con_huella else None,
+            sobrescribir=sobrescribir,
+        )
+    assert cliente.session.llamadas == []
+    assert {p.name: dh.sha256_de(p) for p in tmp_path.glob("*.json")} == antes
+
+
+def test_la_caja_nueva_se_descarga_en_otra_carpeta_y_main_lo_explica(tmp_path, monkeypatch, capsys):
+    """La salida que promete el mensaje existe: una carpeta vacía se descarga aunque la huella sea de la caja vieja. Y
+    sobre la carpeta vieja, la descarga y `--verificar` salen con 1 sin traceback ni marcar nada como INCOMPLETO."""
+    huella = _anclado(tmp_path / "vieja")
+    monkeypatch.setattr(dh.grid, "SOUTH", 35.830)
+    monkeypatch.setattr(dh, "OverpassClient", lambda **kw: ClienteFalso({"https://x": servidor_con_recuento(n=4)}))
+    manifiesto_antes = (tmp_path / "vieja" / "manifest.json").read_bytes()
+    base = ["--out", str(tmp_path / "vieja"), "--pausa", "0", "--rondas", "1", "--espera", "0"]
+    for argumentos in (base, base + ["--verificar"]):
+        assert dh.main(argumentos) == 1
+        assert "registra otra área" in capsys.readouterr().out
+    assert (tmp_path / "vieja" / "manifest.json").read_bytes() == manifiesto_antes
+
+    cliente = ClienteFalso({"https://x": servidor_con_recuento(n=4)})
+    nuevo = dh.descargar(cliente, tmp_path / "nueva", None, pausa_s=0, log=lambda *_: None, huella=huella)
+    assert nuevo["area"]["sur"] == 35.830 and nuevo["omitidos"] == [] and len(nuevo["archivos"]) == 7
 
 
 def test_exigir_datos_verificados_detecta_una_alteracion_conjunta_si_se_da_la_huella(tmp_path):

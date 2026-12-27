@@ -71,8 +71,9 @@ def test_la_configuracion_llega_a_quien_la_usa():
         "import json\n"
         "from src.locations import LOCATIONS, ROUTES\n"
         "from src.ml import grid, places\n"
-        "from tools import build_coastline, download_osm_history as h\n"
-        "print(json.dumps([list(LOCATIONS), ROUTES, grid.SOUTH, grid.EAST, places.NIVEL_LOCALIDAD,\n"
+        "from tools import build_cell_places, build_coastline, download_osm_history as h\n"
+        "print(json.dumps([list(LOCATIONS), ROUTES, grid.SOUTH, grid.EAST,\n"
+        '                  \'admin_level"="9"\' in build_cell_places.construir_consulta(),\n'
         "                  places.nombre_de({'name:fr': 'fr', 'name:en': 'en'}), build_coastline.BBOX_ARCHIPIELAGO,\n"
         "                  h.CANARIO_BBOX, h.CANARIO_MIN_ELEMENTOS]))",
     )
@@ -81,12 +82,31 @@ def test_la_configuracion_llega_a_quien_la_usa():
         [["A", "B"]],
         0.9,
         2.2,
-        9,
+        True,
         "fr",
         [0.0, 1.0, 2.0, 3.0],
         [1.0, 2.0, 1.05, 2.05],
         3,
     ]
+
+
+def test_nivel_e_idioma_de_la_localidad_se_leen_al_mismo_tiempo(monkeypatch):
+    """Regresión de la revisión: el nivel administrativo se enlazaba al importar y el idioma al llamar, así que cambiar
+    los dos en caliente aplicaba el idioma e ignoraba el nivel en silencio. Ambos se leen al llamar, también en la consulta.
+    """
+    from tools import build_cell_places
+
+    anillo = [{"lat": la, "lon": lo} for la, lo in ((0, 0), (0, 1), (1, 1), (0, 0))]
+    elemento = {
+        "type": "relation",
+        "id": 1,
+        "tags": {"admin_level": "9", "name:fr": "Ville", "name:en": "Town"},
+        "members": [{"type": "way", "role": "outer", "geometry": anillo}],
+    }
+    monkeypatch.setattr(city_config, "NIVEL_LOCALIDAD", 9)
+    monkeypatch.setattr(city_config, "IDIOMA_NOMBRES_OSM", "fr")
+    assert [loc.nombre for loc in places.parse_boundaries([elemento])] == ["Ville"]
+    assert '["admin_level"="9"]' in build_cell_places.construir_consulta()
 
 
 def test_el_pais_de_data_commons_sale_de_la_configuracion():

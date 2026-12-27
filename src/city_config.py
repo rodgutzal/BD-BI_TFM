@@ -6,7 +6,8 @@ No importa nada del proyecto, para que `src.locations` siga siendo ligero.
 
 Cambiar esto NO basta para replicar el proyecto (docs/REPLICABILIDAD.md):
   - Cambiar la rejilla deja rancios los artefactos por celda de `data/ml/`: cada manifiesto graba la rejilla con que se
-    generó y al leerlo se compara (`grid.problema_de_rejilla`). Hay que regenerarlos.
+    generó y al leerlo se compara (`grid.problema_de_rejilla`). Hay que regenerarlos. La descarga histórica de
+    `data/osm_history/` se ata a la caja exacta (`download_osm_history.problema_de_area`): la nueva va en otra carpeta.
   - Hay números MEDIDOS en Malta que no son configuración y no están aquí a propósito: copiarlos a otra ciudad sería
     inventarse el dato. Van marcados con «MEDICIÓN LOCAL» donde se definen y enumerados en `MEDICIONES_LOCALES`.
   - El idioma del texto libre (palabras clave, catálogo de sectores y frases de entrenamiento, en español) no es un
@@ -31,6 +32,9 @@ LOCALIDADES: Dict[str, Tuple[float, float]] = {
 
 # Los intervalos de muestreo (src/route_extraction.py) están calculados para ESTE número de rutas dentro de las cuotas
 # gratuitas: con otra cantidad hay que recalcularlos.
+# Lo mismo con Foursquare: las llamadas de cada refresco crecen con las localidades y con la longitud de las rutas
+# (`foursquare_client.build_search_points`) y NADA avisa al pasar el tope gratuito. Antes de recolectar, cuenta los puntos
+# (ver DEFAULT_CORRIDOR_SPACING_KM).
 # Rutas de urban-mobility-analytics1 (hub Msida, todas cubiertas por TomTom)
 _RUTAS_HUB: List[Tuple[str, str]] = [
     ("Msida", "Gzira"),

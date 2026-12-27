@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 import build_cell_places as tool  # noqa: E402
 
+from src import city_config  # noqa: E402
 from src.ml import grid, panorama, places  # noqa: E402
 
 DATA_ML = ROOT / "data" / "ml"
@@ -182,7 +183,7 @@ def test_la_tabla_publicada_esta_integra_y_cubre_todas_las_celdas_del_panorama()
     celdas = set(panorama.read_panorama(DATA_ML)["cell_id"])
     assert set(lugares.index) == celdas
     manifiesto = json.loads((DATA_ML / places.ARCHIVOS["manifest"]).read_text(encoding="utf-8"))
-    assert "OpenStreetMap" in manifiesto["atribucion"] and manifiesto["nivel_admin"] == places.NIVEL_LOCALIDAD
+    assert "OpenStreetMap" in manifiesto["atribucion"] and manifiesto["nivel_admin"] == city_config.NIVEL_LOCALIDAD
     assert (lugares["localidad"] != "").mean() > 0.95  # casi todas tienen localidad; las del mar quedan vacías
     assert (lugares["calle"] != "").mean() > 0.85  # y casi todas, una calle con nombre a menos de CALLE_MAX_M
 

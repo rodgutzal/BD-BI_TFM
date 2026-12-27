@@ -123,6 +123,27 @@ def bbox_franjas(n: int) -> List[Tuple[float, float, float, float]]:
     ]
 
 
+def area_configurada() -> Dict[str, float]:
+    """La caja que se pide a Overpass, tal como queda grabada en `manifest.json` y en la huella."""
+    return {"sur": grid.SOUTH, "norte": grid.NORTH, "oeste": grid.WEST, "este": grid.EAST}
+
+
+def problema_de_area(registrada, donde: str) -> Optional[str]:
+    """None si los datos se pidieron para la caja configurada; si no, por qué no se usan y qué hacer.
+
+    Se compara la CAJA y no `grid.huella_rejilla`: estos archivos no traen `cell_id` sino coordenadas, y las celdas se
+    calculan al analizarlos. Lo que puede quedar mal es la cobertura de la descarga y la distancia al borde, que dependen de
+    los cuatro lados; la huella omite a propósito el norte y el este mientras no cambien las celdas. Sin `area` no se sabe
+    para qué caja son y se rechazan: la herramienta la ha escrito siempre."""
+    if registrada == area_configurada():
+        return None
+    return (
+        f"{donde} registra otra área que la de src/city_config.py (registrada: {registrada}; configurada: "
+        f"{area_configurada()}): los datos no cubren la caja configurada. Restaura la extensión, o descarga la nueva en "
+        "otra carpeta (--out) y ánclala de nuevo"
+    )
+
+
 def construir_consulta(clausulas: List[str], bbox: Tuple[float, float, float, float], fecha: Optional[str]) -> str:
     """Overpass QL: salida JSON con centro y etiquetas; con `[date:"..."]` si se pide un instante pasado."""
     texto_bbox = ",".join(f"{v:.6f}" for v in bbox)
@@ -354,6 +375,9 @@ def descargar(
     - Si se da la `huella` versionada, NO se sobrescribe un trozo ANCLADO en ella (esos datos no están en git y se perderían):
       se omite y se anota en `omitidos`, salvo con `sobrescribir=True` (`--sobrescribir`). Tras sobrescribir hay que volver a
       verificar (`--verificar --sin-huella`) y regenerar la huella (`--huella`), y el cambio de la huella queda visible en git.
+    - Una carpeta guarda UNA sola área: si ya hay archivos de otra, lanza `ValueError` sin pedir ni escribir nada, también con
+      `sobrescribir`. `area` es una por manifiesto, así que mezclar haría que afirmara una cobertura que los archivos
+      conservados (anclados, de otros instantes o de un trozo que falle) no tienen.
     """
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -362,16 +386,26 @@ def descargar(
     # Se FUSIONA con el manifiesto anterior: relanzar un subconjunto (p. ej. `--instantes hoy` para reintentar) no debe
     # borrar el hash, la fecha base y el espejo de lo ya descargado, cuyos archivos siguen en disco.
     previos: Dict[str, dict] = {}
+    area_previa = None
     if ruta_manifiesto.exists():
         try:
-            previos = json.loads(ruta_manifiesto.read_text(encoding="utf-8")).get("archivos", {})
+            anterior = json.loads(ruta_manifiesto.read_text(encoding="utf-8"))
+            previos, area_previa = anterior.get("archivos", {}), anterior.get("area")
         except (OSError, ValueError, AttributeError):
             previos = {}
+    previos = {a: d for a, d in previos.items() if (out_dir / a).exists()}
+    registradas = [(area_previa, "el manifest.json de la carpeta")] if previos else []
+    if huella is not None and any((out_dir / a).exists() for a in huella.get("archivos", {})):
+        registradas.append((huella.get("area"), "la huella versionada"))
+    for registrada, donde in registradas:
+        problema = problema_de_area(registrada, donde)
+        if problema:
+            raise ValueError(problema)
     manifiesto = {
         "formato": 1,
         "descargado_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "area": {"sur": grid.SOUTH, "norte": grid.NORTH, "oeste": grid.WEST, "este": grid.EAST},
-        "archivos": {a: d for a, d in previos.items() if (out_dir / a).exists()},
+        "area": area_configurada(),
+        "archivos": previos,
         "fallidos": [],
         "omitidos": [],
     }
@@ -520,6 +554,10 @@ def verificar_descarga(
     if not ruta_manifiesto.exists():
         raise FileNotFoundError(f"No hay {ruta_manifiesto}: primero hay que descargar.")
     manifiesto = json.loads(ruta_manifiesto.read_text(encoding="utf-8"))
+    # Antes de contar: con otra caja el servidor contaría otra zona y se anotaría «INCOMPLETO» sobre datos que están bien.
+    problema = problema_de_area(manifiesto.get("area"), "el manifest.json") if manifiesto.get("archivos") else None
+    if problema:
+        raise ValueError(problema)
     verificados: Dict[Tuple[str, str], Optional[str]] = {}
     resumen: Dict[str, list] = {
         "correctos": [],
@@ -657,14 +695,18 @@ def exigir_datos_verificados(out_dir: Path, huella: Optional[dict] = None) -> Di
     """LO QUE DEBE LLAMAR EL ANÁLISIS antes de leer los datos: devuelve `{archivo: ruta}` de los trozos del plan solo si TODOS
     son utilizables, y si no lanza `ValueError` listando los problemas. Un trozo es utilizable si está en el manifiesto con
     `verificacion.estado == "completo"`, el archivo existe y su sha256 EN DISCO es el que se verificó (y el del manifiesto) y,
-    si se da la `huella`, coincide con ella. Así la regla «el análisis usa solo archivos completos» no depende de la memoria
-    de nadie: una descarga interrumpida, un archivo cambiado o sin verificar no pasa."""
+    si se da la `huella`, coincide con ella. Además, la `area` del manifiesto y la de la huella tienen que ser la configurada
+    (`problema_de_area`). Así la regla «el análisis usa solo archivos completos» no depende de la memoria de nadie: una
+    descarga interrumpida, un archivo cambiado o sin verificar, o datos de otra caja, no pasan."""
     out_dir = Path(out_dir)
     ruta_manifiesto = out_dir / "manifest.json"
     if not ruta_manifiesto.exists():
         raise ValueError(f"No hay {ruta_manifiesto}: primero hay que descargar y verificar.")
     manifiesto = json.loads(ruta_manifiesto.read_text(encoding="utf-8"))
-    problemas: List[str] = []
+    registradas = [(manifiesto.get("area"), "el manifest.json")]
+    if huella is not None:
+        registradas.append((huella.get("area"), "la huella versionada"))
+    problemas: List[str] = [p for p in (problema_de_area(r, d) for r, d in registradas) if p]
     utilizables: Dict[str, Path] = {}
     for nombre, franja, fecha, _ in plan():
         archivo = f"{nombre}_{franja}.json"
@@ -798,16 +840,20 @@ def main(argv: Optional[list] = None) -> int:
         )
         return 0 if resumen["ok"] else 1
 
-    manifiesto = descargar(
-        OverpassClient(timeout=TIMEOUT_HTTP_S, max_retries=1),
-        Path(args.out),
-        args.instantes,
-        args.pausa,
-        rondas=args.rondas,
-        espera_s=args.espera,
-        huella=huella,
-        sobrescribir=args.sobrescribir,
-    )
+    try:
+        manifiesto = descargar(
+            OverpassClient(timeout=TIMEOUT_HTTP_S, max_retries=1),
+            Path(args.out),
+            args.instantes,
+            args.pausa,
+            rondas=args.rondas,
+            espera_s=args.espera,
+            huella=huella,
+            sobrescribir=args.sobrescribir,
+        )
+    except ValueError as e:  # la carpeta tiene datos de otra área
+        print(f"ERROR: {e}")
+        return 1
     print("\nResumen:")
     for archivo, d in manifiesto["archivos"].items():
         print(
