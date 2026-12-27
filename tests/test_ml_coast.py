@@ -46,10 +46,11 @@ def test_los_93_tramos_cierran_en_36_anillos(crudo):
     assert (len(anillos), sin_cerrar) == (36, 0)
 
 
-def test_recortada_al_bbox_de_la_rejilla_no_cierra_ningun_anillo(crudo):
+def test_recortada_al_bbox_de_la_rejilla_la_costa_queda_sin_cerrar(crudo):
     """Por qué la consulta pide el archipiélago y no la rejilla: la rejilla es más pequeña que Malta, y con los tramos
-    recortados a ella ningún anillo cierra. Recorta los tramos del fixture a la rejilla y comprueba que se pierde la
-    costa cerrada; así el test falla si alguien «optimiza» el bbox de la consulta."""
+    recortados a ella parte de la costa queda sin cerrar (las islas enteras sí cierran). Recorta los tramos del fixture a
+    la rejilla y comprueba que se pierde costa cerrada; así el test falla si alguien «optimiza» el bbox de la
+    consulta."""
     recortados = []
     for el in crudo["elements"]:
         punto = [
@@ -230,6 +231,118 @@ def test_sin_costa_cerrada_no_escribe_nada(tmp_path):
     vacio.write_text(json.dumps({"elements": []}), encoding="utf-8")
     assert tool.main(["--crudo", str(vacio), "--data-dir", str(tmp_path / "out")]) == 1
     assert not (tmp_path / "out").exists()
+
+
+def _tramo(*puntos):
+    """Una `way` de costa mínima, con la forma de `out geom`."""
+    return {"type": "way", "geometry": [{"lat": la, "lon": lo} for la, lo in puntos]}
+
+
+ISLOTE = _tramo((35.90, 14.50), (35.90, 14.51), (35.91, 14.51), (35.90, 14.50))
+CONTINENTE_CORTADO = _tramo((35.80, 14.40), (35.85, 14.45), (35.95, 14.46))
+
+
+def _crudo(tmp_path, *tramos):
+    ruta = tmp_path / "crudo.json"
+    ruta.write_text(json.dumps({"elements": list(tramos)}), encoding="utf-8")
+    return str(ruta)
+
+
+@pytest.mark.parametrize("tramos", [(ISLOTE, CONTINENTE_CORTADO), (CONTINENTE_CORTADO,)], ids=["con_islote", "sin"])
+def test_con_la_costa_abierta_no_escribe_nada_y_dice_que_hacer(tmp_path, capsys, tramos):
+    """Con algún conjunto de tramos sin cerrar la herramienta sale con 1, no escribe y explica qué hacer. Regresión de la
+    prueba en Santander: un islote bastaba para que escribiera un artefacto con casi toda la ciudad como `mar` y saliera
+    con 0; sin islotes salía con 1 pero sin decir por qué."""
+    salida = tmp_path / "out"
+    assert tool.main(["--crudo", _crudo(tmp_path, *tramos), "--data-dir", str(salida)]) == 1
+    assert not salida.exists()
+    mensaje = capsys.readouterr().out
+    for pista in ("sin cerrar", "BBOX_COSTA", "no generes cell_coast.csv", "--permitir-costa-abierta"):
+        assert pista in mensaje, pista
+
+
+def test_forzar_la_costa_abierta_escribe_y_deja_rastro_en_el_manifiesto(tmp_path):
+    """Con `--permitir-costa-abierta` sí escribe, para poder inspeccionarlo, y el manifiesto graba que se forzó: es lo que
+    lee `verify_coast` para que la aplicación no filtre con él."""
+    crudo = _crudo(tmp_path, ISLOTE, CONTINENTE_CORTADO)
+    assert tool.main(["--crudo", crudo, "--data-dir", str(tmp_path), "--permitir-costa-abierta"]) == 0
+    m = json.loads((tmp_path / "cell_coast_manifest.json").read_text(encoding="utf-8"))
+    assert m["costa_abierta_forzada"] is True and m["tramos_sin_cerrar"] == 1
+
+
+def test_la_opcion_de_forzado_no_marca_una_costa_que_cierra(tmp_path):
+    """Con la costa de Malta, que cierra entera, el manifiesto no lleva la marca aunque se pase la opción: marcar un
+    artefacto bueno haría que la marca dejara de significar algo."""
+    assert tool.main(["--crudo", str(CRUDO), "--data-dir", str(tmp_path), "--permitir-costa-abierta"]) == 0
+    m = json.loads((tmp_path / "cell_coast_manifest.json").read_text(encoding="utf-8"))
+    assert "costa_abierta_forzada" not in m and m["tramos_sin_cerrar"] == 0
+
+
+def test_forzar_no_sirve_si_no_hay_ningun_anillo(tmp_path, capsys):
+    """Sin un solo anillo cerrado no hay nada que clasificar, ni forzando: saldría todo `mar`. Y tiene que decir por qué:
+    regresión de code-review, con la opción puesta salía el mensaje genérico, y una costa continental sin islotes es el
+    caso más corriente al replicar."""
+    salida = tmp_path / "out"
+    crudo = _crudo(tmp_path, CONTINENTE_CORTADO)
+    assert tool.main(["--crudo", crudo, "--data-dir", str(salida), "--permitir-costa-abierta"]) == 1
+    assert not salida.exists()
+    mensaje = capsys.readouterr().out
+    for pista in ("sin cerrar", "ni forzando", "BBOX_COSTA", "no generes cell_coast.csv"):
+        assert pista in mensaje, pista
+
+
+@pytest.mark.parametrize(
+    "cambios, utilizable",
+    [
+        ({"costa_abierta_forzada": True, "tramos_sin_cerrar": 1}, False),
+        ({"tramos_sin_cerrar": 1}, False),  # escrito antes de que existiera la marca
+        ({"costa_abierta_forzada": True}, False),
+        ({"tramos_sin_cerrar": None}, True),  # manifiesto sin la clave
+    ],
+    ids=["forzado", "sin_marca_pero_abierto", "solo_marca", "sin_la_clave"],
+)
+def test_una_costa_abierta_no_se_lee(tmp_path, cambios, utilizable):
+    """Regresión de code-review: la marca se escribía y nadie la leía, así que un artefacto forzado filtraba la pantalla
+    como uno bueno. Ahora `verify_coast` lo rechaza y `read_coast` no lo entrega; un manifiesto sin esas claves sigue
+    valiendo. El CSV y su hash son buenos en todos los casos: lo que decide es lo que declara el manifiesto."""
+    assert tool.main(["--crudo", str(CRUDO), "--data-dir", str(tmp_path)]) == 0
+    ruta = tmp_path / "cell_coast_manifest.json"
+    m = json.loads(ruta.read_text(encoding="utf-8"))
+    for clave, valor in cambios.items():
+        if valor is None:
+            del m[clave]
+        else:
+            m[clave] = valor
+    ruta.write_text(json.dumps(m), encoding="utf-8")
+    problemas = places.verify_coast(tmp_path)
+    assert (problemas == []) is utilizable
+    assert (places.read_coast(tmp_path) is not None) is utilizable
+    assert utilizable or problemas[0].startswith(places.COSTA_NO_FIABLE)
+
+
+@pytest.mark.parametrize("forzado", [True, False], ids=["previo_forzado", "previo_bueno"])
+def test_al_negarse_avisa_de_que_el_artefacto_anterior_sigue_ahi(tmp_path, capsys, forzado):
+    """Regresión de code-review: «no se escribe nada» se entiende como «no ha cambiado nada», y si en el directorio queda
+    un artefacto forzado la negativa no se distingue de una que deja uno bueno. Se dice cuál de los dos es, y no se
+    toca."""
+    abierta = _crudo(tmp_path, ISLOTE, CONTINENTE_CORTADO)
+    destino = tmp_path / "out"
+    previo = ["--permitir-costa-abierta", "--crudo", abierta] if forzado else ["--crudo", str(CRUDO)]
+    assert tool.main(previo + ["--data-dir", str(destino)]) == 0
+    antes = {p.name: p.read_bytes() for p in destino.iterdir()}
+    capsys.readouterr()
+    assert tool.main(["--crudo", abierta, "--data-dir", str(destino)]) == 1
+    (aviso,) = [linea for linea in capsys.readouterr().out.splitlines() if "sigue ahí" in linea]
+    # Solo la línea del artefacto previo: el consejo de encima también habla de lo que la aplicación no usará.
+    assert ("la aplicación no lo usa" in aviso) is forzado
+    assert ("la aplicación lo sigue usando" in aviso) is not forzado
+    assert {p.name: p.read_bytes() for p in destino.iterdir()} == antes
+
+
+def test_sin_artefacto_anterior_la_negativa_no_habla_de_ninguno(tmp_path, capsys):
+    """El aviso del artefacto previo solo sale si lo hay: si saliera siempre, dejaría de informar."""
+    assert tool.main(["--crudo", _crudo(tmp_path, CONTINENTE_CORTADO), "--data-dir", str(tmp_path / "out")]) == 1
+    assert "sigue ahí" not in capsys.readouterr().out
 
 
 def test_dry_run_no_hace_red(capsys):

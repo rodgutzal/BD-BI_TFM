@@ -309,6 +309,8 @@ def assign_places(lat, lon, localidades: Sequence[Localidad], tolerancia_m: floa
 COSTA_TIERRA, COSTA_CERCANA, COSTA_MAR = "tierra", "cercana", "mar"
 COSTA_VALORES = (COSTA_TIERRA, COSTA_CERCANA, COSTA_MAR)
 FORMATO_COSTA = 1
+# Principio del problema que devuelve `verify_coast` para una costa abierta: la pantalla lo busca para avisar.
+COSTA_NO_FIABLE = "costa no fiable"
 ARCHIVOS_COSTA = {"coast": "cell_coast.csv", "manifest": "cell_coast_manifest.json"}
 COLUMNAS_COSTA = ("cell_id", "fila", "col", "costa")
 
@@ -316,9 +318,10 @@ COLUMNAS_COSTA = ("cell_id", "fila", "col", "costa")
 def parse_coastline(elementos: Sequence[dict]) -> Tuple[List[List[Punto]], int]:
     """Anillos de costa (tierra) de una respuesta de Overpass con `way["natural"="coastline"]` y `out geom`.
 
-    Devuelve (anillos cerrados, tramos sin cerrar). La costa de OSM llega partida en tramos que solo cierran si se pide
-    el archipiélago entero: recortada al bbox de la rejilla, que es más pequeña que Malta, los tramos salen cortados y
-    ningún anillo cierra. Por eso quien consulta debe pedir un bbox mayor que la rejilla."""
+    Devuelve (anillos cerrados, conjuntos de tramos sin cerrar). La costa de OSM llega partida en tramos, y los de una
+    masa de tierra solo cierran si la caja la contiene entera: por eso se pide el archipiélago y no el bbox de la
+    rejilla. Recortada, no es que no cierre nada: las islas que quedan enteras dentro cierran y el resto no. Quien llama
+    tiene que mirar el segundo valor y no fiarse de que haya anillos (ver tools/build_coastline.py)."""
     tramos = [
         [(float(p["lat"]), float(p["lon"])) for p in el["geometry"]]
         for el in elementos
@@ -443,11 +446,20 @@ def verify_coast(out_dir) -> List[str]:
         return [f"falta {ARCHIVOS_COSTA['coast']}"]
     if file_hash(ruta) != manifiesto.get("sha256"):
         return [f"{ARCHIVOS_COSTA['coast']}: el contenido no coincide con el hash del manifiesto"]
+    # Íntegro pero falso: con tramos abiertos, tierra firme sale `mar`. Se miran las dos claves porque los manifiestos
+    # anteriores a la marca solo traen el recuento; sin ninguna de las dos se da por cerrada.
+    abiertos = manifiesto.get("tramos_sin_cerrar") or 0
+    if abiertos or manifiesto.get("costa_abierta_forzada"):
+        return [
+            f"{COSTA_NO_FIABLE}: el archivo se generó sin que la línea de costa cerrara ({abiertos} conjuntos de tramos) "
+            "y marcaría tierra firme como mar, así que no se usa."
+        ]
     return []
 
 
 def read_coast(out_dir) -> Optional[pd.Series]:
-    """Serie cell_id → `tierra` / `cercana` / `mar`, o None si el archivo falta o no coincide con su manifiesto.
+    """Serie cell_id → `tierra` / `cercana` / `mar`, o None si el archivo falta, no coincide con su manifiesto o se
+    generó sin que la costa cerrara.
 
     El None es la degradación elegante: `data/ml/` puede no estar en una copia de trabajo, y entonces la pantalla no
     filtra nada y se comporta como antes del filtro de costa (reutiliza `verify_coast`, no lo repite)."""

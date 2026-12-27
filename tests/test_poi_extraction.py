@@ -150,7 +150,7 @@ def main_overpass(monkeypatch):
     estado = {"cliente": ClienteFalso(), "ciclos": [], "esperas": []}
     monkeypatch.setattr(ov, "RouteDatabase", lambda *a, **k: "bd")
     monkeypatch.setattr(ov, "OverpassClient", lambda: estado["cliente"])
-    monkeypatch.setattr(ov, "run_once", lambda db, cl, margen: estado["ciclos"].append((db, cl, margen)) or 0)
+    monkeypatch.setattr(ov, "run_once", lambda db, cl, margen, latido: estado["ciclos"].append((db, cl, margen)) or 0)
     return estado
 
 
@@ -192,6 +192,48 @@ def test_overpass_main_un_error_fatal_sale_con_1_y_cierra_el_cliente(main_overpa
         ov.main()
     assert salida.value.code == 1
     assert main_overpass["cliente"].cerrado == 1
+
+
+def test_overpass_main_sin_db_ni_csv_usa_las_rutas_de_siempre(main_overpass, monkeypatch):
+    """Sin `--db` ni `--csv`, `main` abre `data/mobility.db` y `data/raw/route_weather_data.csv`. Importa porque el
+    contenedor del recolector lo lanza sin esas opciones: cambiar el defecto lo dejaría escribiendo en otra base."""
+    abiertas = []
+    monkeypatch.setattr(ov, "RouteDatabase", lambda csv, db: abiertas.append((csv, db)))
+    monkeypatch.setattr(sys, "argv", ["poi_extraction"])
+    ov.main()
+    raiz = Path(__file__).resolve().parents[1]
+    assert abiertas == [(raiz / "data" / "raw" / "route_weather_data.csv", raiz / "data" / "mobility.db")]
+
+
+def test_overpass_main_con_db_y_csv_escribe_ahi_y_no_en_la_base_por_defecto(tmp_path, logs, monkeypatch):
+    """Con `--db` y `--csv`, los POIs acaban en la base indicada y la de por defecto ni se crea. Importa porque sin esto
+    probar otra ciudad mezclaba sus POIs con los de la base real. El defecto se desvía a `tmp_path` para que, si las
+    opciones se ignorasen, el test falle sin tocar `data/`."""
+    por_defecto = tmp_path / "defecto" / "mobility.db"
+    monkeypatch.setattr(ov, "DB_PATH", por_defecto)
+    monkeypatch.setattr(ov, "CSV_PATH", tmp_path / "defecto" / "datos.csv")
+    monkeypatch.setattr(ov, "OverpassClient", lambda: ClienteFalso(_pois_osm(3)))
+    base, csv = tmp_path / "otra" / "ciudad.db", tmp_path / "otra_csv" / "ciudad.csv"
+    monkeypatch.setattr(sys, "argv", ["poi_extraction", "--db", str(base), "--csv", str(csv)])
+    ov.main()
+    assert len(RouteDatabase(csv, base).get_pois()) == 3
+    assert not por_defecto.parent.exists()
+
+
+@pytest.mark.parametrize("base, con_latido", [("otra.db", False), ("mobility.db", True)])
+def test_overpass_main_solo_escribe_el_latido_si_la_base_es_la_de_por_defecto(
+    tmp_path, logs, monkeypatch, base, con_latido
+):
+    """Con `--db` apuntando a otra base no se escribe `logs/poi_heartbeat`; con la de por defecto, aunque se nombre con
+    ruta relativa, sí. Regresión de la revisión: el latido se comparte con el contenedor del recolector, y una ejecución
+    de prueba lo refrescaba como si la base real se acabara de actualizar."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(ov, "DB_PATH", tmp_path / "mobility.db")
+    monkeypatch.setattr(ov, "CSV_PATH", tmp_path / "datos.csv")
+    monkeypatch.setattr(ov, "OverpassClient", lambda: ClienteFalso(_pois_osm(2)))
+    monkeypatch.setattr(sys, "argv", ["poi_extraction", "--db", base])
+    ov.main()
+    assert (logs / "poi_heartbeat").exists() is con_latido
 
 
 # ---------------------------------------------------------------------------

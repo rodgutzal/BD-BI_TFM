@@ -64,25 +64,62 @@ def _cargar_costa(ruta: str, firma: str):
 
 
 def load_coast(ruta: Path):
-    """Serie cell_id → `tierra` / `cercana` / `mar` de data/ml/cell_coast.csv, o None si falta o no coincide con su
-    manifiesto (entonces no se filtra nada y la app se comporta como antes del filtro de costa)."""
-    manifiesto = ruta / places.ARCHIVOS_COSTA["manifest"]
-    if not manifiesto.exists():
+    """Serie cell_id → `tierra` / `cercana` / `mar` de data/ml/cell_coast.csv, o None si falta, no coincide con su
+    manifiesto o se generó sin que la costa cerrara (entonces no se filtra nada y la app se comporta como antes del
+    filtro de costa)."""
+    manifiesto, csv = (ruta / places.ARCHIVOS_COSTA[clave] for clave in ("manifest", "coast"))
+    if not manifiesto.exists() or not csv.exists():
         return None
-    return _cargar_costa(str(ruta), manifiesto.read_text(encoding="utf-8"))
+    # La firma lleva también el hash del CSV: con solo el manifiesto, un CSV ausente o alterado dejaba cacheado el None
+    # aunque después se restaurara, y el pie daba entonces una causa falsa.
+    return _cargar_costa(str(ruta), manifiesto.read_text(encoding="utf-8") + places.file_hash(csv))
+
+
+# Dos párrafos, con la consecuencia delante: en un bloque corrido la acción empezaba a media caja y lo previsible era
+# que se leyeran dos frases y se saltara el resto.
+AVISO_COSTA_ABIERTA = (
+    "**El mar no se está filtrando:** el archivo de costa es erróneo —su línea de costa no cierra y marcaría tierra "
+    "firme como mar—, así que no se usa. Se muestran todas las celdas, también las del mar, y eso cambia el puntaje de "
+    "arriba."
+    "\n\n"
+    "Si la costa de la ciudad cierra (isla o archipiélago), regenéralo con `tools/build_coastline.py`. Si es costa "
+    "continental, no cierra en ninguna caja local: borra `data/ml/cell_coast.csv` y su manifiesto."
+)
+
+
+def motivo_sin_filtro_costa(ruta: Path) -> str:
+    """Por qué no se filtra la costa, una sola causa. El pie la dice porque a veces es la única señal: sin el CSV no hay
+    aviso."""
+    csv, manifiesto = (ruta / places.ARCHIVOS_COSTA[clave] for clave in ("coast", "manifest"))
+    for archivo in (csv, manifiesto):
+        if not archivo.exists():
+            return f"no hay data/ml/{csv.name}" if archivo == csv else f"falta data/ml/{manifiesto.name}"
+    problema = " ".join(places.verify_coast(ruta))
+    if problema.startswith(places.COSTA_NO_FIABLE):
+        return "la línea de costa con que se generó no cierra"
+    if problema.startswith("artefacto rancio"):
+        return "se generó con otra rejilla"
+    if "hash del manifiesto" in problema:
+        return f"data/ml/{csv.name} no coincide con su manifiesto"
+    return "su manifiesto no se puede leer o es de otro formato"
 
 
 def avisos_de_rejilla(ruta: Path) -> List[str]:
-    """Por qué la costa o las calles presentes en `ruta` no se usan por ser de otra rejilla. Sin este aviso la pantalla
-    degradaría en silencio («cerca de …») y quien cambió la configuración no sabría qué regenerar. El panorama no entra:
-    si está rancio, la sección entera ya lo dice."""
+    """Por qué la costa o las calles presentes en `ruta` no se usan: son de otra rejilla, o la costa se escribió con
+    tramos sin cerrar. Sin este aviso la pantalla degradaría en silencio («cerca de …») y no se sabría qué regenerar. El
+    panorama no entra: si está rancio, la sección entera ya lo dice."""
     avisos = []
     for nombre, verificar in (
         (places.ARCHIVOS_COSTA["manifest"], places.verify_coast),
         (places.ARCHIVOS["manifest"], places.verify_places),
     ):
         if (ruta / nombre).exists():
-            avisos += [f"`{nombre}`: {p}" for p in verificar(ruta) if p.startswith("artefacto rancio")]
+            for p in verificar(ruta):
+                if p.startswith(places.COSTA_NO_FIABLE):
+                    # No el texto de `verify_coast`: en pantalla hay que decir además qué cambia y qué se puede hacer.
+                    avisos.append(AVISO_COSTA_ABIERTA)
+                elif p.startswith("artefacto rancio"):
+                    avisos.append(f"`{nombre}`: {p}")
     return avisos
 
 
@@ -404,13 +441,13 @@ def miles(n: int) -> str:
     return f"{n:,}".replace(",", ".")
 
 
-def texto_filtro_costa(filtro: Optional[dict], n_celdas: int) -> str:
-    """Pie del mapa que dice qué se hizo con la costa. Sin `filtro` (no hay archivo de costa válido) dice que NO se filtró,
-    para que nadie lea «1.139 celdas» como «1.139 celdas de tierra». Las de borde van «de ellas»: están DENTRO de las que
-    quedan, no se suman a ellas."""
+def texto_filtro_costa(filtro: Optional[dict], n_celdas: int, motivo: str = "no hay un archivo de costa válido") -> str:
+    """Pie del mapa que dice qué se hizo con la costa. Sin `filtro` dice que NO se filtró y por qué (`motivo`, ver
+    `motivo_sin_filtro_costa`), para que nadie lea «1.139 celdas» como «1.139 celdas de tierra». Las de borde van «de
+    ellas»: están DENTRO de las que quedan, no se suman a ellas."""
     if not filtro:
         return (
-            "Filtro de costa no aplicado (falta data/ml/cell_coast.csv o no coincide con su manifiesto): "
+            f"Filtro de costa no aplicado ({motivo}): "
             f"se muestran las {miles(n_celdas)} celdas activas, también las que quedan en el mar."
         )
     return (
@@ -677,7 +714,8 @@ def render_panorama_section(
     )
     if por_percentil:
         st.caption(texto_percentil(len(vista)))
-    st.caption(texto_filtro_costa(manifiesto.get("filtro_costa"), len(vista)))
+    filtro = manifiesto.get("filtro_costa")
+    st.caption(texto_filtro_costa(filtro, len(vista), "" if filtro else motivo_sin_filtro_costa(ruta)))
 
     st.caption(
         f"★ = mercado en el 25 % superior y competencia directa en el 25 % inferior, con confianza no baja: **{len(candidatas)} de "
