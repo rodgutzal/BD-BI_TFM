@@ -1609,6 +1609,31 @@ def test_una_descarga_fallida_en_la_carpeta_nueva_se_puede_reintentar(tmp_path, 
     assert segunda["area"]["sur"] == 35.830
 
 
+def test_verificar_en_la_carpeta_de_la_caja_nueva_no_acusa_de_modificados_archivos_sanos(tmp_path, monkeypatch, capsys):
+    """Regresión de la revisión: `--verificar` a secas comparaba la carpeta nueva con la huella de la caja vieja y daba
+    los siete por MODIFICADOS. Debe decidir como la descarga y seguir detectando un archivo alterado de verdad. Los datos
+    de la caja nueva son distintos a propósito: con los mismos, coincidirían con la huella vieja y no se probaría nada.
+    """
+    _anclado(tmp_path / "vieja")
+    monkeypatch.setattr(dh.grid, "SOUTH", 35.830)
+    monkeypatch.setattr(dh, "OverpassClient", lambda **kw: ClienteFalso({"https://x": servidor_con_recuento(n=6)}))
+    nueva = tmp_path / "nueva"
+    base = ["--out", str(nueva), "--pausa", "0", "--rondas", "1", "--espera", "0"]
+    assert dh.main(base) == 0
+    capsys.readouterr()
+
+    assert dh.main(base + ["--verificar"]) == 0
+    salida = capsys.readouterr().out
+    assert "7 completos" in salida and "0 MODIFICADOS" in salida and "no hay ancla externa" in salida
+
+    ruta = nueva / "2024-01-01_0.json"
+    contenido = json.loads(ruta.read_text(encoding="utf-8"))
+    contenido["elements"][0]["tags"] = {"amenity": "bar"}
+    ruta.write_text(json.dumps(contenido), encoding="utf-8")
+    assert dh.main(base + ["--verificar"]) == 1
+    assert "6 completos" in (salida := capsys.readouterr().out) and "1 MODIFICADOS" in salida
+
+
 def test_interrumpir_el_primer_trozo_no_deja_la_carpeta_nueva_sin_poder_reintentar(tmp_path, monkeypatch):
     """Un archivo escrito sin que el manifiesto declare su área sería indistinguible de uno anclado de la caja vieja: el
     área se declara antes de escribir el primero."""

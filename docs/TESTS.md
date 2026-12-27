@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**75 archivos · 1704 funciones de test · 2072 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**75 archivos · 1705 funciones de test · 2073 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -34,7 +34,7 @@
 | [`tests/test_database.py`](#teststest_databasepy) | 11 | 13+ |
 | [`tests/test_database_windows.py`](#teststest_database_windowspy) | 12 | 12 |
 | [`tests/test_demographics.py`](#teststest_demographicspy) | 15 | 15 |
-| [`tests/test_download_osm_history.py`](#teststest_download_osm_historypy) | 137 | 189+ |
+| [`tests/test_download_osm_history.py`](#teststest_download_osm_historypy) | 138 | 190+ |
 | [`tests/test_ensemble_predictor.py`](#teststest_ensemble_predictorpy) | 17 | 17 |
 | [`tests/test_forecasting.py`](#teststest_forecastingpy) | 9 | 9 |
 | [`tests/test_formatter_pins.py`](#teststest_formatter_pinspy) | 4 | 4 |
@@ -923,6 +923,7 @@
 - `test_no_se_descarga_otra_caja_sobre_la_misma_carpeta` ×3 — El agravante: al volver a descargar tras el cambio, los archivos conservados (anclados o de otros instantes) seguían en la carpeta mientras `area` pasaba a la caja nueva. Ahora no se pide ni se escribe nada.
 - `test_la_caja_nueva_se_descarga_en_otra_carpeta_y_main_lo_explica` — La salida que promete el mensaje existe: una carpeta vacía se descarga aunque la huella sea de la caja vieja. Y sobre la carpeta vieja, la descarga y `--verificar` salen con 1 sin traceback ni marcar nada como INCOMPLETO.
 - `test_una_descarga_fallida_en_la_carpeta_nueva_se_puede_reintentar` ×3 — Regresión del QA: la huella de la caja vieja reconoce lo anclado por nombre, así que tras una primera pasada con un trozo fallido la carpeta nueva quedaba rechazada para siempre. Tampoco debe omitir como «anclados» los recién bajados.
+- `test_verificar_en_la_carpeta_de_la_caja_nueva_no_acusa_de_modificados_archivos_sanos` — Regresión de la revisión: `--verificar` a secas comparaba la carpeta nueva con la huella de la caja vieja y daba los siete por MODIFICADOS. Debe decidir como la descarga y seguir detectando un archivo alterado de verdad. Los datos de la caja nueva son distintos a propósito: con los mismos, coincidirían con la huella vieja y no se probaría nada.
 - `test_interrumpir_el_primer_trozo_no_deja_la_carpeta_nueva_sin_poder_reintentar` — Un archivo escrito sin que el manifiesto declare su área sería indistinguible de uno anclado de la caja vieja: el área se declara antes de escribir el primero.
 - `test_sin_manifiesto_legible_la_huella_impide_pisar_la_carpeta_de_otra_caja` ×2 — Aquí la huella es la ÚNICA barrera (con manifiesto, este ya basta): sin este caso, quitar su comprobación al descargar no hacía fallar nada.
 - `test_una_huella_sin_area_no_se_descarta_aunque_la_carpeta_declare_la_configurada` — Solo se ignora una huella que DEMUESTRA ser de otra caja: una sin `area` sigue siendo un error, no una vía para perder la protección de lo anclado.

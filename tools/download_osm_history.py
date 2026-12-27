@@ -25,7 +25,7 @@ Qué hace y qué NO hace:
     guardado (exacto para el pasado; 1 % para el estado actual, que cambia cada minuto), y anota el resultado en el manifiesto. El análisis debe usar solo archivos con `verificacion.estado == "completo"`.
     El manifiesto vive junto a los datos y por sí solo no detecta que se alteren ambos a la vez: por eso `--huella` escribe
     `docs/HUELLA_OSM_HISTORY.json` (solo hashes, recuentos y fechas, sin datos) para VERSIONARLA en git como ancla externa, y
-    `--verificar` la exige si existe.
+    `--verificar` la exige si existe y es de la caja de la carpeta (`huella_aplicable`).
   - Los trozos ANCLADOS en la huella no se sobrescriben al volver a descargar (esos datos no están en git y se perderían):
     se omiten y se avisa, salvo con `--sobrescribir`. Para volver a anclar tras sobrescribir: `--sobrescribir`, luego
     `--verificar --sin-huella`, luego `--huella`, y versionar el cambio de la huella (queda visible en git). Los archivos se
@@ -142,6 +142,26 @@ def problema_de_area(registrada, donde: str) -> Optional[str]:
         f"{area_configurada()}): los datos no cubren la caja configurada. Restaura la extensión, o descarga la nueva en "
         "otra carpeta (--out) y ánclala de nuevo"
     )
+
+
+def huella_aplicable(huella: Optional[dict], area_de_la_carpeta, log=print) -> Optional[dict]:
+    """La `huella` versionada, o None si no habla de esta carpeta. La deciden igual la descarga y `--verificar`: cuando
+    cada uno lo hacía por su cuenta, `--verificar` daba por MODIFICADOS los archivos sanos de una caja nueva.
+
+    La huella reconoce lo anclado por NOMBRE, y los nombres son iguales en cualquier caja. Por eso, solo si es de otra área
+    y además el manifiesto de la carpeta ya declara la configurada, se ignora entera. `not in (None, ...)`: una huella sin
+    `area` no demuestra ser de otra caja, así que sigue valiendo."""
+    if (
+        huella is not None
+        and area_de_la_carpeta == area_configurada()
+        and huella.get("area") not in (None, area_de_la_carpeta)
+    ):
+        log(
+            "   La huella versionada es de otra área y esta carpeta ya declara la configurada: no se le aplica, así que "
+            "no hay ancla externa para estos datos hasta escribir su huella."
+        )
+        return None
+    return huella
 
 
 def construir_consulta(clausulas: List[str], bbox: Tuple[float, float, float, float], fecha: Optional[str]) -> str:
@@ -378,10 +398,9 @@ def descargar(
     - Una carpeta guarda UNA sola área: si ya hay archivos de otra, lanza `ValueError` sin pedir ni escribir nada, también con
       `sobrescribir`. `area` es una por manifiesto, así que mezclar haría que afirmara una cobertura que los archivos
       conservados (anclados, de otros instantes o de un trozo que falle) no tienen.
-    - La huella reconoce lo anclado por NOMBRE, y los nombres son iguales en cualquier caja. Por eso, si es de otra área y el
-      manifiesto de la carpeta ya declara la configurada, no habla de esta carpeta y no se le aplica: sin eso, una descarga
-      en carpeta nueva con un trozo fallido no se podía reintentar. El manifiesto se guarda antes del primer trozo para que
-      ningún archivo exista sin su área declarada.
+    - La huella de otra caja no se aplica a una carpeta que ya declara la configurada (`huella_aplicable`): sin eso, una
+      descarga en carpeta nueva con un trozo fallido no se podía reintentar. El manifiesto se guarda antes del primer trozo
+      para que ningún archivo exista sin su área declarada.
     - LÍMITE: sin huella y sin un manifiesto legible no hay nada que diga de qué caja son los archivos y se reescriben (el
       manifiesto que resulta solo lista lo descargado entonces).
     """
@@ -400,10 +419,7 @@ def descargar(
         except (OSError, ValueError, AttributeError):
             previos = {}
     previos = {a: d for a, d in previos.items() if (out_dir / a).exists()}
-    # `not in (None, ...)`: una huella sin `area` no demuestra ser de otra caja, así que sigue protegiendo y se rechaza.
-    if huella is not None and area_previa == area_configurada() and huella.get("area") not in (None, area_previa):
-        log("   La huella versionada es de otra área y esta carpeta ya declara la configurada: no se le aplica.")
-        huella = None
+    huella = huella_aplicable(huella, area_previa, log)
     registradas = [(area_previa, "el manifest.json de la carpeta")] if previos else []
     if huella is not None and any((out_dir / a).exists() for a in huella.get("archivos", {})):
         registradas.append((huella.get("area"), "la huella versionada"))
@@ -558,7 +574,8 @@ def verificar_descarga(
     distinguiría de una legítima). Anota el resultado en `manifest.json` (`archivos[...]["verificacion"]`) y devuelve
     `{"correctos", "incorrectos", "sin_verificar", "sin_archivo", "alterados", "ok"}`. Antes de contar comprueba que el archivo
     es el descrito por el manifiesto (sha256, instante, franja, fecha y número de elementos) y, si se da `huella`, por la
-    huella versionada en git (el ancla externa): si no, queda «MODIFICADO». Los instantes pasados deben coincidir
+    huella versionada en git (el ancla externa): si no, queda «MODIFICADO». La huella de otra caja no se aplica a una
+    carpeta que declara la configurada (`huella_aplicable`): esos archivos no están alterados, son otros. Los instantes pasados deben coincidir
     exactamente; el estado actual admite `TOLERANCIA_ESTADO_ACTUAL`. NO toca los archivos de datos."""
     out_dir = Path(out_dir)
     ruta_manifiesto = out_dir / "manifest.json"
@@ -569,6 +586,7 @@ def verificar_descarga(
     problema = problema_de_area(manifiesto.get("area"), "el manifest.json") if manifiesto.get("archivos") else None
     if problema:
         raise ValueError(problema)
+    huella = huella_aplicable(huella, manifiesto.get("area"), log)
     verificados: Dict[Tuple[str, str], Optional[str]] = {}
     resumen: Dict[str, list] = {
         "correctos": [],
