@@ -36,6 +36,7 @@ from src import coste_zona as cz
 from src.fuentes import FUENTE_ACCESIBILIDAD
 from src.locations import LOCATIONS
 from src.ml.text_hibrido import interpretar
+from src.poi_client import RADIO_ZONA_M
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +49,7 @@ logger = logging.getLogger(__name__)
 # midió (cerca de Marsaskala, la menos densa de las 7).
 FOOD_DRINK_OSM_COVERAGE = 0.611
 
-DEFAULT_POI_RADIUS_M = 1500  # mismo radio que ya se usa en foursquare_client.py
+DEFAULT_POI_RADIUS_M = RADIO_ZONA_M  # mismo radio que foursquare_client.py; el recolector pide al menos hasta aquí
 DEFAULT_ROUTE_HOURS = 24 * 365 * 10  # "todo el histórico" (ver analyst_dashboard.py)
 
 

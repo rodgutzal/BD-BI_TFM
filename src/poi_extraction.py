@@ -110,9 +110,9 @@ Examples:
     parser.add_argument(
         "--margin-deg",
         type=float,
-        default=0.015,
-        help="Margin (degrees) added around the bounding box of all monitored locations "
-        "when querying Overpass (default: 0.015, ~1.6km).",
+        default=0.0,
+        help="Extra margin (degrees) added around the Overpass query box. The box already covers the whole grid "
+        "and each location's competition radius, so this is not needed for coverage (default: 0).",
     )
     # Redirigibles para probar otra ciudad sin mezclar sus POIs con los de la base real. Los defectos son los de
     # siempre: el contenedor del recolector lanza el módulo sin estas opciones.

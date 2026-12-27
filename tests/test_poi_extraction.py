@@ -162,6 +162,14 @@ def test_overpass_main_sin_intervalo_hace_un_ciclo_y_cierra_el_cliente(main_over
     assert main_overpass["cliente"].cerrado == 1
 
 
+def test_overpass_main_sin_margen_no_anade_ninguno(main_overpass, monkeypatch):
+    """El contenedor del recolector corre sin `--margin-deg`: el valor por defecto es el comportamiento real, y la
+    cobertura ya la da la caja derivada de la rejilla."""
+    monkeypatch.setattr(sys, "argv", ["poi_extraction"])
+    ov.main()
+    assert main_overpass["ciclos"][0][2] == 0.0
+
+
 def test_overpass_main_con_intervalo_repite_y_ctrl_c_sale_con_0(main_overpass, monkeypatch):
     """`main` de Overpass con intervalo repite los ciclos esperando el intervalo en horas, y Ctrl+C sale con código 0."""
 

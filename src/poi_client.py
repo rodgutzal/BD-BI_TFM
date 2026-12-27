@@ -5,11 +5,13 @@ comerciales y negocios/comercios en general).
 A diferencia de ors_client.py/tomtom_client.py, Overpass no requiere API key
 ni cuenta: es un servicio público sobre datos de OpenStreetMap. Se consulta
 una única vez por refresco (no por ruta) usando un bounding box que cubre
-todas las ubicaciones monitorizadas (src.locations.LOCATIONS), con reintento
-sobre varios espejos públicos por si alguno está saturado.
+la rejilla entera (src.ml.grid) y el radio de competencia de cada zona
+(ver `caja_de_consulta`), con reintento sobre varios espejos públicos por si
+alguno está saturado.
 """
 
 import logging
+import math
 from typing import Dict, List, Optional, Tuple
 
 import requests
@@ -101,6 +103,44 @@ DEFAULT_ENDPOINTS = [
     "https://overpass.kumi.systems/api/interpreter",
     "https://overpass.openstreetmap.ru/api/interpreter",
 ]
+
+
+# Radio con el que `location_scoring.zone_competition` cuenta competidores alrededor de cada localidad. Vive aquí porque
+# también decide hasta dónde hay que pedir: un círculo que se salga de lo consultado cuenta de menos sin avisar.
+RADIO_ZONA_M = 1500
+
+
+def caja_de_consulta(locations: dict, margin_deg: float = 0.0) -> Tuple[float, float, float, float]:
+    """(sur, oeste, norte, este) que hay que pedir a Overpass: la rejilla entera unida a los círculos de `RADIO_ZONA_M`
+    de cada localidad, más `margin_deg` por cada lado.
+
+    Sale de la rejilla y no de las localidades porque filas y columnas se redondean hacia arriba: su borde real pasa del
+    configurado y ningún margen fijo lo garantiza (con 0,015°, Malta se quedaba corta unos 886 m al norte). No se añade
+    el alcance de los anillos de vecindad: `CellCounts.from_pois` descarta lo que cae fuera de la rejilla, así que esos
+    POIs no llegarían a ninguna suma. Los círculos sí salen de la rejilla y se miden sobre la tabla de POIs sin recortar.
+    """
+    # Aquí y no arriba: la puntuación importa este módulo por `RADIO_ZONA_M`, y la rejilla arrastraría scipy a todos sus
+    # usuarios (lo vigila tests/test_coste_zona.py).
+    from src.ml import grid
+
+    sur, oeste, _, _ = grid.cell_bounds(0, 0)
+    _, _, norte, este = grid.cell_bounds(grid.N_ROWS - 1, grid.N_COLS - 1)
+    cajas = [(sur, oeste, norte, este)]
+
+    # Ángulo del radio sobre la misma esfera (6.371 km) que usa el haversine que luego mide esos círculos.
+    angulo = RADIO_ZONA_M / 6_371_000
+    for loc in locations.values():
+        dlat = math.degrees(angulo)
+        dlon = math.degrees(math.asin(math.sin(angulo) / math.cos(math.radians(loc.latitude))))
+        cajas.append((loc.latitude - dlat, loc.longitude - dlon, loc.latitude + dlat, loc.longitude + dlon))
+
+    sures, oestes, nortes, estes = zip(*cajas)
+    return (
+        float(min(sures)) - margin_deg,
+        float(min(oestes)) - margin_deg,
+        float(max(nortes)) + margin_deg,
+        float(max(estes)) + margin_deg,
+    )
 
 
 class OverpassClient:
@@ -195,19 +235,12 @@ class OverpassClient:
         result = cls._classify(tags)
         return result[0] if result else None
 
-    def fetch_pois(self, locations: dict, margin_deg: float = 0.015) -> List[dict]:
-        """Descarga POIs dentro del bbox que cubre `locations` (dict de
-        src.locations.Location), con un margen en grados para no cortar
-        infraestructura justo en el borde de la zona monitorizada.
+    def fetch_pois(self, locations: dict, margin_deg: float = 0.0) -> List[dict]:
+        """Descarga, en una sola petición, los POIs de `caja_de_consulta`: la rejilla entera y el radio de cada zona de
+        `locations` (dict de src.locations.Location). `margin_deg` es un extra opcional sobre esa caja; la cobertura no
+        depende de él.
         """
-        lats = [loc.latitude for loc in locations.values()]
-        lons = [loc.longitude for loc in locations.values()]
-        bbox = (
-            min(lats) - margin_deg,
-            min(lons) - margin_deg,
-            max(lats) + margin_deg,
-            max(lons) + margin_deg,
-        )
+        bbox = caja_de_consulta(locations, margin_deg)
         # El timeout del servidor Overpass debe ser menor que el timeout
         # HTTP del cliente, para que sea Overpass quien corte la query (y
         # devuelva un 504 legible) antes de que requests aborte la

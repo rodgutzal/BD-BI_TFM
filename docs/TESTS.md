@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**75 archivos · 1739 funciones de test · 2129 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**75 archivos · 1744 funciones de test · 2134 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -15,12 +15,12 @@
 | [`tests/test_analytics.py`](#teststest_analyticspy) | 3 | 3 |
 | [`tests/test_analyze_weather_effect.py`](#teststest_analyze_weather_effectpy) | 4 | 4 |
 | [`tests/test_api.py`](#teststest_apipy) | 14 | 20 |
-| [`tests/test_api_clients.py`](#teststest_api_clientspy) | 22 | 22+ |
+| [`tests/test_api_clients.py`](#teststest_api_clientspy) | 25 | 25+ |
 | [`tests/test_business_type_classifier.py`](#teststest_business_type_classifierpy) | 17 | 59 |
 | [`tests/test_causal_analysis.py`](#teststest_causal_analysispy) | 49 | 59 |
 | [`tests/test_celdas_coropleticas.py`](#teststest_celdas_coropleticaspy) | 13 | 14 |
 | [`tests/test_check_collection_gaps.py`](#teststest_check_collection_gapspy) | 10 | 10 |
-| [`tests/test_city_config.py`](#teststest_city_configpy) | 14 | 24+ |
+| [`tests/test_city_config.py`](#teststest_city_configpy) | 15 | 25+ |
 | [`tests/test_closure_features.py`](#teststest_closure_featurespy) | 22 | 23+ |
 | [`tests/test_closure_labels.py`](#teststest_closure_labelspy) | 93 | 175+ |
 | [`tests/test_closure_validation.py`](#teststest_closure_validationpy) | 32 | 37+ |
@@ -66,7 +66,7 @@
 | [`tests/test_operations_dashboard.py`](#teststest_operations_dashboardpy) | 7 | 7+ |
 | [`tests/test_operations_status.py`](#teststest_operations_statuspy) | 11 | 16 |
 | [`tests/test_ors_null_fields.py`](#teststest_ors_null_fieldspy) | 2 | 2 |
-| [`tests/test_poi_extraction.py`](#teststest_poi_extractionpy) | 26 | 27 |
+| [`tests/test_poi_extraction.py`](#teststest_poi_extractionpy) | 27 | 28 |
 | [`tests/test_predictive_arbol_roc_auc.py`](#teststest_predictive_arbol_roc_aucpy) | 21 | 32+ |
 | [`tests/test_predictive_explicaciones.py`](#teststest_predictive_explicacionespy) | 22 | 22+ |
 | [`tests/test_predictive_modeling_dashboard.py`](#teststest_predictive_modeling_dashboardpy) | 13 | 13 |
@@ -207,7 +207,10 @@
 - `test_overpass_clasifica_por_prioridad_y_toma_el_valor_como_subcategoria` — Overpass clasifica cada elemento por prioridad entre categorías y toma el valor de la etiqueta como subcategoría; lo que no encaja da `None`.
 - `test_overpass_la_query_cubre_todas_las_categorias` — La consulta de Overpass cubre todas las categorías: cabecera con el timeout, regex para varios valores y una cláusula de nodo y otra de vía por etiqueta.
 - `test_overpass_parsea_nodos_y_ways_y_descarta_lo_inutil` — Se interpretan nodos y vías y se descartan los elementos sin categoría o sin coordenadas; el que no tiene nombre recibe uno genérico.
-- `test_overpass_fetch_calcula_el_bbox_con_margen_y_el_timeout_del_servidor` — `fetch_pois` calcula el rectángulo de búsqueda con el margen y envía el timeout del servidor y el del cliente.
+- `test_overpass_la_caja_por_defecto_cubre_el_borde_real_de_la_rejilla` — Regresión: la caja salía de las localidades más 0,015° y la rejilla, que redondea filas y columnas hacia arriba, sobresalía por el sur, el norte y el oeste. Esas celdas nunca se consultaban y su cero parecía una medición. El borde se recalcula aquí a partir de la configuración, no con las funciones que usa el código.
+- `test_overpass_la_caja_cubre_el_radio_de_competencia_de_cada_zona` — `zone_competition` cuenta a 1.500 m de cada localidad sobre los POIs sin recortar a la rejilla. Marsaskala está a menos de eso del borde este: con la caja de la rejilla sola, o con la antigua de 0,015°, se contaría de menos.
+- `test_overpass_el_margen_es_un_extra_sobre_la_caja_derivada` — `--margin-deg` ya no decide la cobertura: quien lo pase obtiene la caja derivada ensanchada por los cuatro lados, nunca una menor.
+- `test_overpass_fetch_envia_el_timeout_del_servidor_menor_que_el_del_cliente` — `fetch_pois` devuelve los POIs interpretados y envía un timeout de servidor menor que el del cliente.
 - `test_overpass_prueba_el_siguiente_espejo_si_uno_falla` — Si un servidor espejo de Overpass falla (error de red o 504), se prueba el siguiente.
 - `test_overpass_json_invalido_cuenta_como_fallo_del_espejo` — Un JSON inválido cuenta como fallo del espejo y se pasa al siguiente.
 - `test_overpass_si_todos_los_espejos_fallan_lanza_runtimeerror` — Si todos los espejos fallan, `fetch_pois` lanza `RuntimeError` tras probarlos todos.
@@ -332,6 +335,7 @@
 > Configuración de ciudad (src/city_config.py) y huella de rejilla de los artefactos por celda de data/ml/.
 
 - `test_la_configuracion_llega_a_quien_la_usa` — Cambiar city_config cambia localidades, rutas, rejilla, nivel administrativo, idioma de los nombres, costa y canario. Importa porque una clave que nadie lee haría creer que se replicó la ciudad mientras todo sigue en Malta.
+- `test_la_consulta_de_pois_cubre_la_rejilla_de_otra_ciudad_sin_tocar_margenes` — Santander (docs/REPLICABILIDAD.md §9.1): otra latitud, así que otro coseno, y 46 × 50 celdas. Con la caja sacada de las localidades la rejilla se salía unos 213 m al este; aquí no se pasa ningún margen.
 - `test_nivel_e_idioma_de_la_localidad_se_leen_al_mismo_tiempo` — Regresión de la revisión: el nivel administrativo se enlazaba al importar y el idioma al llamar, así que cambiar los dos en caliente aplicaba el idioma e ignoraba el nivel en silencio. Ambos se leen al llamar, también en la consulta.
 - `test_el_pais_de_data_commons_sale_de_la_configuracion` — El país decide la tasa de crecimiento de la población: un `--country` fijado a Malta escalaría otra ciudad con el crecimiento maltés (docs/REPLICABILIDAD.md).
 - `test_la_rejilla_configurada_es_la_de_los_artefactos_versionados` — Los artefactos de data/ml/ son de la rejilla histórica, la graben (los escritos desde que existe la clave) o no (a los anteriores se les atribuye): con la configuración de Malta deben seguir valiendo. Si alguien mueve la rejilla, este test dice que hay que regenerarlos.
@@ -1845,6 +1849,7 @@
 - `test_overpass_heartbeat_contiene_una_fecha_iso_utc` — El heartbeat de Overpass contiene una fecha ISO en UTC reciente.
 - `test_overpass_heartbeat_no_rompe_si_no_puede_escribir` — El heartbeat de Overpass no rompe el ciclo si no puede escribirse; deja un aviso en el log.
 - `test_overpass_main_sin_intervalo_hace_un_ciclo_y_cierra_el_cliente` — `main` de Overpass sin intervalo hace un único ciclo con el margen indicado y cierra el cliente.
+- `test_overpass_main_sin_margen_no_anade_ninguno` — El contenedor del recolector corre sin `--margin-deg`: el valor por defecto es el comportamiento real, y la cobertura ya la da la caja derivada de la rejilla.
 - `test_overpass_main_con_intervalo_repite_y_ctrl_c_sale_con_0` — `main` de Overpass con intervalo repite los ciclos esperando el intervalo en horas, y Ctrl+C sale con código 0.
 - `test_overpass_main_un_error_fatal_sale_con_1_y_cierra_el_cliente` — Un error fatal en `main` de Overpass sale con código 1 y cierra el cliente.
 - `test_overpass_main_sin_db_ni_csv_usa_las_rutas_de_siempre` — Sin `--db` ni `--csv`, `main` abre `data/mobility.db` y `data/raw/route_weather_data.csv`. Importa porque el contenedor del recolector lo lanza sin esas opciones: cambiar el defecto lo dejaría escribiendo en otra base.
