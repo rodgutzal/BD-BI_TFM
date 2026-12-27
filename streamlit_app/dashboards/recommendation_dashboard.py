@@ -5,7 +5,6 @@ ver ahí el porqué del método (MCDA, no machine learning) y el detalle de
 cada dimensión.
 """
 
-import html
 import logging
 import sys
 from pathlib import Path
@@ -813,9 +812,12 @@ def render_summary(out, criterios, panorama=None, zona: Optional[str] = None):
             f"proveedores {_num(celda['proveedores_total'], '{:.1f}')} · confianza {celda['confianza_nivel']} · "
             f"[ver en el mapa]({pv.map_link(celda['lat'], celda['lon'])})"
         )
+    # La leyenda solo si hay un símbolo que explicar: en las categorías donde la ★ no discrimina (o no hay ninguna)
+    # quedaba definida sin aparecer. El porqué no se repite aquí: ya está en el aviso sobre la tabla de celdas.
+    leyenda = "★ = mercado alto y competencia baja. " if celdas["oportunidad"].any() else ""
     st.caption(
         "El **puntaje es de la zona** (población y tiempo de viaje solo se miden por zona); las **celdas salen de las "
-        "lentes**, que son conteos de OpenStreetMap, no una predicción. ★ = mercado alto y competencia baja. "
+        f"lentes**, que son conteos de OpenStreetMap, no una predicción. {leyenda}"
         "Datos © colaboradores de OpenStreetMap (ODbL)."
     )
 
@@ -890,11 +892,11 @@ def build_score_map(
         con, sin = celdas[valores.notna()], celdas[valores.isna()]
         # sin dato no es lo mismo que valor bajo: se dibujan en gris, no se omiten en silencio
         textos_sin = [
-            f"{i} · {html.escape(pv.place_label(r))}<br>sin datos{pv.coast_hover(r)}"
+            f"{i} · {ps.escapar_plotly(pv.place_label(r))}<br>sin datos{pv.coast_hover(r)}"
             for i, (_, r) in zip(sin.index, sin.iterrows())
         ]
         textos = [
-            f"{i} · {html.escape(pv.place_label(r))}<br>{titulo}: {v:.2f}<br>Confianza: {r['confianza_nivel']}"
+            f"{i} · {ps.escapar_plotly(pv.place_label(r))}<br>{titulo}: {v:.2f}<br>Confianza: {r['confianza_nivel']}"
             f"{pv.coast_hover(r)}"
             for i, (_, r), v in zip(con.index, con.iterrows(), valores[con.index])
         ]

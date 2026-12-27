@@ -112,12 +112,12 @@ def test_las_celdas_cercana_van_en_la_traza_con_borde_y_las_tierra_en_la_otra(vi
     assert "cercana" not in {vista.loc[c, "costa"] for c in en_tierra}
 
 
-def test_el_mapa_dibuja_las_1107_celdas_sin_las_de_mar(vista):
+def test_el_mapa_dibuja_las_1224_celdas_sin_las_de_mar(vista):
     """El filtro de costa se conserva: lo que se dibuja (con valor o gris «sin datos») son exactamente las celdas de la
-    vista, 1.107, no las 1.139 anteriores al filtro."""
+    vista, 1.224, no las 1.257 anteriores al filtro."""
     fig = ps.build_map(vista, pv.available_layers(vista)[0], None)
     dibujadas = [c for t in fig.data if t.type == "choroplethmap" for c in t.locations]
-    assert len(dibujadas) == len(set(dibujadas)) == len(vista) == 1107
+    assert len(dibujadas) == len(set(dibujadas)) == len(vista) == 1224
 
 
 def test_el_hover_sigue_llevando_el_aviso_de_borde_en_las_dos_trazas(vista):

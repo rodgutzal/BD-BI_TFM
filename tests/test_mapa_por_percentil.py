@@ -153,18 +153,24 @@ def test_el_mapa_de_la_zona_usa_el_mismo_modo_que_el_del_panorama(vista, por_per
 
 
 # ---- la propiedad que justifica la decisión --------------------------------------------------------------------------
-def test_el_percentil_pintado_es_el_de_la_vista_y_coincide_con_el_de_la_estrella(vista):
-    """La vista recalcula los percentiles sobre las celdas que se ven y con el perfil elegido, y `opportunity_mask` lee
-    esa misma columna. Se pinta, pues, la de la vista y no la guardada: así una celda ★ se ve a la derecha en mercado
-    (>= 0,75) y a la izquierda en competencia (<= 0,25), sin discrepar en el margen. Si se pintara otra columna, el
-    color y la ★ podrían contradecirse."""
-    estrella = pv.opportunity_mask(vista)
+@pytest.mark.parametrize("categoria, discrepa", [("business", False), ("leisure", True)])
+def test_la_estrella_se_pinta_con_mercado_alto_y_competencia_baja_o_sin_competidores(categoria, discrepa):
+    """La vista recalcula los percentiles sobre las celdas que se ven y con el perfil elegido, y la ★ lee esas mismas
+    columnas: una celda ★ se ve arriba en mercado (>= 0,75). En competencia NO siempre se ve en el cuarto inferior: las
+    celdas sin competidor llevan ★ aunque el rango medio de su empate pase de 0,25, como en `leisure` (más de la mitad a
+    cero). La única excepción admitida es esa. `business` es el caso en que color y ★ coinciden del todo."""
+    guardado, counts, _ = ps.load_data(DATA_ML)
+    vista = pv.compute_view(counts, bp.get_default_profile(categoria), guardado, categoria)
+    vista = pv.attach_coast(vista, ps.load_coast(DATA_ML))
+    estrella = pv.star_mask(vista)
     assert estrella.any()
     colores_m = _z_por_celda(ps.build_map(vista, MERCADO, None, por_percentil=True))
     colores_c = _z_por_celda(ps.build_map(vista, COMPETENCIA, None, por_percentil=True))
     ids = estrella[estrella].index
     assert (colores_m[ids] >= pv.UMBRAL_MERCADO_ALTO).all()
-    assert (colores_c[ids] <= pv.UMBRAL_COMPETENCIA_BAJA).all()
+    encima = colores_c[ids] > pv.UMBRAL_COMPETENCIA_BAJA
+    assert bool(encima.any()) is discrepa
+    assert (vista.loc[encima[encima].index, "competencia_directa"] == 0).all()
     # y el color sale de la columna de la vista, que es la que lee la ★
     assert np.allclose(colores_m.sort_index().to_numpy(), vista.loc[colores_m.sort_index().index, "pct_mercado_total"])
 
@@ -224,7 +230,7 @@ def test_el_texto_del_pie_dice_de_cuantas_celdas_sale_y_que_no_es_una_cantidad()
     t = ps.texto_percentil(1107)
     assert "1.107" in t and "no** «aquí hay 80 locales»" in t
     # los dos malentendidos que el modo invita se avisan; la promesa sobre la ★ (que un mapa de una sola capa no entrega:
-    # son 5 celdas entre 278 oscuras) no está
+    # cuando se escribió eran 5 celdas entre 278 oscuras) no está
     assert "25 %" in t and "más oscuro es **más competencia**" in t
     assert "★" not in t and "izquierda" not in t
 
@@ -245,7 +251,7 @@ def test_en_recomendacion_el_pie_lleva_el_recuento_de_la_zona_y_el_del_panorama(
     at = _abrir(APP_RECO.format(raiz=str(ROOT), datos=str(DATA_ML)))
     next(r for r in at.radio if r.label == "Color por").set_value(ps.MODO_PERCENTIL).run()
     pie = next(c.value for c in at.caption if "Color por **percentil**" in c.value)
-    assert "1.107" in pie and "no solo entre las" in pie and "que dibuja este mapa" in pie
+    assert "1.224" in pie and "no solo entre las" in pie and "que dibuja este mapa" in pie
 
 
 def test_el_titulo_de_la_barra_en_percentil_no_alarga_su_linea_mas_larga(vista):

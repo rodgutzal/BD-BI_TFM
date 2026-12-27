@@ -53,8 +53,8 @@ def datos_con_brecha(datos_ml_con_brecha):
 
 # ---- oferta de local industrial y alojamiento (fase 2) -----------------------------------------------------------
 def test_las_naves_se_cuentan_en_la_celda_y_su_anillo_y_no_tocan_el_panorama_publicado(datos):
-    """Lo que quedó de la «logística» al medir lo que hay: como categoría de negocio no se sostiene (7 POIs en toda
-    la rejilla), pero hay 464 edificios industriales y 13 naves. Eso no es competencia ni mercado ni proveedores, así
+    """Lo que quedó de la «logística» al medir lo que hay: como categoría de negocio no se sostiene (8 POIs en toda
+    la rejilla), pero hay 466 edificios industriales y 13 naves. Eso no es competencia ni mercado ni proveedores, así
     que NO es una cuarta lente: es un dato de la celda, como `pois_vecindad`.
 
     Se calcula en la VISTA justamente para no tocar el esquema de `panorama.csv`, y este test lo fija."""
@@ -250,9 +250,15 @@ def test_un_segmento_menos_cambia_el_mercado(datos):
 
 
 # ---- filtro de oportunidad y capas -------------------------------------------------------------------------------
-def _vista_min(mercado, competencia, confianza):
+def _vista_min(mercado, competencia, confianza, conteo=None):
+    """`conteo` es la competencia directa; sin él todas tienen competidores y solo decide el percentil."""
     return pd.DataFrame(
-        {"pct_mercado_total": mercado, "pct_competencia_directa": competencia, "confianza_nivel": confianza}
+        {
+            "pct_mercado_total": mercado,
+            "pct_competencia_directa": competencia,
+            "confianza_nivel": confianza,
+            "competencia_directa": [1.0] * len(mercado) if conteo is None else conteo,
+        }
     )
 
 
@@ -266,6 +272,103 @@ def test_filtro_de_oportunidad_ignora_las_celdas_sin_datos():
     """Un NaN en un percentil nunca cuenta como oportunidad."""
     v = _vista_min([np.nan, 0.9], [0.1, np.nan], ["alta", "alta"])
     assert not pv.opportunity_mask(v).any()
+
+
+def test_sin_competidor_es_competencia_baja_aunque_el_percentil_del_empate_pase_del_cuartil():
+    """Regresión: con 6 de cada 10 celdas a cero, el rango medio del empate es 0,305 > 0,25 y el filtro por percentil no
+    podía marcar NINGUNA celda de la categoría, por alto que fuera su mercado."""
+    conteo = pd.Series([0.0] * 60 + [float(i) for i in range(1, 41)])
+    mercado = [0.9 if i % 10 == 0 else 0.1 for i in range(100)]
+    v = _vista_min(mercado, panorama.percentile_rank(conteo), ["alta"] * 100, conteo)
+    assert v.loc[v["competencia_directa"] == 0, "pct_competencia_directa"].min() > pv.UMBRAL_COMPETENCIA_BAJA
+    assert list(v.index[pv.opportunity_mask(v)]) == [0, 10, 20, 30, 40, 50]
+
+
+@pytest.mark.parametrize(
+    "marcadas, discrimina",
+    [(9, True), (10, True), (11, False), (0, True)],
+    ids=["por-debajo", "el-tercio-justo", "por-encima", "ninguna-marcada"],
+)
+def test_la_estrella_no_discrimina_si_marca_mas_de_un_tercio_de_las_de_mercado_alto(marcadas, discrimina):
+    """El criterio en sus dos lados y en el borde: justo un tercio todavía discrimina. El denominador son las 30 celdas de
+    mercado alto y confianza suficiente, no las 100: las de mercado bajo no diluyen la proporción."""
+    conteo = [0.0] * marcadas + [5.0] * (100 - marcadas)
+    pct = [0.1] * marcadas + [0.9] * (100 - marcadas)
+    v = _vista_min([0.9] * 30 + [0.1] * 70, pct, ["alta"] * 100, conteo)
+    assert pv.star_counts(v) == (marcadas, 30)
+    assert (pv.motivo_estrella_no_discrimina(v) == "") is discrimina
+    assert pv.star_mask(v).sum() == (marcadas if discrimina else 0)
+    assert pv.opportunity_mask(v).sum() == marcadas  # la máscara cruda no se toca
+
+
+def _vista_que_no_discrimina(conteo, pct):
+    """100 celdas, 30 de mercado alto; el filtro deja pasar las que tengan cero competidores o percentil bajo."""
+    return _vista_min([0.9] * 30 + [0.1] * 70, pct, ["alta"] * 100, conteo)
+
+
+def test_el_aviso_culpa_al_empate_a_cero_solo_cuando_esas_celdas_bastan_para_superar_el_limite():
+    """Con 60 celdas a cero, 15 de ellas de mercado alto, los ceros solos ya pasan del tercio: el aviso dice primero lo
+    que lo dispara (15 de 30) y después la causa, con la proporción de celdas sin competidor."""
+    motivo = pv.motivo_estrella_no_discrimina(
+        _vista_que_no_discrimina([0.0] * 15 + [5.0] * 40 + [0.0] * 45, [0.3] * 100)
+    )
+    assert motivo.startswith("el filtro dejaría pasar 15 de las 30 celdas de mercado alto")
+    assert "La causa son las celdas sin ningún competidor directo" in motivo
+    assert "60 de 100 (60.0%)" in motivo and "ya suman 15 de esas 30" in motivo
+
+
+@pytest.mark.parametrize("con_cero", [0, 5], ids=["sin-ningun-cero", "ceros-que-no-bastan"])
+def test_el_aviso_no_culpa_al_empate_a_cero_si_no_es_la_causa(con_cero):
+    """Regresión del code-review: con un perfil reponderado puede pasar del tercio por el percentil, sin celdas a cero, y
+    el aviso decía «0 de 100 celdas (0 %) no tienen ningún competidor, así que...». Tampoco se le atribuye cuando hay
+    algún cero pero por sí solos no llegan al límite."""
+    conteo = [0.0] * con_cero + [5.0] * (100 - con_cero)
+    v = _vista_que_no_discrimina(conteo, [0.1] * 15 + [0.9] * 85)
+    motivo = pv.motivo_estrella_no_discrimina(v)
+    assert motivo.startswith("el filtro dejaría pasar 15 de las 30 celdas de mercado alto")
+    assert "competidor" not in motivo and "así que" not in motivo
+
+
+def test_el_limite_que_dice_el_aviso_sale_de_la_constante(monkeypatch):
+    """Si alguien cambia `UMBRAL_NO_DISCRIMINA`, la pantalla no puede seguir afirmando el umbral antiguo."""
+    v = _vista_que_no_discrimina([5.0] * 100, [0.1] * 18 + [0.9] * 82)
+    assert "el límite es 33.3%" in pv.motivo_estrella_no_discrimina(v)
+    monkeypatch.setattr(pv, "UMBRAL_NO_DISCRIMINA", 0.5)
+    motivo = pv.motivo_estrella_no_discrimina(v)
+    assert "el límite es 50.0%" in motivo and "tercio" not in motivo
+
+
+def test_sin_celdas_de_mercado_alto_no_hay_estrella_ni_aviso():
+    """Denominador 0 (mercado alto solo con confianza baja): no se divide, no se marca y no se avisa de nada."""
+    v = _vista_min([0.9, 0.1], [0.1, 0.1], ["baja", "alta"], [0.0, 0.0])
+    assert pv.star_counts(v) == (0, 0)
+    assert pv.motivo_estrella_no_discrimina(v) == "" and not pv.star_mask(v).any()
+
+
+@pytest.mark.parametrize(
+    "categoria, discrimina", [("leisure", True), ("alojamiento", True), ("mall", False), ("taller", False)]
+)
+def test_con_los_datos_publicados_mall_y_taller_avisan_y_leisure_y_alojamiento_marcan(categoria, discrimina):
+    """Las cuatro categorías que el filtro viejo dejaba sin ninguna ★. El aviso lleva la proporción real de celdas sin
+    competidor, y donde la ★ no discrimina ni la tabla por zona ni el CSV dicen «0» o «False».
+
+    Los datos se cargan como en la pantalla, sin las celdas del mar ANTES de calcular los percentiles: con ellas dentro
+    el empate a cero de `alojamiento` no pasa de 0,25 y el test no vería el fallo."""
+    from streamlit_app.dashboards.panorama_section import load_data
+
+    guardado, counts, _ = load_data(DATA_ML)
+    perfil = bp.get_default_profile(categoria)
+    vista = pv.compute_view(counts, perfil, guardado, categoria)
+    motivo = pv.motivo_estrella_no_discrimina(vista)
+    assert (motivo == "") is discrimina and bool(pv.star_mask(vista).any()) is discrimina
+    resumen = pv.zone_summary(vista)["Celdas ★"]
+    exportado = pv.export_frame(vista, list(vista.index[:3]), perfil)["oportunidad_estrella"]
+    if discrimina:
+        assert resumen.sum() > 0 and exportado.notna().all()
+    else:
+        sin = int((vista["competencia_directa"] == 0).sum())
+        assert f"({sin / len(vista):.1%})" in motivo and "sin ningún competidor" in motivo
+        assert (resumen == "—").all() and exportado.isna().all()
 
 
 def test_la_tabla_publicada_no_ofrece_la_capa_de_brecha(datos):
@@ -415,16 +518,26 @@ def test_export_frame_lleva_la_calle(vista_comida):
     assert df["calle"].eq(vista_comida.loc[ids, "calle"]).all()
 
 
-def test_zone_summary_tiene_una_fila_por_zona_con_las_estrella_que_hay(vista_comida):
+@pytest.mark.parametrize("categoria, discrimina", [("leisure", True), ("mall", False)])
+def test_zone_summary_tiene_una_fila_por_zona_con_las_estrella_que_hay(categoria, discrimina):
+    """Las dos ramas de «Celdas ★»: donde la ★ discrimina, el recuento de cada zona (nunca más que sus celdas activas);
+    donde no, «—» en todas las filas. La versión anterior solo miraba una categoría que discrimina y comparaba la columna
+    con un número, que con «—» es un TypeError: la garantía no llegaba a la rama nueva."""
     from src.locations import LOCATIONS
+    from streamlit_app.dashboards.panorama_section import load_data
 
-    resumen = pv.zone_summary(vista_comida)
+    guardado, counts, _ = load_data(DATA_ML)
+    vista = pv.compute_view(counts, bp.get_default_profile(categoria), guardado, categoria)
+    resumen = pv.zone_summary(vista)
     assert list(resumen.index) == list(LOCATIONS)
     assert (resumen["Celdas activas"] > 0).all()
-    assert (resumen["Celdas ★"] <= resumen["Celdas activas"]).all()
+    if not discrimina:
+        assert (resumen["Celdas ★"] == "—").all()
+        return
+    assert (resumen["Celdas ★"] <= resumen["Celdas activas"]).all() and resumen["Celdas ★"].sum() > 0
     for zona in resumen.index:  # coincide con contarlas a mano
-        dentro = pv.zone_cells(vista_comida, zona)
-        assert resumen.loc[zona, "Celdas ★"] == pv.opportunity_mask(vista_comida)[dentro].sum()
+        dentro = pv.zone_cells(vista, zona)
+        assert resumen.loc[zona, "Celdas ★"] == pv.star_mask(vista)[dentro].sum()
 
 
 def test_export_frame_lleva_el_perfil_y_solo_las_celdas_pedidas(vista_comida):

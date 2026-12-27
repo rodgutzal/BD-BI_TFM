@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**75 archivos · 1722 funciones de test · 2097 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**75 archivos · 1739 funciones de test · 2129 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -44,7 +44,7 @@
 | [`tests/test_license.py`](#teststest_licensepy) | 4 | 4 |
 | [`tests/test_location_scoring.py`](#teststest_location_scoringpy) | 48 | 48 |
 | [`tests/test_locations.py`](#teststest_locationspy) | 5 | 5 |
-| [`tests/test_mapa_por_percentil.py`](#teststest_mapa_por_percentilpy) | 16 | 18 |
+| [`tests/test_mapa_por_percentil.py`](#teststest_mapa_por_percentilpy) | 16 | 19 |
 | [`tests/test_maps_capas.py`](#teststest_maps_capaspy) | 19 | 25+ |
 | [`tests/test_maps_velocidad.py`](#teststest_maps_velocidadpy) | 24 | 30 |
 | [`tests/test_medallion.py`](#teststest_medallionpy) | 20 | 20 |
@@ -57,7 +57,7 @@
 | [`tests/test_ml_inputs_bundle.py`](#teststest_ml_inputs_bundlepy) | 36 | 36 |
 | [`tests/test_ml_lenses.py`](#teststest_ml_lensespy) | 38 | 38+ |
 | [`tests/test_ml_panorama.py`](#teststest_ml_panoramapy) | 36 | 36 |
-| [`tests/test_ml_panorama_view.py`](#teststest_ml_panorama_viewpy) | 43 | 43 |
+| [`tests/test_ml_panorama_view.py`](#teststest_ml_panorama_viewpy) | 50 | 58 |
 | [`tests/test_ml_places.py`](#teststest_ml_placespy) | 31 | 31 |
 | [`tests/test_ml_text_classifier.py`](#teststest_ml_text_classifierpy) | 44 | 57 |
 | [`tests/test_ml_validation.py`](#teststest_ml_validationpy) | 31 | 33+ |
@@ -74,7 +74,7 @@
 | [`tests/test_query_measurements_polyline.py`](#teststest_query_measurements_polylinepy) | 8 | 8 |
 | [`tests/test_recommendation_dashboard.py`](#teststest_recommendation_dashboardpy) | 51 | 51 |
 | [`tests/test_recommendation_interpretacion_ui.py`](#teststest_recommendation_interpretacion_uipy) | 8 | 8 |
-| [`tests/test_recommendation_panorama_ui.py`](#teststest_recommendation_panorama_uipy) | 94 | 96+ |
+| [`tests/test_recommendation_panorama_ui.py`](#teststest_recommendation_panorama_uipy) | 104 | 112+ |
 | [`tests/test_sectores.py`](#teststest_sectorespy) | 17 | 21+ |
 | [`tests/test_streamlit_media_gzip.py`](#teststest_streamlit_media_gzippy) | 5 | 5+ |
 | [`tests/test_strip_panorama_gap.py`](#teststest_strip_panorama_gappy) | 16 | 16 |
@@ -304,7 +304,7 @@
 - `test_las_dos_trazas_comparten_zmin_y_zmax` ×2 — Sin rango fijo, cada traza normaliza el suyo y el MISMO valor sale de distinto color en la de tierra y en la de borde: un error de lectura grave y silencioso. El rango se calcula sobre el conjunto completo, no sobre cada subconjunto; para la brecha (RdBu_r) es simétrico, que es lo que `zmid=0` daría si se pudiera combinar.
 - `test_solo_una_traza_enseña_la_barra_de_color` — Dos barras de color en el mismo mapa no se leen: la escala es una, así que la barra también.
 - `test_las_celdas_cercana_van_en_la_traza_con_borde_y_las_tierra_en_la_otra` — El marcado de las celdas de borde sale de separar las trazas: la `cercana` lleva contorno visible y la `tierra` no. Si se cruzaran, el mapa marcaría como borde celdas que son tierra entera.
-- `test_el_mapa_dibuja_las_1107_celdas_sin_las_de_mar` — El filtro de costa se conserva: lo que se dibuja (con valor o gris «sin datos») son exactamente las celdas de la vista, 1.107, no las 1.139 anteriores al filtro.
+- `test_el_mapa_dibuja_las_1224_celdas_sin_las_de_mar` — El filtro de costa se conserva: lo que se dibuja (con valor o gris «sin datos») son exactamente las celdas de la vista, 1.224, no las 1.257 anteriores al filtro.
 - `test_el_hover_sigue_llevando_el_aviso_de_borde_en_las_dos_trazas` — El hover de una celda `cercana` conserva el aviso del PR #99 con el nuevo dibujo, y el de una `tierra` no lo lleva. Se mira el `hovertext` alineado con `locations`, que es lo que Plotly enseña al pasar el cursor.
 - `test_el_mapa_de_la_zona_usa_el_mismo_dibujo_que_el_del_panorama` — Los dos mapas de celdas cambian a la vez: dejar uno con puntos y otro con cuadrados repetiría la incoherencia que ya se corrigió en el hover. En Valletta hay celdas de borde, así que salen las dos trazas, con el mismo rango.
 - `test_una_celda_cercana_sin_datos_lleva_borde_y_una_de_tierra_no` — Coherencia defensiva (hoy no se ve: cada capa es todo-o-nada): una celda `cercana` sin valor lleva el mismo borde que las demás de borde, partiendo la traza gris en dos; si no, el borde dependería de si la celda tiene dato.
@@ -334,7 +334,7 @@
 - `test_la_configuracion_llega_a_quien_la_usa` — Cambiar city_config cambia localidades, rutas, rejilla, nivel administrativo, idioma de los nombres, costa y canario. Importa porque una clave que nadie lee haría creer que se replicó la ciudad mientras todo sigue en Malta.
 - `test_nivel_e_idioma_de_la_localidad_se_leen_al_mismo_tiempo` — Regresión de la revisión: el nivel administrativo se enlazaba al importar y el idioma al llamar, así que cambiar los dos en caliente aplicaba el idioma e ignoraba el nivel en silencio. Ambos se leen al llamar, también en la consulta.
 - `test_el_pais_de_data_commons_sale_de_la_configuracion` — El país decide la tasa de crecimiento de la población: un `--country` fijado a Malta escalaría otra ciudad con el crecimiento maltés (docs/REPLICABILIDAD.md).
-- `test_la_rejilla_configurada_es_la_de_los_artefactos_versionados` — Los artefactos de data/ml/ no traen la clave y se les atribuye la rejilla histórica: con la configuración de Malta deben seguir valiendo. Si alguien mueve la rejilla, este test dice que hay que regenerarlos.
+- `test_la_rejilla_configurada_es_la_de_los_artefactos_versionados` — Los artefactos de data/ml/ son de la rejilla histórica, la graben (los escritos desde que existe la clave) o no (a los anteriores se les atribuye): con la configuración de Malta deben seguir valiendo. Si alguien mueve la rejilla, este test dice que hay que regenerarlos.
 - `test_la_huella_cambia_solo_si_cambian_las_celdas` ×6 — Dos configuraciones con los mismos `cell_id` en los mismos lugares no pueden dar por rancio nada; cualquier otra diferencia sí, aunque el número de filas y columnas no se mueva.
 - `test_un_artefacto_sin_clave_queda_rancio_si_la_configuracion_cambia` — El caso que de verdad ocurrirá al replicar: se edita city_config y data/ml/ sigue siendo el de Malta, sin clave. Darlo por bueno mezclaría celdas de dos rejillas sin ningún aviso.
 - `test_lo_que_se_escribe_graba_la_rejilla_actual` — Los tres escritores graban la huella, y pisan la que venga heredada de otro manifiesto (la herramienta que deriva un panorama de otro copia claves del anterior).
@@ -551,18 +551,18 @@
 - `test_una_costa_forzada_no_filtra_y_la_pantalla_lo_avisa` — Regresión de code-review: con un artefacto escrito con `--permitir-costa-abierta` el pie presentaba el recorte como un resultado normal. Ahora no se filtra, se avisa de por qué y el pie dice que no se filtró.
 - `test_el_pie_dice_la_causa_concreta_de_que_no_se_filtre` — Regresión de la revisión en el navegador: el pie enumeraba todas las causas posibles, y cuando es la única señal (sin el CSV no hay aviso) no se sabía cuál había tocado.
 - `test_restaurar_el_csv_de_costa_vuelve_a_filtrar_sin_reiniciar` — Regresión de la revisión: la caché se invalidaba solo con el manifiesto, así que un CSV ausente o alterado al cargar dejaba la app sin filtrar aunque se restaurara, y el pie culpaba a un manifiesto que estaba bien.
-- `test_con_el_archivo_de_costa_quedan_1107_celdas_y_ninguna_es_mar` — Las 32 celdas `mar` se van de las dos tablas que alimentan al panorama (la guardada y los conteos), y no queda ninguna en el conjunto activo: es el efecto que prometió el PR #98 al medirlo.
+- `test_con_el_archivo_de_costa_quedan_1224_celdas_y_ninguna_es_mar` — Las 33 celdas `mar` se van de las dos tablas que alimentan al panorama (la guardada y los conteos), y no queda ninguna en el conjunto activo: es el efecto que prometió el PR #98.
 - `test_excluir_celdas_no_toca_los_conteos_de_sus_vecinas` — Las celdas excluidas solo dejan de ser filas del panorama; sus conteos siguen sumando a la vecindad de las de tierra. Si se pusieran a cero, la confianza y las lentes de la costa cambiarían sin que la costa lo justificara.
-- `test_sin_el_archivo_de_costa_no_se_filtra_nada` — La degradación elegante: data/ml/ puede no estar entero en una copia de trabajo. Sin cell_coast.csv ni manifiesto, load_coast da None y quedan las 1.139 celdas de antes, sin avisos de filtro en el manifiesto.
-- `test_con_un_manifiesto_de_costa_que_no_cuadra_no_se_filtra_nada` — Un cell_coast.csv que no coincide con su hash no se usa: filtrar con datos alterados sería peor que no filtrar. Quedan las 1.139 celdas y load_coast da None.
+- `test_sin_el_archivo_de_costa_no_se_filtra_nada` — La degradación elegante: data/ml/ puede no estar entero en una copia de trabajo. Sin cell_coast.csv ni manifiesto, load_coast da None y quedan las 1.257 celdas de antes, sin avisos de filtro en el manifiesto.
+- `test_con_un_manifiesto_de_costa_que_no_cuadra_no_se_filtra_nada` — Un cell_coast.csv que no coincide con su hash no se usa: filtrar con datos alterados sería peor que no filtrar. Quedan las 1.257 celdas y load_coast da None.
 - `test_el_hover_de_una_cercana_lleva_el_aviso_y_el_de_una_tierra_no` — El mapa dice, al pasar el cursor, que una celda `cercana` es de borde (cuenta, pero no es toda tierra); la de tierra entera no lleva aviso. Se mira el hovertext real que dibuja build_map, no solo el ayudante.
 - `test_el_hover_no_avisa_si_la_vista_no_conoce_la_costa` — Sin archivo de costa la vista no trae `costa`: ninguna celda lleva el aviso (no se inventa un borde que no se midió).
-- `test_las_dos_pantallas_ven_el_mismo_conjunto_de_celdas` — La sección del panorama y el puntaje por zona de Recomendación calculan sus vistas desde `load_data`: las dos reciben 1.107 celdas activas. Si alguna leyera los conteos por su cuenta y se saltara el filtro, vería 1.139.
-- `test_el_pie_del_mapa_dice_el_filtro_con_sus_cifras` — Bajo el mapa hay una frase que explica el filtro con las cifras: 1.139 antes, 32 quitadas, 1.107 quedan, 77 de borde conservadas. Sin ella, la baja de 1.139 a 1.107 celdas sería un cambio silencioso.
-- `test_sin_costa_el_pie_dice_que_no_se_filtro` — Sin archivo de costa el pie lo dice, para que «1.139 celdas» no se lea como «1.139 celdas de tierra».
+- `test_las_dos_pantallas_ven_el_mismo_conjunto_de_celdas` — La sección del panorama y el puntaje por zona de Recomendación calculan sus vistas desde `load_data`: las dos reciben 1.224 celdas activas. Si alguna leyera los conteos por su cuenta y se saltara el filtro, vería 1.257.
+- `test_el_pie_del_mapa_dice_el_filtro_con_sus_cifras` — Bajo el mapa hay una frase que explica el filtro con las cifras: 1.257 antes, 33 quitadas, 1.224 quedan, 77 de borde conservadas. Sin ella, la baja de 1.257 a 1.224 celdas sería un cambio silencioso.
+- `test_sin_costa_el_pie_dice_que_no_se_filtro` — Sin archivo de costa el pie lo dice, para que «1.257 celdas» no se lea como «1.257 celdas de tierra».
 - `test_el_pie_no_suma_las_de_borde_a_las_que_quedan` — Las 77 de borde están DENTRO de las 1.107, no son adicionales; la frase decía «quedan 1.107. Se conservan 77», que se leía como 1.184. Ahora dice «De ellas, 77».
 - `test_las_cifras_de_celdas_llevan_punto_de_millar_en_toda_la_pantalla` — El pie del filtro escribía «1.107» y la nota de ★ y el pie de datos «1107»: la misma cifra, dos formatos.
-- `test_el_mapa_de_zona_avisa_del_borde_igual_que_el_del_panorama` ×2 — El mapa de las celdas de la zona recomendada no llevaba el aviso, y en Valletta (25 de 64 celdas) y Sliema (9 de 25) es más de un tercio del mapa. Se prueba con zonas que SÍ tienen celdas de borde: con Birkirkara (ninguna) daría un falso verde. Y el texto es el mismo que el del otro mapa.
+- `test_el_mapa_de_zona_avisa_del_borde_igual_que_el_del_panorama` ×2 — El mapa de las celdas de la zona recomendada no llevaba el aviso, y en Valletta (34 de 83 celdas) y Sliema (25 de 76) es cerca de un tercio del mapa o más. Se prueba con zonas que SÍ tienen celdas de borde: con Birkirkara (ninguna) daría un falso verde. Y el texto es el mismo que el del otro mapa.
 
 ## `tests/test_collector.py`
 
@@ -1125,7 +1125,7 @@
 - `test_el_titulo_de_la_barra_de_color_dice_percentil_solo_en_ese_modo` — Leer un percentil como una cantidad es el riesgo del modo: el título de la barra lo dice.
 - `test_el_hover_lleva_el_valor_bruto_en_los_dos_modos` ×2 — Dos cosas a la vez informan más que una: el color dice la posición y el cursor dice la cantidad. Si el hover pasara a decir el percentil, en este modo no habría forma de saber cuántos locales hay.
 - `test_el_mapa_de_la_zona_usa_el_mismo_modo_que_el_del_panorama` ×2 — Si un mapa pintara por percentil y el otro por valor, la misma celda tendría dos colores en dos pantallas. Se comparan los valores de color que lleva cada celda en ambos mapas.
-- `test_el_percentil_pintado_es_el_de_la_vista_y_coincide_con_el_de_la_estrella` — La vista recalcula los percentiles sobre las celdas que se ven y con el perfil elegido, y `opportunity_mask` lee esa misma columna. Se pinta, pues, la de la vista y no la guardada: así una celda ★ se ve a la derecha en mercado (>= 0,75) y a la izquierda en competencia (<= 0,25), sin discrepar en el margen. Si se pintara otra columna, el color y la ★ podrían contradecirse.
+- `test_la_estrella_se_pinta_con_mercado_alto_y_competencia_baja_o_sin_competidores` ×2 — La vista recalcula los percentiles sobre las celdas que se ven y con el perfil elegido, y la ★ lee esas mismas columnas: una celda ★ se ve arriba en mercado (>= 0,75). En competencia NO siempre se ve en el cuarto inferior: las celdas sin competidor llevan ★ aunque el rango medio de su empate pase de 0,25, como en `leisure` (más de la mitad a cero). La única excepción admitida es esa. `business` es el caso en que color y ★ coinciden del todo.
 - `test_el_color_sigue_la_columna_de_la_vista_aunque_cambie` — Si se altera `pct_mercado_total` de la vista, el color y la ★ cambian juntos: demuestra que el color no se lee de ninguna otra fuente (p. ej. el panorama guardado), que no cambiaría.
 - `test_en_el_panorama_el_modo_por_defecto_es_valor_y_sin_pie` — Nadie debe encontrar la pantalla distinta sin tocarla: por defecto, valor bruto y sin el pie de percentil.
 - `test_en_el_panorama_el_pie_sale_solo_en_modo_percentil` — El pie explica cómo leer el percentil; en valor bruto sobraría y confundiría.
@@ -1304,7 +1304,7 @@
 - `test_una_isla_cuadrada_en_un_ejemplo_minimo` — Caso mínimo de la regla con un anillo a mano (un cuadrado de tierra que ocupa la mitad oeste de una celda): su centro queda fuera, pero sus esquinas del oeste dentro -> `cercana`; una celda lejos -> `mar`; una celda dentro del todo -> `tierra`.
 - `test_csv_reproducible_desde_el_mismo_crudo` — Dos ejecuciones desde el mismo crudo dan el CSV idéntico byte a byte (orden determinista de filas), y coincide con el publicado en data/ml. Importa porque el archivo va con sha256 en su manifiesto.
 - `test_manifiesto_con_procedencia_y_atribucion` — El manifiesto lleva el sha256 del CSV, la fecha de la base de OSM de la respuesta, la atribución ODbL y los recuentos; `verify_coast` lo da por íntegro y detecta un CSV alterado.
-- `test_el_archivo_publicado_esta_integro_y_sobre_las_activas_da_1030_77_32` — data/ml/cell_coast.csv coincide con su manifiesto y, sobre las celdas activas del panorama, da 1.030 tierra, 77 cercanas y 32 mar: la decisión de diseño (las cercanas cuentan, solo se va el mar) medida sobre la rejilla activa.
+- `test_el_archivo_publicado_esta_integro_y_sobre_las_activas_da_1147_77_33` — data/ml/cell_coast.csv coincide con su manifiesto y, sobre las celdas activas del panorama, da 1.147 tierra, 77 cercanas y 33 mar: la decisión de diseño (las cercanas cuentan, solo se va el mar) medida sobre la rejilla activa.
 - `test_sin_costa_cerrada_no_escribe_nada` — Una respuesta sin tramos de costa no deja ningún archivo: mejor nada que una clasificación toda de mar.
 - `test_con_la_costa_abierta_no_escribe_nada_y_dice_que_hacer` — Con algún conjunto de tramos sin cerrar la herramienta sale con 1, no escribe y explica qué hacer. Regresión de la prueba en Santander: un islote bastaba para que escribiera un artefacto con casi toda la ciudad como `mar` y saliera con 0; sin islotes salía con 1 pero sin decir por qué.
 - `test_forzar_la_costa_abierta_escribe_y_deja_rastro_en_el_manifiesto` — Con `--permitir-costa-abierta` sí escribe, para poder inspeccionarlo, y el manifiesto graba que se forzó: es lo que lee `verify_coast` para que la aplicación no filtre con él.
@@ -1516,7 +1516,7 @@
 > Tests de la fase 2b, parte sin interfaz (src/ml/panorama_view.py): opciones de competencia, perfil personalizado con sus
 > avisos, panorama recalculado con ese perfil, brecha precalculada que no cambia con el perfil y filtro de oportunidad.
 
-- `test_las_naves_se_cuentan_en_la_celda_y_su_anillo_y_no_tocan_el_panorama_publicado` — Lo que quedó de la «logística» al medir lo que hay: como categoría de negocio no se sostiene (7 POIs en toda la rejilla), pero hay 464 edificios industriales y 13 naves. Eso no es competencia ni mercado ni proveedores, así que NO es una cuarta lente: es un dato de la celda, como `pois_vecindad`.
+- `test_las_naves_se_cuentan_en_la_celda_y_su_anillo_y_no_tocan_el_panorama_publicado` — Lo que quedó de la «logística» al medir lo que hay: como categoría de negocio no se sostiene (8 POIs en toda la rejilla), pero hay 466 edificios industriales y 13 naves. Eso no es competencia ni mercado ni proveedores, así que NO es una cuarta lente: es un dato de la celda, como `pois_vecindad`.
 - `test_una_vista_sin_celdas_no_rompe_el_calculo_de_naves` — Si no hay celdas que mirar, se devuelve la tabla tal cual en vez de fallar al indexar la rejilla.
 - `test_el_alojamiento_si_aparece_entre_las_opciones_de_competencia` — `available_pairs` esconde las categorías de contexto porque no son comercios, pero `alojamiento` es a la vez contexto y categoría del recolector desde la fase 2. Si se filtrara solo por `CONTEXTO`, el usuario no podría ver ni ajustar la competencia de su propio perfil de alojamiento, que son precisamente los hoteles.
 - `test_expand_selectors_separa_las_subcategorias_y_etiqueta_el_resto` — Cada subcategoría de un selector queda por separado; una categoría entera y un «todo salvo» tienen su etiqueta.
@@ -1539,6 +1539,13 @@
 - `test_un_segmento_menos_cambia_el_mercado` — Con solo «residentes» el índice de mercado es el de residentes escalado, distinto del combinado.
 - `test_filtro_de_oportunidad_en_los_umbrales` — Mercado ≥ 0,75 y competencia ≤ 0,25 (inclusivos) y confianza no baja.
 - `test_filtro_de_oportunidad_ignora_las_celdas_sin_datos` — Un NaN en un percentil nunca cuenta como oportunidad.
+- `test_sin_competidor_es_competencia_baja_aunque_el_percentil_del_empate_pase_del_cuartil` — Regresión: con 6 de cada 10 celdas a cero, el rango medio del empate es 0,305 > 0,25 y el filtro por percentil no podía marcar NINGUNA celda de la categoría, por alto que fuera su mercado.
+- `test_la_estrella_no_discrimina_si_marca_mas_de_un_tercio_de_las_de_mercado_alto` ×4 — El criterio en sus dos lados y en el borde: justo un tercio todavía discrimina. El denominador son las 30 celdas de mercado alto y confianza suficiente, no las 100: las de mercado bajo no diluyen la proporción.
+- `test_el_aviso_culpa_al_empate_a_cero_solo_cuando_esas_celdas_bastan_para_superar_el_limite` — Con 60 celdas a cero, 15 de ellas de mercado alto, los ceros solos ya pasan del tercio: el aviso dice primero lo que lo dispara (15 de 30) y después la causa, con la proporción de celdas sin competidor.
+- `test_el_aviso_no_culpa_al_empate_a_cero_si_no_es_la_causa` ×2 — Regresión del code-review: con un perfil reponderado puede pasar del tercio por el percentil, sin celdas a cero, y el aviso decía «0 de 100 celdas (0 %) no tienen ningún competidor, así que...». Tampoco se le atribuye cuando hay algún cero pero por sí solos no llegan al límite.
+- `test_el_limite_que_dice_el_aviso_sale_de_la_constante` — Si alguien cambia `UMBRAL_NO_DISCRIMINA`, la pantalla no puede seguir afirmando el umbral antiguo.
+- `test_sin_celdas_de_mercado_alto_no_hay_estrella_ni_aviso` — Denominador 0 (mercado alto solo con confianza baja): no se divide, no se marca y no se avisa de nada.
+- `test_con_los_datos_publicados_mall_y_taller_avisan_y_leisure_y_alojamiento_marcan` ×4 — Las cuatro categorías que el filtro viejo dejaba sin ninguna ★. El aviso lleva la proporción real de celdas sin competidor, y donde la ★ no discrimina ni la tabla por zona ni el CSV dicen «0» o «False».
 - `test_la_tabla_publicada_no_ofrece_la_capa_de_brecha`
 - `test_capas_disponibles_omiten_lo_que_no_tiene_datos` — La brecha solo es una capa si la categoría la tiene; una lente toda NaN no se ofrece.
 - `test_layer_values_devuelve_la_columna_correcta` — Cada capa muestra su columna; la de brecha, la brecha relativa.
@@ -1553,7 +1560,7 @@
 - `test_candidates_table_trae_lugar_lentes_y_enlace`
 - `test_candidates_table_sin_columnas_de_lugar_rotula_con_la_zona`
 - `test_export_frame_lleva_la_calle`
-- `test_zone_summary_tiene_una_fila_por_zona_con_las_estrella_que_hay`
+- `test_zone_summary_tiene_una_fila_por_zona_con_las_estrella_que_hay` ×2 — Las dos ramas de «Celdas ★»: donde la ★ discrimina, el recuento de cada zona (nunca más que sus celdas activas); donde no, «—» en todas las filas. La versión anterior solo miraba una categoría que discrimina y comparaba la columna con un número, que con «—» es un TypeError: la garantía no llegaba a la rama nueva.
 - `test_export_frame_lleva_el_perfil_y_solo_las_celdas_pedidas`
 - `test_export_csv_se_puede_releer_con_acentos`
 - `test_export_csv_conserva_las_coordenadas_con_precision_de_celda` — Regresión del code-review: con %.6g lat/lon perdían ~10 m (35,897432 → 35,8974).
@@ -2061,9 +2068,14 @@
 - `test_la_seccion_abre_para_cada_categoria` — Las siete categorías muestran el mapa, la lista de celdas y los cuatro controles de perfil.
 - `test_declara_que_no_hay_puntaje_combinado` — El texto explicativo dice que no hay puntaje y que son conteos, no una predicción.
 - `test_siempre_indica_el_perfil_usado` — Con el perfil por defecto lo dice; no aparece el aviso de perfil personalizado.
-- `test_la_tabla_publicada_no_ofrece_brecha_en_ninguna_categoria` — La brecha se retiró de `data/ml/` (docs/DATOS_Y_LICENCIAS.md): ni capa, ni aviso, ni intervalo en la ficha.
+- `test_la_tabla_publicada_no_ofrece_brecha_en_ninguna_categoria` — La brecha no va en `data/ml/` (docs/DATOS_Y_LICENCIAS.md): ni capa, ni aviso, ni intervalo en la ficha, y el pie lo dice. Regresión de la regeneración del 27-dic-2026: el pie dependía de la sección `derivado` del manifiesto, que un panorama regenerado entero no tiene, y la ausencia de la brecha dejaba de decirse.
+- `test_una_categoria_sin_brecha_lo_dice_aunque_otras_de_la_tabla_la_traigan` — Regresión del code-review: el pie miraba la columna de brecha de TODA la tabla. Con brecha solo en `food_drink` y `business`, `hospital` se quedaba sin capa y sin la frase que lo explica.
 - `test_las_capas_son_las_tres_lentes_y_la_brecha_solo_donde_existe` — Con una brecha (sintética), food_drink la ofrece como capa exploratoria; hospital no la tiene.
-- `test_la_lista_de_celdas_empieza_por_las_de_mercado_alto_y_competencia_baja` — La primera opción lleva la estrella del filtro de oportunidad, y la nota dice cuántas celdas son.
+- `test_la_lista_de_celdas_empieza_por_las_de_mercado_alto_y_competencia_baja` — La primera opción lleva la estrella del filtro de oportunidad, y la nota dice cuántas celdas son. Se prueba con `business` porque `food_drink` no tiene ninguna ★ desde la regeneración del 27-dic-2026: las que había salían de celdas donde nunca se habían recolectado POIs.
+- `test_donde_la_estrella_no_discrimina_la_pantalla_lo_avisa_y_no_marca` ×2 — En `mall` y `taller` el filtro dejaría pasar la mitad o más de las celdas de mercado alto. En vez de sembrar el mapa de ★, se avisa con la consecuencia delante y la proporción de celdas sin competidor, y no se marca nada: ni opciones, ni tabla por zona, ni un «0 %» que se lea como «no hay oportunidades».
+- `test_las_categorias_con_muchos_ceros_vuelven_a_tener_estrella` ×2 — Regresión: con más de la mitad de las celdas sin competidor, el percentil del empate pasaba de 0,25 y la ★ no podía marcar ninguna. Ahora marca, sin aviso.
+- `test_el_resumen_de_la_zona_no_repite_el_aviso_de_la_tabla` — En `mall` la caja de aviso sobre la tabla y el resumen de la zona se ven a la vez: repetirlo debajo del resumen se leía como un duplicado (visto en pantalla), así que el resumen no lo dice y la caja y el pie del mapa sí.
+- `test_el_desplegable_solo_promete_las_estrella_primero_si_hay_alguna` ×3 — Regresión del QA: `food_drink` no tiene aviso ni ninguna ★, y el desplegable seguía diciendo «primero, las de mercado alto y competencia baja», un orden que no existía. El paréntesis depende de que haya ★, no del aviso.
 - `test_el_porcentaje_de_candidatas_no_se_redondea_a_cero` — 5 de 1139 es 0,4 %: con cero decimales se leía «0%», que parece «ninguna celda». Se muestra con un decimal.
 - `test_el_mapa_rotula_la_celda_elegida_con_su_calle` — El punto azul lleva el identificador y el lugar, para saber cuál es sin abrir la ficha.
 - `test_el_mapa_dibuja_la_celda_como_el_cuadrado_de_250_m_que_es` — Un punto no deja ver qué área es: la celda elegida se dibuja con sus cuatro lados, cerrados.
@@ -2152,6 +2164,11 @@
 - `test_puntuar_sobre_las_features_cacheadas_da_lo_mismo_que_recommend_for_category` ×2 — El cambio es de dónde se gasta el tiempo, no de resultado: celda a celda, la tabla de la pantalla es la de `recommend_for_category` con las mismas lentes y pesos, también cuando sale de la caché.
 - `test_la_tabla_que_se_ve_es_la_que_devuelve_la_api_con_los_pesos_de_los_deslizadores` — De punta a punta, sin reconstruir nada de la pantalla: se lee la tabla dibujada y los deslizadores, y la API con esos pesos tiene que dar el mismo orden y los mismos puntajes. Con el artefacto, los pesos incluyen `coste`; si la API no sabe construir esa columna lo descarta, renormaliza el resto y devuelve otro ranking sin ningún error.
 - `test_sin_demografia_la_pantalla_sigue_dejando_el_aviso_en_el_log` — La pantalla ya no pasa por `recommend_for_category`, que era quien avisaba de que la demanda entra neutral para todas las zonas: el aviso tiene que salir igual desde donde ahora se construyen las features.
+- `test_el_escape_para_plotly_solo_toca_los_angulos` — Plotly interpreta etiquetas, así que `<` y `>` se escapan (los nombres vienen de OSM y cualquiera los edita), pero las comillas no: `html.escape` convertía «Saint Julian's» en «Saint Julian&#x27;s» y así se veía en el rótulo.
+- `test_los_dos_mapas_no_muestran_entidades_en_un_nombre_con_apostrofo_ni_dejan_pasar_etiquetas` — Los cuatro sitios que pintan un nombre: emergente y rótulo del mapa del panorama, y los dos emergentes (con y sin dato) del mapa de la zona.
+- `test_el_resumen_solo_define_la_estrella_si_alguna_celda_sugerida_la_lleva` ×3 — Visto en pantalla: en `mall` el resumen decía «★ = mercado alto y competencia baja» sin ninguna ★ en las tres celdas sugeridas. La leyenda va con el símbolo; el resto de la nota (de dónde sale cada cosa) se queda.
+- `test_al_cruzar_el_umbral_el_desplegable_de_celdas_es_otro_widget` — Visto en pantalla: con el perfil de alojamiento, quitar «turistas» hace que la ★ deje de discriminar, pero el desplegable CERRADO seguía mostrando «★ …» junto al aviso de que no se marca ninguna: Streamlit no repinta el valor elegido si solo cambia `format_func`. La clave lleva la firma de las celdas ★, así que al cambiar estas se monta otro widget. AppTest no reproduce el rótulo rancio del navegador; lo que fija es que la clave cambia.
+- `test_elegir_otra_celda_no_cambia_la_clave_del_desplegable` — La firma de la clave depende de las celdas ★, no de la elegida: si cambiara al elegir, la selección se perdería en el mismo gesto.
 
 ## `tests/test_sectores.py`
 

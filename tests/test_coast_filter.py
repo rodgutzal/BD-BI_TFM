@@ -90,7 +90,7 @@ def test_una_costa_forzada_no_filtra_y_la_pantalla_lo_avisa(tmp_path):
     ):
         assert pieza in accion, pieza
     (pie,) = [c.value for c in at.caption if c.value.startswith("Filtro de costa no aplicado")]
-    assert "la línea de costa con que se generó no cierra" in pie and "1.139" in pie
+    assert "la línea de costa con que se generó no cierra" in pie and "1.257" in pie
 
 
 def _borrar(nombre):
@@ -151,16 +151,16 @@ def n_activas(guardado, counts):
     return guardado["cell_id"].nunique(), int(counts.active_mask().sum())
 
 
-def test_con_el_archivo_de_costa_quedan_1107_celdas_y_ninguna_es_mar():
-    """Las 32 celdas `mar` se van de las dos tablas que alimentan al panorama (la guardada y los conteos), y no queda ninguna
-    en el conjunto activo: es el efecto que prometió el PR #98 al medirlo."""
+def test_con_el_archivo_de_costa_quedan_1224_celdas_y_ninguna_es_mar():
+    """Las 33 celdas `mar` se van de las dos tablas que alimentan al panorama (la guardada y los conteos), y no queda ninguna
+    en el conjunto activo: es el efecto que prometió el PR #98."""
     guardado, counts, manifiesto = ps.load_data(DATA_ML)
-    assert n_activas(guardado, counts) == (1107, 1107)
-    assert manifiesto["filtro_costa"] == {"activas_antes": 1139, "mar": 32, "cercana": 77}
+    assert n_activas(guardado, counts) == (1224, 1224)
+    assert manifiesto["filtro_costa"] == {"activas_antes": 1257, "mar": 33, "cercana": 77}
     costa = ps.load_coast(DATA_ML)
     assert not (costa.reindex(guardado["cell_id"].unique()) == places.COSTA_MAR).any()
     vista = pv.compute_view(counts, bp.get_default_profile("food_drink"), guardado, "food_drink")
-    assert len(vista) == 1107
+    assert len(vista) == 1224
     assert (pv.attach_coast(vista, costa)["costa"] == places.COSTA_CERCANA).sum() == 77
 
 
@@ -181,19 +181,19 @@ def test_excluir_celdas_no_toca_los_conteos_de_sus_vecinas():
 
 def test_sin_el_archivo_de_costa_no_se_filtra_nada(sin_costa):
     """La degradación elegante: data/ml/ puede no estar entero en una copia de trabajo. Sin cell_coast.csv ni manifiesto,
-    load_coast da None y quedan las 1.139 celdas de antes, sin avisos de filtro en el manifiesto."""
+    load_coast da None y quedan las 1.257 celdas de antes, sin avisos de filtro en el manifiesto."""
     assert ps.load_coast(sin_costa) is None
     guardado, counts, manifiesto = ps.load_data(sin_costa)
-    assert n_activas(guardado, counts) == (1139, 1139)
+    assert n_activas(guardado, counts) == (1257, 1257)
     assert "filtro_costa" not in manifiesto
 
 
 def test_con_un_manifiesto_de_costa_que_no_cuadra_no_se_filtra_nada(costa_alterada):
     """Un cell_coast.csv que no coincide con su hash no se usa: filtrar con datos alterados sería peor que no filtrar.
-    Quedan las 1.139 celdas y load_coast da None."""
+    Quedan las 1.257 celdas y load_coast da None."""
     assert ps.load_coast(costa_alterada) is None
     guardado, counts, manifiesto = ps.load_data(costa_alterada)
-    assert n_activas(guardado, counts) == (1139, 1139)
+    assert n_activas(guardado, counts) == (1257, 1257)
     assert "filtro_costa" not in manifiesto
 
 
@@ -223,7 +223,7 @@ def test_el_hover_no_avisa_si_la_vista_no_conoce_la_costa():
 
 def test_las_dos_pantallas_ven_el_mismo_conjunto_de_celdas(monkeypatch):
     """La sección del panorama y el puntaje por zona de Recomendación calculan sus vistas desde `load_data`: las dos reciben
-    1.107 celdas activas. Si alguna leyera los conteos por su cuenta y se saltara el filtro, vería 1.139."""
+    1.224 celdas activas. Si alguna leyera los conteos por su cuenta y se saltara el filtro, vería 1.257."""
     vistas = []
     original = pv.compute_view
 
@@ -239,28 +239,28 @@ def test_las_dos_pantallas_ven_el_mismo_conjunto_de_celdas(monkeypatch):
     vistas.clear()
     rd._medianas_por_zona("food_drink")
     assert en_seccion and vistas
-    assert set(en_seccion) == set(vistas) == {1107}
+    assert set(en_seccion) == set(vistas) == {1224}
 
 
 def test_el_pie_del_mapa_dice_el_filtro_con_sus_cifras():
-    """Bajo el mapa hay una frase que explica el filtro con las cifras: 1.139 antes, 32 quitadas, 1.107 quedan, 77 de borde
-    conservadas. Sin ella, la baja de 1.139 a 1.107 celdas sería un cambio silencioso."""
+    """Bajo el mapa hay una frase que explica el filtro con las cifras: 1.257 antes, 33 quitadas, 1.224 quedan, 77 de borde
+    conservadas. Sin ella, la baja de 1.257 a 1.224 celdas sería un cambio silencioso."""
     at = AppTest.from_string(APP_SECCION.format(raiz=str(ROOT), datos=str(DATA_ML)), default_timeout=120)
     at.run()
     assert not at.exception, [e.value for e in at.exception]
     pie = [c.value for c in at.caption if c.value.startswith("Filtro de costa:")]
     assert len(pie) == 1
-    for cifra in ("1.139", "32", "1.107", "77", "borde", "ODbL"):
+    for cifra in ("1.257", "33", "1.224", "77", "borde", "ODbL"):
         assert cifra in pie[0], cifra
 
 
 def test_sin_costa_el_pie_dice_que_no_se_filtro(sin_costa):
-    """Sin archivo de costa el pie lo dice, para que «1.139 celdas» no se lea como «1.139 celdas de tierra»."""
+    """Sin archivo de costa el pie lo dice, para que «1.257 celdas» no se lea como «1.257 celdas de tierra»."""
     at = AppTest.from_string(APP_SECCION.format(raiz=str(ROOT), datos=str(sin_costa)), default_timeout=120)
     at.run()
     assert not at.exception, [e.value for e in at.exception]
     pie = [c.value for c in at.caption if c.value.startswith("Filtro de costa no aplicado")]
-    assert len(pie) == 1 and "1.139" in pie[0]
+    assert len(pie) == 1 and "1.257" in pie[0]
 
 
 def test_el_pie_no_suma_las_de_borde_a_las_que_quedan():
@@ -276,14 +276,14 @@ def test_las_cifras_de_celdas_llevan_punto_de_millar_en_toda_la_pantalla():
     at.run()
     assert not at.exception, [e.value for e in at.exception]
     todo = " ".join(c.value for c in at.caption)
-    assert "1107" not in todo and "1.107 celdas" in todo
+    assert "1224" not in todo and "1.224 celdas" in todo
     assert ps.miles(999) == "999" and ps.miles(1107) == "1.107"
 
 
 @pytest.mark.parametrize("zona", ["Valletta", "Sliema"])
 def test_el_mapa_de_zona_avisa_del_borde_igual_que_el_del_panorama(zona):
-    """El mapa de las celdas de la zona recomendada no llevaba el aviso, y en Valletta (25 de 64 celdas) y Sliema (9 de 25) es
-    más de un tercio del mapa. Se prueba con zonas que SÍ tienen celdas de borde: con Birkirkara (ninguna) daría un falso
+    """El mapa de las celdas de la zona recomendada no llevaba el aviso, y en Valletta (34 de 83 celdas) y Sliema (25 de 76) es
+    cerca de un tercio del mapa o más. Se prueba con zonas que SÍ tienen celdas de borde: con Birkirkara (ninguna) daría un falso
     verde. Y el texto es el mismo que el del otro mapa."""
     guardado, counts, _ = ps.load_data(DATA_ML)
     vista = pv.attach_coast(

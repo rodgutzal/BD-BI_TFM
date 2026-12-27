@@ -2,59 +2,15 @@
   "advertencia": "Sin brecha: solo lentes explícitas.",
   "archivos": {
     "cell_counts.csv": {
-      "filas": 1447,
-      "sha256": "3eb7eb11edf7af8d61739417cbe9e98f841a8cda10649078ce347069eecbff5a"
+      "filas": 1448,
+      "sha256": "30be269bb1727eb27085d076b70bfc9c5fefb2a6945cfd9984635a2462e409f5"
     },
     "panorama.csv": {
-      "filas": 11390,
-      "sha256": "5cf87587c82305330b0da780d2a9b2e4a8652748d00a0497a71cfce2ba157cfb"
+      "filas": 12570,
+      "sha256": "fdf77d0a65ea59fa3be4992ebb68c9935a2af2fe96a09e83b6fac96e505cf313"
     }
   },
   "brecha": {},
-  "derivado": {
-    "cell_counts_sha256_anterior": "3eb7eb11edf7af8d61739417cbe9e98f841a8cda10649078ce347069eecbff5a",
-    "columnas_movidas": {},
-    "derivado_anterior": {
-      "cell_counts_sha256_anterior": "47bad22a5d4e90888fb57f9d419d4a797e675a499228e27ba4766027144af466",
-      "columnas_movidas": {
-        "business|beauty": "belleza|beauty",
-        "business|car_repair": "taller|car_repair",
-        "business|hairdresser": "belleza|hairdresser",
-        "business|truck_repair": "taller|truck_repair",
-        "business|tyres": "taller|tyres"
-      },
-      "derivado_anterior": {
-        "herramienta": "tools/strip_panorama_gap.py",
-        "motivo": "La brecha de oferta dependía de la población de Data Commons y del tiempo de viaje medio, calculado con mediciones de TomTom (cuyas condiciones prohíben las bases de datos derivadas), y no estaba validada: se retiró del panorama publicado. Las lentes y cell_counts.csv no cambian.",
-        "panorama_sha256_anterior": "265a374718cf6c10a896e5c27218f805e20701b22079488a66a0c844179a35cb"
-      },
-      "herramienta": "tools/resplit_panorama_categories.py",
-      "motivo": "Las peluquerías/estética (shop=hairdresser|beauty) y los talleres (shop=car_repair|truck_repair|tyres) ya se recolectaban dentro de `business`, el cajón de shop/office, así que su competencia era «cualquier comercio» y no se podían analizar como lo que son. Ahora tienen categoría propia en CATEGORY_TAGS y perfil propio. Derivado del panorama publicado para no perder el contexto de OSM, que no está versionado.",
-      "panorama_sha256_anterior": "dc789299eaa0dcd7e4746c02afa7c801d785816459ef2516f97084f04312931c",
-      "perfiles_intactos": [
-        "food_drink",
-        "hospital",
-        "school",
-        "sport",
-        "leisure",
-        "mall"
-      ]
-    },
-    "herramienta": "tools/rebuild_panorama_from_counts.py",
-    "motivo": "Reconstruido del panorama publicado, no regenerado desde la base, para no perder el contexto de OSM, que no está versionado. Cubre las categorías que salieron del cajón `business` (fase 3: belleza, taller) y los perfiles nuevos sobre categorías que ya estaban en los conteos (fase 2: alojamiento).",
-    "panorama_sha256_anterior": "fa2d034389f1bfd9836a911eec2d77a24bba41a5f078011dcb1da8067667a12b",
-    "perfiles_intactos": [
-      "food_drink",
-      "business",
-      "hospital",
-      "school",
-      "sport",
-      "leisure",
-      "mall",
-      "belleza",
-      "taller"
-    ]
-  },
   "formato": 1,
   "parametros": {
     "boot": 2000,
@@ -78,16 +34,17 @@
     "alojamiento"
   ],
   "procedencia": {
-    "commit": "dcf033d+",
-    "ejecutado": "2026-11-09T03:38:37Z",
-    "entrada_commit": "5fa6890",
-    "entrada_creada": "2026-11-09T03:34:18Z",
-    "entrada_sha256": "596f17badc88dbfc47111b63b5378e87ed20c17431a9064b9a2415fa4527fb88",
+    "commit": "c703a61",
+    "ejecutado": "2026-12-27T14:41:37Z",
+    "entrada_commit": "c703a61",
+    "entrada_creada": "2026-12-27T14:41:34Z",
+    "entrada_sha256": "26f50f5a24f9a2ff2f830c7fb94ddbf8707307e2d3916e367e22766c8601b5b0",
     "python_exe": "python.exe",
     "version.numpy": "2.4.6",
     "version.pandas": "3.0.3",
     "version.python": "3.13.14",
     "version.scikit-learn": "1.9.0",
-    "version.scipy": "1.18.0"
-  }
+    "version.scipy": "1.17.1"
+  },
+  "rejilla": "sur=35.840000000 oeste=14.440000000 dlat=0.002245778 dlon=0.002772073 filas=45 columnas=51"
 }
