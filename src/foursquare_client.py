@@ -46,6 +46,9 @@ API_VERSION = "2025-06-17"  # header obligatorio; fija la forma de la respuesta
 # con el círculo anterior, dando buena densidad sin puntos redundantes.
 # Ajustado de 2.5km a 1.5km para más cobertura (~117 llamadas/mes con las
 # rutas actuales — 23% del límite gratis de 500/mes, con margen amplio).
+# Es un valor ELEGIDO y ajustado a la cuota con las localidades y rutas de Malta, no un universal: con más localidades o
+# rutas más largas en src/city_config.py hay más llamadas y nada las frena. Antes de recolectar, comprueba que
+# `len(build_search_points(LOCATIONS, ROUTES))` por refrescos al mes cabe en el límite.
 DEFAULT_CORRIDOR_SPACING_KM = 1.5
 
 
@@ -116,6 +119,7 @@ def build_search_points(
 #     "Coffee Shop" o "Dessert Shop" ya hayan sido tomados como restaurant
 #     antes de que "shop" los mande a retail, y para que "Department Store"
 #     llegue al balde "mall" antes que al "store" genérico.
+# MEDICIÓN LOCAL (Malta), NO es configuración: en otra ciudad hay que revisar de nuevo los nombres devueltos.
 # Ajustado tras revisar nombres reales devueltos por Foursquare para Malta:
 # la primera versión dejaba en "other" a Pizzeria, Bistro, Steakhouse,
 # Burger Joint, Trattoria, etc. (~la mitad de "other" era comida).

@@ -31,10 +31,10 @@ from typing import Dict, List, Optional, Sequence, Tuple
 import numpy as np
 import pandas as pd
 
+from src import city_config
 from src.ml import grid
 from src.ml.inputs_bundle import file_hash
 
-NIVEL_LOCALIDAD = 8  # consejos locales de Malta en OpenStreetMap
 CALLE_MAX_M = 150.0  # más lejos que esto, la calle ya no describe la celda (que mide 250 m de lado)
 K_LAT_M = 111_320.0  # metros por grado de latitud; la longitud se corrige por el coseno de la latitud de referencia
 FORMATO = 2
@@ -101,13 +101,16 @@ def _cerrar_anillos(segmentos: Sequence[Sequence[Punto]]) -> Tuple[List[List[Pun
 
 
 def nombre_de(etiquetas: Dict[str, str]) -> str:
-    """Nombre en inglés si existe (Marsaskala, no «Wied il-Għajn»), si no el nombre local."""
-    return (etiquetas.get("name:en") or etiquetas.get("name") or "").strip()
+    """Nombre en el idioma configurado si existe (Marsaskala, no «Wied il-Għajn»), si no el nombre local."""
+    return (etiquetas.get(f"name:{city_config.IDIOMA_NOMBRES_OSM}") or etiquetas.get("name") or "").strip()
 
 
-def parse_boundaries(elementos: Sequence[dict], nivel: int = NIVEL_LOCALIDAD) -> List[Localidad]:
+def parse_boundaries(elementos: Sequence[dict], nivel: Optional[int] = None) -> List[Localidad]:
     """Localidades de una respuesta de Overpass (`out geom` de relaciones administrativas). Ignora las de otro nivel,
     las sin nombre y los miembros sin geometría."""
+    # Se lee al llamar, como el idioma en `nombre_de`: dos claves del mismo bloque de configuración no pueden enlazarse en
+    # momentos distintos, o quien las cambie en caliente vería aplicada una e ignorada la otra sin ningún aviso.
+    nivel = city_config.NIVEL_LOCALIDAD if nivel is None else nivel
     salida: List[Localidad] = []
     for el in elementos:
         etiquetas = el.get("tags", {})
@@ -410,6 +413,7 @@ def write_coast(out_dir, tabla: pd.DataFrame, procedencia: Dict) -> Dict:
     completo.update(
         {
             "formato": FORMATO_COSTA,
+            grid.CLAVE_REJILLA: grid.huella_rejilla(),
             "atribucion": ATRIBUCION,
             "filas": int(len(tabla)),
             "por_costa": {v: int((tabla["costa"] == v).sum()) for v in COSTA_VALORES},
@@ -423,7 +427,7 @@ def write_coast(out_dir, tabla: pd.DataFrame, procedencia: Dict) -> Dict:
 
 
 def verify_coast(out_dir) -> List[str]:
-    """Problemas de cell_coast.csv respecto a su manifiesto (lista vacía = íntegro)."""
+    """Problemas de cell_coast.csv respecto a su manifiesto y a la rejilla configurada (lista vacía = utilizable)."""
     directorio = Path(out_dir)
     try:
         manifiesto = json.loads((directorio / ARCHIVOS_COSTA["manifest"]).read_text(encoding="utf-8"))
@@ -432,6 +436,9 @@ def verify_coast(out_dir) -> List[str]:
     ruta = directorio / ARCHIVOS_COSTA["coast"]
     if manifiesto.get("formato") != FORMATO_COSTA:
         return [f"formato {manifiesto.get('formato')!r}, se esperaba {FORMATO_COSTA}"]
+    rancio = grid.problema_de_rejilla(manifiesto, "tools/build_coastline.py")
+    if rancio:
+        return [rancio]
     if not ruta.exists():
         return [f"falta {ARCHIVOS_COSTA['coast']}"]
     if file_hash(ruta) != manifiesto.get("sha256"):
@@ -465,6 +472,7 @@ def write_places(out_dir, tabla: pd.DataFrame, procedencia: Dict) -> Dict:
     completo.update(
         {
             "formato": FORMATO,
+            grid.CLAVE_REJILLA: grid.huella_rejilla(),
             "atribucion": ATRIBUCION,
             "filas": int(len(tabla)),
             "sin_localidad": int((tabla["localidad"] == "").sum()),
@@ -481,7 +489,7 @@ def write_places(out_dir, tabla: pd.DataFrame, procedencia: Dict) -> Dict:
 
 
 def verify_places(out_dir) -> List[str]:
-    """Problemas de cell_places.csv respecto a su manifiesto (lista vacía = íntegro)."""
+    """Problemas de cell_places.csv respecto a su manifiesto y a la rejilla configurada (lista vacía = utilizable)."""
     directorio = Path(out_dir)
     try:
         manifiesto = json.loads((directorio / ARCHIVOS["manifest"]).read_text(encoding="utf-8"))
@@ -490,6 +498,9 @@ def verify_places(out_dir) -> List[str]:
     ruta = directorio / ARCHIVOS["places"]
     if manifiesto.get("formato") != FORMATO:
         return [f"formato {manifiesto.get('formato')!r}, se esperaba {FORMATO}"]
+    rancio = grid.problema_de_rejilla(manifiesto, "tools/build_cell_places.py")
+    if rancio:
+        return [rancio]
     if not ruta.exists():
         return [f"falta {ARCHIVOS['places']}"]
     if file_hash(ruta) != manifiesto.get("sha256"):

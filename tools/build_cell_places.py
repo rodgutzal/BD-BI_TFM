@@ -28,6 +28,7 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from src import city_config  # noqa: E402
 from src.ml import grid, panorama, places  # noqa: E402
 from src.poi_client import OverpassClient  # noqa: E402
 
@@ -44,7 +45,7 @@ def construir_consulta() -> str:
     """Los límites de las localidades (consejos locales)."""
     return (
         f"[out:json][timeout:{TIMEOUT_SERVIDOR_S}];\n"
-        f'relation["boundary"="administrative"]["admin_level"="{places.NIVEL_LOCALIDAD}"]({_bbox()});\n'
+        f'relation["boundary"="administrative"]["admin_level"="{city_config.NIVEL_LOCALIDAD}"]({_bbox()});\n'
         "out geom;"
     )
 
@@ -133,7 +134,7 @@ def main(argv: Optional[list] = None) -> int:
             "localidades": len(localidades),
             "localidades_incompletas": incompletas,
             "calles": len(calles),
-            "nivel_admin": places.NIVEL_LOCALIDAD,
+            "nivel_admin": city_config.NIVEL_LOCALIDAD,
         },
     )
     print(

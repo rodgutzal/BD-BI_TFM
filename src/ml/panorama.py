@@ -15,7 +15,8 @@ Archivos de salida (`write_outputs`), en un directorio:
   panorama.csv            una fila por (perfil, celda activa)
   cell_counts.csv         tabla celda × (categoría|subcategoría) de toda celda con algún conteo: base para recalcular
                           las lentes con otro perfil (con ella, las lentes salen idénticas a las del panorama)
-  panorama_manifest.json  procedencia, parámetros, decisión de la validación y sha256 de los dos CSV
+  panorama_manifest.json  procedencia, parámetros, decisión de la validación, huella de la rejilla y sha256 de los dos
+                          CSV
 """
 
 import json
@@ -144,6 +145,9 @@ def write_outputs(out_dir, panorama: pd.DataFrame, counts: CellCounts, manifiest
     _escribir_csv(cuentas, ruta_c, True)
     completo = dict(manifiesto)
     completo["formato"] = FORMATO
+    # Sin subir FORMATO, como `inputs_bundle.CLAVE_FUENTE_RUTAS`: subirlo rechazaría lo ya publicado. Se escribe DESPUÉS
+    # de copiar `manifiesto` para que quien deriva de otro manifiesto no arrastre su huella.
+    completo[grid.CLAVE_REJILLA] = grid.huella_rejilla()
     completo["archivos"] = {
         ARCHIVOS["panorama"]: {"filas": int(len(panorama)), "sha256": file_hash(ruta_p)},
         ARCHIVOS["cell_counts"]: {"filas": int(len(cuentas)), "sha256": file_hash(ruta_c)},
@@ -154,17 +158,35 @@ def write_outputs(out_dir, panorama: pd.DataFrame, counts: CellCounts, manifiest
     return completo
 
 
+def _problemas_rejilla(out_dir) -> list:
+    """El aviso de rejilla distinta, o el de manifiesto ilegible: sin manifiesto no se sabe de qué celdas se habla."""
+    try:
+        manifiesto = json.loads((Path(out_dir) / ARCHIVOS["manifest"]).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        return [f"no se pudo leer el manifiesto: {e}"]
+    problema = grid.problema_de_rejilla(manifiesto, "tools/build_panorama.py")
+    return [problema] if problema else []
+
+
 def verify_outputs(out_dir) -> list:
-    """Comprueba que los CSV de `out_dir` coinciden con su manifiesto. Devuelve la lista de problemas (vacía = íntegro)."""
-    return verify_manifest(out_dir, ARCHIVOS["manifest"], (ARCHIVOS["panorama"], ARCHIVOS["cell_counts"]), FORMATO)
+    """Comprueba que los CSV de `out_dir` coinciden con su manifiesto y que se generaron con la rejilla configurada.
+    Devuelve la lista de problemas (vacía = utilizable)."""
+    problemas = verify_manifest(out_dir, ARCHIVOS["manifest"], (ARCHIVOS["panorama"], ARCHIVOS["cell_counts"]), FORMATO)
+    # Un manifiesto ilegible ya lo ha dicho verify_manifest; no se repite.
+    return problemas + [p for p in _problemas_rejilla(out_dir) if not p.startswith("no se pudo leer")]
+
+
+def _exigir(out_dir, verificar: bool) -> None:
+    """Lanza ValueError si no se puede leer. `verificar=False` salta los hashes, nunca la rejilla: unos conteos de otra
+    rejilla caerían en celdas equivocadas sin que nada más lo notara."""
+    problemas = verify_outputs(out_dir) if verificar else _problemas_rejilla(out_dir)
+    if problemas:
+        raise ValueError("; ".join(problemas))
 
 
 def read_panorama(out_dir, verificar: bool = True) -> pd.DataFrame:
-    """Lee panorama.csv (con comprobación de integridad por defecto; lanza ValueError si no coincide)."""
-    if verificar:
-        problemas = verify_outputs(out_dir)
-        if problemas:
-            raise ValueError("; ".join(problemas))
+    """Lee panorama.csv (con comprobación de integridad por defecto; lanza ValueError si no coincide o está rancio)."""
+    _exigir(out_dir, verificar)
     return pd.read_csv(
         Path(out_dir) / ARCHIVOS["panorama"], keep_default_na=True, na_values=[""], dtype={"modelo_brecha": str}
     ).fillna({"modelo_brecha": ""})
@@ -172,8 +194,5 @@ def read_panorama(out_dir, verificar: bool = True) -> pd.DataFrame:
 
 def read_counts(out_dir, verificar: bool = True) -> CellCounts:
     """Lee cell_counts.csv y reconstruye los conteos (ver CellCounts.from_frame)."""
-    if verificar:
-        problemas = verify_outputs(out_dir)
-        if problemas:
-            raise ValueError("; ".join(problemas))
+    _exigir(out_dir, verificar)
     return CellCounts.from_frame(pd.read_csv(Path(out_dir) / ARCHIVOS["cell_counts"], index_col="cell_id"))

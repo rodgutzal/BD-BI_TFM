@@ -25,6 +25,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from src import city_config
 from src.database import RouteDatabase
 from src.demographics_client import DemographicsClient
 from src.locations import LOCATIONS
@@ -337,8 +338,9 @@ Examples:
     )
     parser.add_argument(
         "--country",
-        default="country/MLT",
-        help="DCID del país, solo para la referencia nacional del diagnóstico (default: country/MLT).",
+        default=city_config.PAIS_DATA_COMMONS,
+        help="DCID del país: referencia del diagnóstico y tasa de crecimiento al reconciliar (default: "
+        f"{city_config.PAIS_DATA_COMMONS}).",
     )
 
     args = parser.parse_args()

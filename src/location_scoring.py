@@ -39,6 +39,8 @@ from src.ml.text_hibrido import interpretar
 
 logger = logging.getLogger(__name__)
 
+# MEDICIÓN LOCAL (Malta), NO es configuración: en otra ciudad este número es DESCONOCIDO, no una opción.
+# No es reproducible desde el repositorio (el log que necesita no se versiona; docs/REPLICABILIDAD.md §5).
 # Medido en tools/compare_overpass_foursquare.py, sección A1 (círculos donde
 # Foursquare no estaba topado en 50 resultados, único punto de comparación
 # confiable) — no es una constante universal, es una observación puntual de

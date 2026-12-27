@@ -5,6 +5,7 @@ from pathlib import Path
 
 # Minutos a partir de los cuales un viaje se etiqueta «Alta demora». Vive aquí, y no en el colector, porque define el
 # objetivo de la clasificación y la huella de los modelos guardados (Modelado Predictivo) tiene que verlo cambiar.
+# Es un umbral ELEGIDO y calibrado al tráfico de Malta, no un universal: para otra ciudad hay que volver a elegirlo.
 HIGH_DELAY_THRESHOLD_MIN = 20
 
 
