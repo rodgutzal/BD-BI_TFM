@@ -6,7 +6,11 @@ Qué hace y qué NO hace:
   - Hace UNA consulta a Overpass (`way["natural"="coastline"]`) con el cliente y el User-Agent del proyecto, probando sus
     espejos en orden. Después clasifica cada celda en LOCAL, con punto-en-polígono (centro y 4 esquinas).
   - La consulta cubre el ARCHIPIÉLAGO entero, no el bbox de la rejilla: la rejilla es más pequeña que Malta y, recortada
-    a ella, los tramos de costa salen cortados y ningún anillo cierra.
+    a ella, los tramos de la costa grande salen cortados y no cierran (las islas que quedan enteras dentro, sí).
+  - Se NIEGA a escribir si queda algún tramo sin cerrar: basta un islote para que haya anillos, y entonces todo lo que
+    está en la costa abierta saldría `mar` sin ningún error. `--permitir-costa-abierta` escribe de todos modos, para
+    inspeccionar el resultado: queda grabado en el manifiesto y `places.verify_coast` lo rechaza, así que la aplicación
+    no filtra con él. Una costa continental no cierra en ninguna caja local: en esas ciudades no hay que generarlo.
   - Escribe data/ml/cell_coast.csv y cell_coast_manifest.json (sha256, fecha de la base de OSM, atribución ODbL).
   - NO toca panorama.csv, cell_counts.csv ni la base de datos, y NO cambia ningún dashboard.
   - `--dry-run` muestra la consulta sin hacer ninguna llamada de red; `--crudo` usa una respuesta ya descargada.
@@ -64,12 +68,44 @@ def clasificar_rejilla(anillos) -> pd.DataFrame:
     return celdas
 
 
+QUE_HACER_CON_LA_COSTA_ABIERTA = (
+    "  Lo que queda al otro lado de una costa abierta saldría como `mar`, aunque sea ciudad.\n"
+    "  - En un archipiélago o una isla: la caja no los contiene enteros. Agranda BBOX_COSTA (src/city_config.py).\n"
+    "  - En una costa continental no cierra en ninguna caja local y agrandar BBOX_COSTA no lo arregla: por ahora\n"
+    "    no generes cell_coast.csv. Sin él no se filtra ninguna celda."
+)
+
+
+def estado_del_artefacto_previo(data_dir: Path) -> Optional[str]:
+    """Qué hay ya en `data_dir`, o None si nada. Negarse no lo borra ni lo cambia, y «no se escribe nada» no puede
+    leerse como «no hay nada malo ahí»."""
+    if not any((data_dir / nombre).exists() for nombre in places.ARCHIVOS_COSTA.values()):
+        return None
+    problemas = places.verify_coast(data_dir)
+    estado = f"la aplicación no lo usa ({problemas[0]})" if problemas else "la aplicación lo sigue usando"
+    return f"OJO: en {data_dir} hay un artefacto de costa anterior que sigue ahí, sin cambios, y {estado}"
+
+
+def negarse(data_dir: Path, mensaje: str) -> int:
+    """Imprime por qué no se escribe, y lo que queda de antes. Devuelve el código de salida."""
+    print(mensaje)
+    previo = estado_del_artefacto_previo(data_dir)
+    if previo:
+        print(previo)
+    return 1
+
+
 def main(argv: Optional[list] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--data-dir", default=str(ROOT / "data" / "ml"), help="directorio de destino (y de panorama.csv)")
     ap.add_argument("--dry-run", action="store_true", help="muestra la consulta sin hacer ninguna llamada de red")
     ap.add_argument(
         "--crudo", help="JSON de una respuesta de Overpass ya descargada con esta misma consulta (no se llama a la red)"
+    )
+    ap.add_argument(
+        "--permitir-costa-abierta",
+        action="store_true",
+        help="escribe aunque queden tramos sin cerrar, para inspeccionarlo: queda grabado y la aplicación no lo usa",
     )
     args = ap.parse_args(argv)
     consulta = construir_consulta()
@@ -88,12 +124,27 @@ def main(argv: Optional[list] = None) -> int:
         datos, espejo = pedir(OverpassClient(timeout=TIMEOUT_HTTP_S, max_retries=1), consulta)
 
     anillos, sin_cerrar = places.parse_coastline(datos.get("elements", []))
+    # Antes que la falta de anillos: una costa continental sin islotes tampoco cierra ninguno, y necesita la explicación.
+    if sin_cerrar and not args.permitir_costa_abierta:
+        return negarse(
+            data_dir,
+            f"{sin_cerrar} conjuntos de tramos de costa sin cerrar: no se escribe nada.\n"
+            f"{QUE_HACER_CON_LA_COSTA_ABIERTA}\n"
+            "  Para escribir de todos modos, solo para inspeccionarlo (la aplicación no lo usará): "
+            "--permitir-costa-abierta.",
+        )
+    if not anillos and sin_cerrar:
+        return negarse(
+            data_dir,
+            f"Ningún anillo cerrado y {sin_cerrar} conjuntos de tramos sin cerrar: no hay nada que clasificar, "
+            f"ni forzando. No se escribe nada.\n{QUE_HACER_CON_LA_COSTA_ABIERTA}",
+        )
     if not anillos:
-        print("Overpass no devolvió ninguna costa cerrada: no se escribe nada.")
-        return 1
+        return negarse(data_dir, "Overpass no devolvió ninguna costa cerrada: no se escribe nada.")
     if sin_cerrar:
         print(
-            f"AVISO: {sin_cerrar} conjuntos de tramos de costa sin cerrar: la clasificación puede fallar cerca de ellos."
+            f"AVISO: escrito con {sin_cerrar} conjuntos de tramos sin cerrar: la clasificación puede ser falsa y la "
+            "aplicación no la usará."
         )
 
     tabla = clasificar_rejilla(anillos)
@@ -108,6 +159,8 @@ def main(argv: Optional[list] = None) -> int:
             "tramos": sum(1 for e in datos.get("elements", []) if e.get("type") == "way"),
             "anillos": len(anillos),
             "tramos_sin_cerrar": sin_cerrar,
+            # Solo cuando se forzó de verdad: un artefacto de costa cerrada queda igual que antes.
+            **({"costa_abierta_forzada": True} if sin_cerrar else {}),
         },
     )
     print(

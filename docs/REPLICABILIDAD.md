@@ -20,7 +20,7 @@
 | Regenerar la rejilla y las lentes de OSM | Horas de cómputo | Parcialmente |
 | Reunir el histórico de tráfico | **Meses de reloj** | **No** |
 | Recalibrar las correcciones medidas localmente | Requiere una medición nueva | No |
-| Demostrar que el sistema funciona en la ciudad nueva | **No se ha hecho nunca, en ninguna ciudad salvo Malta** | No |
+| Demostrar que el sistema funciona en la ciudad nueva | **No se ha hecho nunca, en ninguna ciudad salvo Malta** (la prueba de humo del §9 construye el panorama, no lo valida) | No |
 
 La conclusión que esta sección defiende es que **replicar no es portar: es volver a hacer la fase 0**. El
 sistema no es una aplicación con un parámetro de ciudad; es un conjunto de decisiones calibradas sobre
@@ -249,7 +249,7 @@ Honestamente, por fases, con lo que cada una permite prometer:
 
 | Fase | Qué se obtiene | Qué hace falta | ¿Se puede prometer? |
 |---|---|---|---|
-| **A. Panorama urbano** (rejilla, lentes de OSM, densidad y mezcla de usos) | El mapa de celdas y el análisis de la ciudad | Solo OSM y tiempo de cómputo. **No necesita histórico de tráfico** | **Sí** |
+| **A. Panorama urbano** (rejilla, lentes de OSM, densidad y mezcla de usos) | El mapa de celdas y el análisis de la ciudad | Solo OSM y tiempo de cómputo. **No necesita histórico de tráfico** | **Sí, con las salvedades del §9**: en una ciudad costera continental el paso de la costa no se puede usar |
 | **B. Demografía por zona** | Población y referencias por zona | Data Commons con los nombres de la ciudad nueva | Sí, si la ciudad está cubierta |
 | **C. Recomendador con 5 de 6 criterios** | Puntaje sin accesibilidad | Lo anterior, más recalibrar la corrección de cobertura | Con reservas: el criterio que falta es uno de los seis |
 | **D. Recomendador completo** | Los 6 criterios | **Meses de histórico de tráfico** | No a corto plazo |
@@ -262,17 +262,17 @@ Honestamente, por fases, con lo que cada una permite prometer:
 > una probabilidad de cierre» (`docs/DISENO_ML_RECOMENDACION.md`, sección 3.M), y el resultado no fue utilizable.
 > En otra ciudad ese camino exigiría además un histórico de OSM propio.
 
-Si se quisiera una demostración de escalabilidad para la memoria, la fase A es la que la da: elegir una
-ciudad con buena cobertura de OSM, generar la rejilla y las lentes, y enseñar que el panorama se
-construye. Es una prueba real y barata. **Lo que no se debe prometer es el recomendador completo**: sin
-histórico de tráfico no hay accesibilidad, y sin accesibilidad falta uno de los seis criterios.
+La demostración de escalabilidad de la fase A se hizo con Santander (§9): el panorama se construye, y la
+prueba destapó dos fallos que impiden darlo por bueno sin revisarlo. **Lo que no se debe prometer es el
+recomendador completo**: sin histórico de tráfico no hay accesibilidad, y sin accesibilidad falta uno de
+los seis criterios.
 
 ---
 
 ## 7. La afirmación más importante de esta sección
 
-**El sistema no se ha validado nunca fuera de Malta.** Se buscó cualquier rastro de otra ciudad o país en
-`src/`, `streamlit_app/`, `tools/`, `tests/` y `docs/`: no hay ninguno.
+**El sistema no se ha validado nunca fuera de Malta.** La única ejecución fuera de Malta es la prueba de
+humo del §9, que comprueba que una parte de la cadena corre, no que sus resultados sean buenos.
 
 Y conviene añadir el matiz que el código mismo aporta: la capa demográfica **declara** estar diseñada para
 moverse sin cambiar código (encabezado de `src/demographics_client.py`), pero bajo su propio epígrafe «estado de
@@ -294,7 +294,8 @@ más que insinuar una portabilidad que nadie ha comprobado.
 - **No afirma que el 0,611 sea incorrecto.** Afirma que es una observación local, con sesgo declarado, no
   reproducible hoy desde el repositorio, y que por tanto no puede viajar a otra ciudad.
 - **No comprueba que `NIVEL_LOCALIDAD = 8` sea el nivel de los consejos locales malteses en
-  OpenStreetMap.** Eso lo sostiene únicamente el comentario del código; no se verificó contra OSM.
+  OpenStreetMap.** Eso lo sostiene el comentario del código. La prueba del §9 comprobó el nivel 8 **para
+  España** (es el del municipio), y eso no dice nada nuevo sobre Malta.
 - **No ha medido** el esfuerzo del refactor de configuración. Los 27 módulos y 20 archivos de prueba midieron,
   antes de hacerlo, el **acoplamiento por importación**: no el trabajo, ni lo que queda atado hoy.
 - **No comprueba qué límites impone Overpass.** Solo que el repositorio no documenta que la pausa de 12 s
@@ -303,5 +304,236 @@ más que insinuar una portabilidad que nadie ha comprobado.
   propiedad de esas API, no del código de este proyecto.
 - «Una ciudad nueva heredaría el mismo problema operativo» (§4.1) es una **inferencia**, no una medición:
   los huecos de Malta se explican por cómo se operó este equipo concreto.
-- **La ausencia de validación externa no se puede demostrar**, solo no refutar. Se buscó rastro de otras
-  ciudades y países en código, pruebas, documentación y configuración, y no apareció ninguno.
+- **La ausencia de validación externa no se puede demostrar**, solo no refutar. Antes de la prueba del §9 se
+  buscó rastro de otras ciudades y países en código, pruebas, documentación y configuración, y no apareció
+  ninguno.
+
+---
+
+## 9. Prueba de humo: Santander (26 de diciembre de 2026)
+
+Se corrió la parte de la cadena que no necesita histórico de tráfico (POIs, contexto de OSM, panorama,
+calles y costa) apuntando el proyecto a Santander (España), con los datos de salida en un directorio temporal
+fuera del repositorio. La excepción fueron el latido y el registro del recolector de POIs, que fueron a `logs/`
+(§9.2). **Demuestra que esa parte corre; no valida ningún resultado.** Todo el dato es de
+© colaboradores de OpenStreetMap (ODbL), salvo la población de §9.3, y las cifras son las de ese día: el mapa
+cambia.
+
+**En una frase: el panorama se construye en menos de dos minutos, pero el paso de la costa lo reducía a 9
+celdas de 1283 sin dar ningún error (ya corregido, §9.4), y un punto de localidad mal elegido basta para vaciar
+el centro de la ciudad sin ningún aviso (sin corregir).**
+
+### 9.1 Cómo se elige la ciudad: no se puede sin editar Python
+
+No hay variable de entorno, opción de línea de órdenes ni importación alternativa: **para apuntar el
+proyecto a otro sitio hay que editar `src/city_config.py`**, un módulo versionado. Este bloque, pegado al
+final del archivo, redefine las claves y es el que se ejecutó. Se deshace con
+`git checkout -- src/city_config.py`.
+
+```python
+LOCALIDADES = {
+    "Santander": (43.4619, -3.8100),
+    "El Sardinero": (43.4745, -3.7820),
+    "Santa Cruz de Bezana": (43.4429, -3.9049),
+    "Camargo": (43.4301, -3.8616),
+    "El Astillero": (43.4002, -3.8186),
+}
+_RUTAS_HUB = [("Santander", "El Sardinero"), ("Santander", "Santa Cruz de Bezana"),
+              ("Santander", "Camargo"), ("Santander", "El Astillero")]
+_RUTAS_EXTRA = [("Camargo", "El Astillero"), ("El Sardinero", "Santa Cruz de Bezana")]
+RUTAS = _RUTAS_HUB + _RUTAS_EXTRA
+SOUTH, NORTH = 43.386, 43.489
+WEST, EAST = -3.919, -3.767
+NIVEL_LOCALIDAD = 8
+IDIOMA_NOMBRES_OSM = "es"
+PAIS_DATA_COMMONS = "country/ESP"
+BBOX_COSTA = (43.35, -3.95, 43.50, -3.75)
+CANARIO_BBOX = (43.458, -3.810, 43.468, -3.795)
+CANARIO_MIN_ELEMENTOS = 20
+```
+
+**El punto de El Sardinero es el único de los cinco que no sale de un nodo de OSM**: es una decisión, tomada para
+que la caja de POIs alcanzara el frente marítimo. Los otros cuatro son los de sus nodos `place=city` (Santander)
+y `place=town` (Santa Cruz de Bezana, Camargo y El Astillero), con diferencias de pocos metros.
+
+La rejilla resultante tiene **46 filas × 50 columnas = 2300 celdas** de 250 m, es decir, **11,50 × 12,50 km**
+(Malta: 2295 celdas). Como filas y columnas se redondean hacia arriba, el borde real de la rejilla pasa del
+configurado: al norte llega a 43,489306 y al este a -3,764359. Por eso **no queda entera dentro de la caja que
+pide el recolector de POIs: se pasa unos 213 m al este**.
+
+**Tampoco cubre todo el municipio de Santander.** Comparando su límite y la línea de costa de OSM con el borde
+real de la rejilla, quedan fuera tierra al norte (hasta unos 615 m, entre las longitudes -3,827 y -3,785) y la
+punta oriental (unos 80 m). Camargo y Santa Cruz de Bezana también sobresalen en parte.
+
+### 9.2 Comandos
+
+En PowerShell, desde la raíz del proyecto. **Las opciones de destino van siempre explícitas**: sus valores por
+defecto son los datos reales de Malta.
+
+```powershell
+$s = "$env:TEMP\santander_smoke2"
+python -m src.poi_extraction --db "$s\santander.db" --csv "$s\route_weather_data.csv"
+python tools/download_osm_context.py --out "$s\osm_context" --dry-run   # comprobar que la caja es la de Santander
+python tools/download_osm_context.py --out "$s\osm_context"
+python tools/build_panorama.py --db "$s\santander.db" --contexto "$s\osm_context" --out-dir "$s\ml" --sin-brecha
+python tools/build_cell_places.py --data-dir "$s\ml"
+python tools/build_coastline.py --data-dir "$s\ml"
+```
+
+`--db` y `--csv` de `src.poi_extraction` se añadieron para esta prueba: sin ellas el recolector solo sabía
+escribir en `data/mobility.db`. Con `--db` distinto del de por defecto **no se escribe el latido**
+(`logs/poi_heartbeat`), que comparte con el contenedor recolector; esa protección se añadió después de la
+prueba, en la que el latido se restauró a mano. El registro (`logs/poi_collector.log`) **sigue yendo a
+`logs/`**.
+
+En los dos últimos pasos las respuestas se descargaron antes, con las consultas y la función de petición de
+las propias herramientas, para poder examinarlas, y las herramientas se ejecutaron sobre esos archivos
+(`--crudo` y `--crudo-calles`).
+
+### 9.3 Qué funcionó
+
+| Paso | Duración | Peticiones | Resultado |
+|---|---|---|---|
+| POIs | 2,6 s | 1 | **4458 POIs**: business 2499, food_drink 909, belleza 299, school 160, hospital 153, sport 144, alojamiento 122, taller 85, leisure 80, mall 7 |
+| Contexto de OSM | 77 s (72 de pausas) | 7 | Sin trozos fallidos. Elementos: edificios 24 423, transporte 1321, industria 183, alojamiento 126, suelo residencial 87 |
+| Panorama sin brecha | 2,9 s | 0 | **1283 celdas activas** de 2300, 12 830 filas (10 perfiles). El alojamiento del contexto se descarta porque ya viene en los POIs |
+| Calles y localidades | 15 s de descarga (12 de pausa) y 4 s de cálculo | 2 | 9 localidades, 1432 calles con nombre; 93 celdas por cercanía, 18 sin localidad, 212 sin calle |
+| Costa | 1,4 s de descarga y 1,3 s de cálculo | 1 | En la prueba salió con código 0 **con un resultado inservible**; ahora se niega a escribir (§9.4) |
+
+- **El centro entra**: en el rectángulo del canario (el centro de Santander) hay **1041 POIs**, y los **265
+  elementos de restauración** que devuelve el canario están todos entre los POIs guardados.
+- **`NIVEL_LOCALIDAD = 8` sirve en España**: la consulta devolvió 9 municipios, los cuatro configurados
+  (Santander, Santa Cruz de Bezana, Camargo y El Astillero) y cinco vecinos (Marina de Cudeyo, Medio Cudeyo,
+  Piélagos, Villaescusa y Ribamontán al Mar).
+- **El canario de los espejos pasa** en la caja elegida, con 265 elementos frente a un mínimo de 20. Solo se
+  probó con la fecha actual, no con las fechas pasadas en que se usa de verdad.
+- **Data Commons tiene `country/ESP`**: una llamada a su API REST devolvió 4 fuentes de población, con
+  observaciones entre 1960 y 2026. No se probó a través del cliente del proyecto, porque `datacommons-client`
+  no estaba instalado en el equipo, ni la resolución de las localidades por nombre.
+
+### 9.4 Qué se rompió
+
+**La costa, en una ciudad costera continental, daba un resultado falso sin fallar.** Llegaron **67 tramos** de
+`natural=coastline`: **29 cerraron en anillo** (uno cada uno, islotes) y los **38 restantes forman un conjunto
+que no cierra**, la costa continental, cortada por la caja. La herramienta imprimió
+
+```
+AVISO: 1 conjuntos de tramos de costa sin cerrar: la clasificación puede fallar cerca de ellos.
+67 tramos -> 29 anillos | 2300 celdas | {'tierra': 3, 'cercana': 26, 'mar': 2271}
+sobre las 1283 celdas activas del panorama: {'mar': 1274, 'cercana': 8, 'tierra': 1}
+```
+
+y **salió con código 0**. El 98,7 % de la rejilla y el 99,3 % de las celdas activas quedaban como mar. El
+manifiesto era coherente (`places.verify_coast` no encontraba problemas), así que la aplicación lo aceptaba:
+con esos archivos, `panorama_section.load_data` dejaba **9 celdas de las 1283**. El aviso, además, se quedaba
+corto: la clasificación no fallaba «cerca» de los tramos abiertos, sino en toda la ciudad.
+
+Se esperaba otra cosa: que no cerrara ningún anillo y la herramienta saliera con «Overpass no devolvió ninguna
+costa cerrada». Eso decían los docstrings de `places.parse_coastline` y `tools/build_coastline.py`, y era falso
+en cuanto hay un anillo cerrado, como un islote, dentro de la caja.
+
+**Ya tiene cortafuegos.** `tools/build_coastline.py` se niega a escribir si queda algún conjunto de tramos sin
+cerrar, sale con código 1, explica qué hacer y avisa si en el directorio queda un artefacto anterior. Con
+`--permitir-costa-abierta` escribe de todos modos, para inspeccionarlo: el manifiesto graba
+`costa_abierta_forzada`, `places.verify_coast` lo rechaza y la aplicación no filtra con él y lo avisa en
+pantalla. Lo mismo con un manifiesto anterior que declare `tramos_sin_cerrar` mayor que cero. Pasándole la
+respuesta guardada de Santander, no escribe nada. Con Malta no cambia nada: en una ejecución a un directorio temporal salieron 93 tramos, 36 anillos, ninguno sin
+cerrar, y un `cell_coast.csv` idéntico byte a byte al versionado. Una ciudad de interior, que no tiene
+`coastline`, ya salía con código 1 sin escribir.
+
+El cortafuegos evita el daño, pero **no hace que el paso sirva en una costa continental**: agrandar
+`BBOX_COSTA` no lo arregla, porque una costa continental no se cierra en ninguna caja local. Allí no hay que
+generar `cell_coast.csv`. Se comprobó con `panorama_section.load_data` sobre una copia de la salida sin ese
+archivo: no falla y conserva las 1283 celdas (`places.read_coast` devuelve `None`; `places.verify_coast` informa
+de que falta el manifiesto). Con el `cell_coast.csv` de Malta en su lugar ocurre lo mismo: se declara rancio por
+ser de otra rejilla, no se usa y `avisos_de_rejilla` lo dice. Se probaron esas funciones, no la pantalla en el
+navegador.
+
+**El punto de cada localidad decide qué POIs existen, y nada lo comprueba.** El recolector **no usa la
+rejilla**: pide la envolvente de las localidades más 0,015° (`OverpassClient.fetch_pois`). En un primer
+intento, con cuatro localidades, se puso como punto de cada municipio el que devuelve `out center` de Overpass.
+**No es un centroide, sino el centro de la caja envolvente** del polígono, y es fácil tomar uno por otro: para
+Santander da (43,4646, -3,8261), mientras el centroide de área es (43,4639, -3,833). Ninguno es la ciudad. La
+caja de POIs terminaba unos 90 m antes de su centro (-3,8100), de donde **se deduce que el centro entero
+quedaba sin POIs**: es una deducción geométrica (el recolector solo pide dentro de su caja), no una medición
+conservada, porque la base de ese intento se borró. No saltó ningún error ni aviso: las celdas sin datos se ven
+igual que las celdas sin negocios. Con Camargo pasaba algo parecido, con unos 2 km entre ese punto y el núcleo.
+
+La corrección fueron **dos cambios**: mover los puntos al núcleo urbano y **añadir El Sardinero como quinta
+localidad**. Solo con mover los puntos de las cuatro primeras no bastaba: la caja habría acabado al este en
+-3,795, unos 2,5 km antes que la rejilla.
+
+**El mismo acoplamiento deja un hueco en los datos reales de Malta.** No es solo un riesgo de una réplica:
+afecta al proyecto tal como está. La rejilla de Malta (45 × 51) se pasa de su caja de POIs unos 779 m al sur,
+886 m al norte y 550 m al oeste. Medido sobre los artefactos versionados de `data/ml/`:
+
+- **433 de las 2295 celdas** tienen el centro fuera de la caja de POIs.
+- **235 de ellas tienen edificios**: 1519 de los 15 590 de la rejilla (**9,7 %**). De esas 235, **232 están
+  clasificadas `tierra`** y 3 `cercana`.
+- La que más tiene es `r14c00` (35,8726, 14,4414), `tierra`, con 60 edificios.
+- **Ninguna de las 235 tiene un solo POI del recolector.** Dentro de la caja, en cambio, les pasa a 642 de las
+  1184 celdas con edificios (54 %). «Fuera» se define por el **centro** de la celda, así que hay dos casos:
+  - En **221** la celda entera queda fuera de la caja. Ahí el cero es aritmética: no se pidió nada.
+  - En **14** la caja cubre parte de la celda (entre el 36 y el 46 % de su superficie). Esa parte **sí se pidió** y
+    no apareció ni un POI: es un dato observado. Sus 157 edificios pueden estar en la parte que no se pidió.
+- Contando además el contexto de OSM (transporte, alojamiento e industria), que **se pidió hasta los bordes
+  `NORTH` y `EAST`**, más allá de la caja de POIs, se quedan sin nada más que edificios 439 de 1184 dentro (**37 %**) y
+  167 de 235 fuera (**71 %**). **No prueba causalidad**, pero es la huella que cabría esperar si la causa fuera la
+  cobertura.
+
+**Y el hueco se oculta a sí mismo.** Una celda solo es activa si hay algún POI del recolector en ella o en sus
+ocho vecinas (`cell_counts.active_mask`; el contexto no cuenta). Por eso **199 de las 235 no aparecen en el
+panorama**, `r14c00` entre ellas: la falta de dato se presenta como ausencia de ciudad. Y no están vacías: en 56
+de esas 199 el contexto sí encuentra algo (92 elementos de transporte, 13 de industria y 6 alojamientos). Las
+otras 36 aparecen, activas por sus vecinas y con cero POIs del recolector propios; 24 de ellas no tienen
+tampoco contexto.
+
+No es que se haya comprobado que no hay negocios: en 221 de las 235 celdas **nunca se pidieron**, y en las otras 14
+se pidió solo una parte. Cuántos hay en lo que no se pidió no se sabe. No se ha corregido, porque exige volver a
+recolectar los POIs de Malta con otra caja.
+
+Por eso la contención estricta de la rejilla en la caja de POIs no se cumple ni en la ciudad de referencia; lo
+que hay que comprobar al replicar es que la caja cubra **toda la parte poblada** de la rejilla. **Nada en el
+proyecto lo detecta**: ningún test compara la caja de POIs con la rejilla (`tests/test_ml_grid.py` comprueba lo
+inverso, que la rejilla contenga los POIs conocidos).
+
+Del mismo tipo, aunque menor: el contexto de OSM (`bbox_franjas`, en `tools/download_osm_context.py`) se pide
+solo hasta `NORTH` y `EAST`, no hasta el borde real de la rejilla, así que la franja que se pasa tampoco se
+pide como contexto.
+
+### 9.5 Lo que hubo que investigar a mano
+
+`src/city_config.py` da criterios parciales: la caja de costa «debe contener el territorio ENTERO» (lo que no
+basta fuera de un archipiélago, §9.4), la del canario es una «zona pequeña y muy editada» con su mínimo atado, y
+la rejilla de Malta abarca los POIs conocidos con margen. Lo que hubo que resolver a mano es lo que falta:
+
+- Qué `admin_level` de OSM es el municipio en el país.
+- La caja de la rejilla cuando todavía no hay POIs conocidos, y contrastarla con los límites reales.
+- Cuáles son las localidades (§9.6) y el punto de cada una, en su núcleo urbano (§9.4). El de `out center` no
+  sirve.
+- Las cifras concretas de las cajas de costa y del canario, y su mínimo de elementos.
+
+### 9.6 Qué queda sin cubrir
+
+- **`LOCALIDADES` no se deriva de OSM con una regla: es configuración elegida.** Lo que falta no son nodos,
+  sino un criterio. Dentro de la rejilla hay **329 nodos `place=`**: `locality` 152, `neighbourhood` 71,
+  `city_block` 35, `hamlet` 34, `village` 16, `quarter` 14, `town` 3, y uno de `city`, `suburb`, `island` y
+  `square`. `place=locality` incluye allí accidentes del terreno (Punta Rabiosa, Peña del Uro, Fondeadero de la
+  Osa, Cabo Menor) junto a parajes, fincas y urbanizaciones. **Ninguna regla mecánica probada aquí separa los
+  núcleos del resto**: elegir las localidades es un juicio.
+  - El punto de El Sardinero **se puso a mano** (43,4745, -3,7820) y **no coincide** con su nodo
+    `place=neighbourhood` (43,4731, -3,7879), a unos 500 m. Con las coordenadas del nodo, la caja de POIs se
+    habría quedado más corta: al este en -3,773 y al norte en 43,488.
+  - Hay además un nodo `place=neighbourhood` llamado «Centro» (43,4617, -3,8092), junto al punto usado para
+    Santander.
+- **Accesibilidad y recomendador**: sin histórico de tráfico no hay uno de los seis criterios, y no se recogió
+  ninguna medición de ruta.
+- **Población por zona**: `src/demographics_extraction.py` sigue sin opción para escribir fuera de
+  `data/mobility.db`, igual que `src/poi_extraction_foursquare.py`, y no se ejecutaron.
+- **Las pantallas**: no se abrieron sobre los datos de prueba. Solo se ejecutó la carga del panorama con su
+  filtro de costa. Leen `data/ml/` y `data/mobility.db` por rutas que cuelgan de la raíz del proyecto, así que
+  una copia o un worktree con los datos de prueba en su `data/` debería servir sin tocar los reales; no se probó.
+- **El texto libre**: el catálogo de sectores y las frases del clasificador están en español, pero se
+  escribieron para Malta. No se probaron con usos ni nombres de Santander.
+- **Las mediciones locales** (§5) siguen siendo las de Malta.
+- **La brecha de oferta**: se corrió con `--sin-brecha`.

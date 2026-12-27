@@ -1,6 +1,7 @@
 """Tests de la aplicación del filtro de costa (PR #99): las celdas `mar` salen del panorama, las `cercana` se conservan y se
 dicen, y sin el archivo de costa la pantalla se comporta como antes. La clasificación en sí está en test_ml_coast.py."""
 
+import json
 import shutil
 import sys
 from pathlib import Path
@@ -14,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from src.ml import business_profiles as bp  # noqa: E402
-from src.ml import panorama  # noqa: E402
+from src.ml import grid, panorama  # noqa: E402
 from src.ml import panorama_view as pv  # noqa: E402
 from src.ml import places
 from streamlit_app.dashboards import panorama_section as ps  # noqa: E402
@@ -55,6 +56,95 @@ def costa_alterada(tmp_path):
     csv = destino / "cell_coast.csv"
     csv.write_text(csv.read_text(encoding="utf-8").replace("mar", "tierra"), encoding="utf-8", newline="\n")
     return destino
+
+
+def test_una_costa_forzada_no_filtra_y_la_pantalla_lo_avisa(tmp_path):
+    """Regresión de code-review: con un artefacto escrito con `--permitir-costa-abierta` el pie presentaba el recorte como
+    un resultado normal. Ahora no se filtra, se avisa de por qué y el pie dice que no se filtró."""
+    destino = tmp_path / "ml"
+    shutil.copytree(DATA_ML, destino)
+    ruta = destino / "cell_coast_manifest.json"
+    manifiesto = json.loads(ruta.read_text(encoding="utf-8"))
+    manifiesto.update({"costa_abierta_forzada": True, "tramos_sin_cerrar": 1})
+    ruta.write_text(json.dumps(manifiesto), encoding="utf-8")
+
+    at = AppTest.from_string(APP_SECCION.format(raiz=str(ROOT), datos=str(destino)), default_timeout=60).run()
+
+    assert not at.exception
+    (aviso,) = [w.value for w in at.warning]
+    # Lo que pidió la revisión en el navegador: dos párrafos, la consecuencia delante y la acción en el segundo, para que
+    # quien lea solo el principio se entere de que el puntaje cambia.
+    consecuencia, accion = aviso.split("\n\n")
+    assert consecuencia.startswith("**El mar no se está filtrando:**")
+    for pieza in (
+        "su línea de costa no cierra",
+        "marcaría tierra firme como mar",
+        "Se muestran todas las celdas, también las del mar",
+        "cambia el puntaje de arriba",
+    ):
+        assert pieza in consecuencia, pieza
+    for pieza in (
+        "Si la costa de la ciudad cierra (isla o archipiélago), regenéralo con `tools/build_coastline.py`",
+        "no cierra en ninguna caja local",
+        "borra `data/ml/cell_coast.csv` y su manifiesto",
+    ):
+        assert pieza in accion, pieza
+    (pie,) = [c.value for c in at.caption if c.value.startswith("Filtro de costa no aplicado")]
+    assert "la línea de costa con que se generó no cierra" in pie and "1.139" in pie
+
+
+def _borrar(nombre):
+    return lambda d: (d / nombre).unlink()
+
+
+def _otra_rejilla(directorio):
+    ruta = directorio / "cell_coast_manifest.json"
+    manifiesto = json.loads(ruta.read_text(encoding="utf-8"))
+    manifiesto[grid.CLAVE_REJILLA] = "otra"
+    ruta.write_text(json.dumps(manifiesto), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "estropear, causa",
+    [
+        (_borrar("cell_coast.csv"), "no hay data/ml/cell_coast.csv"),
+        (_borrar("cell_coast_manifest.json"), "falta data/ml/cell_coast_manifest.json"),
+        (_otra_rejilla, "se generó con otra rejilla"),
+        (lambda d: (d / "cell_coast.csv").write_text("x", encoding="utf-8"), "no coincide con su manifiesto"),
+        (lambda d: (d / "cell_coast_manifest.json").write_text("{", encoding="utf-8"), "no se puede leer"),
+    ],
+    ids=["sin_csv", "sin_manifiesto", "otra_rejilla", "hash", "manifiesto_roto"],
+)
+def test_el_pie_dice_la_causa_concreta_de_que_no_se_filtre(tmp_path, estropear, causa):
+    """Regresión de la revisión en el navegador: el pie enumeraba todas las causas posibles, y cuando es la única señal
+    (sin el CSV no hay aviso) no se sabía cuál había tocado."""
+    destino = tmp_path / "ml"
+    shutil.copytree(DATA_ML, destino)
+    estropear(destino)
+    motivo = ps.motivo_sin_filtro_costa(destino)
+    assert causa in motivo
+    pie = ps.texto_filtro_costa(None, 1139, motivo)
+    assert pie.startswith("Filtro de costa no aplicado") and causa in pie
+
+
+@pytest.mark.parametrize(
+    "estropear",
+    [_borrar("cell_coast.csv"), lambda d: (d / "cell_coast.csv").write_text("x", encoding="utf-8")],
+    ids=["csv_ausente", "csv_alterado"],
+)
+def test_restaurar_el_csv_de_costa_vuelve_a_filtrar_sin_reiniciar(tmp_path, estropear):
+    """Regresión de la revisión: la caché se invalidaba solo con el manifiesto, así que un CSV ausente o alterado al
+    cargar dejaba la app sin filtrar aunque se restaurara, y el pie culpaba a un manifiesto que estaba bien."""
+    destino = tmp_path / "ml"
+    shutil.copytree(DATA_ML, destino)
+    csv = destino / "cell_coast.csv"
+    original = csv.read_bytes()
+    estropear(destino)
+    assert ps.load_coast(destino) is None
+
+    csv.write_bytes(original)
+
+    assert ps.load_coast(destino) is not None
 
 
 def n_activas(guardado, counts):

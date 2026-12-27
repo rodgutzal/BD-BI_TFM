@@ -67,9 +67,12 @@ def _write_heartbeat() -> None:
         logger.warning(f"No se pudo escribir el heartbeat de POIs (no crítico): {e}")
 
 
-def run_once(db: RouteDatabase, client: OverpassClient, margin_deg: float) -> int:
+def run_once(db: RouteDatabase, client: OverpassClient, margin_deg: float, latido: bool = True) -> int:
     """Ejecuta un ciclo de refresco: descarga POIs de Overpass y los
-    guarda (upsert) en la tabla `pois` de mobility.db."""
+    guarda (upsert) en la tabla `pois` de mobility.db.
+
+    `latido=False` es para cuando se escribe en otra base: `logs/poi_heartbeat` se comparte con el contenedor y
+    refrescarlo diría que la base real se acaba de actualizar."""
     logger.info(f"Fetching POIs from Overpass for {len(LOCATIONS)} locations...")
     try:
         pois = client.fetch_pois(LOCATIONS, margin_deg=margin_deg)
@@ -82,7 +85,8 @@ def run_once(db: RouteDatabase, client: OverpassClient, margin_deg: float) -> in
 
     count = db.save_pois(pois)
     logger.info(f"POI refresh complete: {count} POIs stored")
-    _write_heartbeat()
+    if latido:
+        _write_heartbeat()
     return count
 
 
@@ -110,22 +114,33 @@ Examples:
         help="Margin (degrees) added around the bounding box of all monitored locations "
         "when querying Overpass (default: 0.015, ~1.6km).",
     )
+    # Redirigibles para probar otra ciudad sin mezclar sus POIs con los de la base real. Los defectos son los de
+    # siempre: el contenedor del recolector lanza el módulo sin estas opciones.
+    parser.add_argument("--db", type=Path, default=DB_PATH, help=f"SQLite database to write to (default: {DB_PATH}).")
+    parser.add_argument(
+        "--csv",
+        type=Path,
+        default=CSV_PATH,
+        help=f"Routes CSV the database layer is opened with; POIs are not written to it (default: {CSV_PATH}).",
+    )
 
     args = parser.parse_args()
 
-    db = RouteDatabase(CSV_PATH, DB_PATH)
+    db = RouteDatabase(args.csv, args.db)
     client = OverpassClient()
+    # Resueltas antes de comparar: la base por defecto nombrada con ruta relativa sigue siendo la base por defecto.
+    latido = args.db.resolve() == DB_PATH.resolve()
 
     try:
         if args.interval_hours:
             logger.info(f"Starting continuous POI refresh every {args.interval_hours}h")
             while True:
-                run_once(db, client, args.margin_deg)
+                run_once(db, client, args.margin_deg, latido)
                 logger.info(f"Next POI refresh in {args.interval_hours} hours...")
                 time.sleep(args.interval_hours * 3600)
         else:
             logger.info("Starting single POI refresh cycle")
-            run_once(db, client, args.margin_deg)
+            run_once(db, client, args.margin_deg, latido)
     except KeyboardInterrupt:
         logger.info("Interrupted by user")
         sys.exit(0)

@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**75 archivos · 1709 funciones de test · 2079 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**75 archivos · 1722 funciones de test · 2097 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -25,7 +25,7 @@
 | [`tests/test_closure_labels.py`](#teststest_closure_labelspy) | 93 | 175+ |
 | [`tests/test_closure_validation.py`](#teststest_closure_validationpy) | 32 | 37+ |
 | [`tests/test_clustering_pca.py`](#teststest_clustering_pcapy) | 17 | 19 |
-| [`tests/test_coast_filter.py`](#teststest_coast_filterpy) | 12 | 13 |
+| [`tests/test_coast_filter.py`](#teststest_coast_filterpy) | 15 | 16+ |
 | [`tests/test_collector.py`](#teststest_collectorpy) | 38 | 38+ |
 | [`tests/test_config.py`](#teststest_configpy) | 4 | 4 |
 | [`tests/test_coste_zona.py`](#teststest_coste_zonapy) | 36 | 63+ |
@@ -51,7 +51,7 @@
 | [`tests/test_merge_legacy_data.py`](#teststest_merge_legacy_datapy) | 1 | 1 |
 | [`tests/test_migrations.py`](#teststest_migrationspy) | 18 | 18 |
 | [`tests/test_ml_arbol.py`](#teststest_ml_arbolpy) | 30 | 43+ |
-| [`tests/test_ml_coast.py`](#teststest_ml_coastpy) | 14 | 14 |
+| [`tests/test_ml_coast.py`](#teststest_ml_coastpy) | 21 | 25+ |
 | [`tests/test_ml_context.py`](#teststest_ml_contextpy) | 37 | 39+ |
 | [`tests/test_ml_grid.py`](#teststest_ml_gridpy) | 19 | 22 |
 | [`tests/test_ml_inputs_bundle.py`](#teststest_ml_inputs_bundlepy) | 36 | 36 |
@@ -66,7 +66,7 @@
 | [`tests/test_operations_dashboard.py`](#teststest_operations_dashboardpy) | 7 | 7+ |
 | [`tests/test_operations_status.py`](#teststest_operations_statuspy) | 11 | 16 |
 | [`tests/test_ors_null_fields.py`](#teststest_ors_null_fieldspy) | 2 | 2 |
-| [`tests/test_poi_extraction.py`](#teststest_poi_extractionpy) | 23 | 23 |
+| [`tests/test_poi_extraction.py`](#teststest_poi_extractionpy) | 26 | 27 |
 | [`tests/test_predictive_arbol_roc_auc.py`](#teststest_predictive_arbol_roc_aucpy) | 21 | 32+ |
 | [`tests/test_predictive_explicaciones.py`](#teststest_predictive_explicacionespy) | 22 | 22+ |
 | [`tests/test_predictive_modeling_dashboard.py`](#teststest_predictive_modeling_dashboardpy) | 13 | 13 |
@@ -548,6 +548,9 @@
 > Tests de la aplicación del filtro de costa (PR #99): las celdas `mar` salen del panorama, las `cercana` se conservan y se
 > dicen, y sin el archivo de costa la pantalla se comporta como antes. La clasificación en sí está en test_ml_coast.py.
 
+- `test_una_costa_forzada_no_filtra_y_la_pantalla_lo_avisa` — Regresión de code-review: con un artefacto escrito con `--permitir-costa-abierta` el pie presentaba el recorte como un resultado normal. Ahora no se filtra, se avisa de por qué y el pie dice que no se filtró.
+- `test_el_pie_dice_la_causa_concreta_de_que_no_se_filtre` — Regresión de la revisión en el navegador: el pie enumeraba todas las causas posibles, y cuando es la única señal (sin el CSV no hay aviso) no se sabía cuál había tocado.
+- `test_restaurar_el_csv_de_costa_vuelve_a_filtrar_sin_reiniciar` — Regresión de la revisión: la caché se invalidaba solo con el manifiesto, así que un CSV ausente o alterado al cargar dejaba la app sin filtrar aunque se restaurara, y el pie culpaba a un manifiesto que estaba bien.
 - `test_con_el_archivo_de_costa_quedan_1107_celdas_y_ninguna_es_mar` — Las 32 celdas `mar` se van de las dos tablas que alimentan al panorama (la guardada y los conteos), y no queda ninguna en el conjunto activo: es el efecto que prometió el PR #98 al medirlo.
 - `test_excluir_celdas_no_toca_los_conteos_de_sus_vecinas` — Las celdas excluidas solo dejan de ser filas del panorama; sus conteos siguen sumando a la vecindad de las de tierra. Si se pusieran a cero, la confianza y las lentes de la costa cambiarían sin que la costa lo justificara.
 - `test_sin_el_archivo_de_costa_no_se_filtra_nada` — La degradación elegante: data/ml/ puede no estar entero en una copia de trabajo. Sin cell_coast.csv ni manifiesto, load_coast da None y quedan las 1.139 celdas de antes, sin avisos de filtro en el manifiesto.
@@ -1291,7 +1294,7 @@
 > campos `nodes` y `bounds`, que no se usan).
 
 - `test_los_93_tramos_cierran_en_36_anillos` — Pedida el archipiélago entero, la costa cierra del todo: 93 tramos -> 36 anillos y ninguno sin cerrar. Importa porque con un anillo abierto el punto-en-polígono daría tierra o mar al azar cerca de él.
-- `test_recortada_al_bbox_de_la_rejilla_no_cierra_ningun_anillo` — Por qué la consulta pide el archipiélago y no la rejilla: la rejilla es más pequeña que Malta, y con los tramos recortados a ella ningún anillo cierra. Recorta los tramos del fixture a la rejilla y comprueba que se pierde la costa cerrada; así el test falla si alguien «optimiza» el bbox de la consulta.
+- `test_recortada_al_bbox_de_la_rejilla_la_costa_queda_sin_cerrar` — Por qué la consulta pide el archipiélago y no la rejilla: la rejilla es más pequeña que Malta, y con los tramos recortados a ella parte de la costa queda sin cerrar (las islas enteras sí cierran). Recorta los tramos del fixture a la rejilla y comprueba que se pierde costa cerrada; así el test falla si alguien «optimiza» el bbox de la consulta.
 - `test_la_consulta_pide_la_costa_del_archipielago` — La consulta es `natural=coastline` sobre el bbox del archipiélago, que contiene la rejilla entera.
 - `test_tres_valores_y_una_celda_conocida_de_cada_tipo` — La clasificación usa exactamente tres valores, y tres celdas conocidas caen donde deben: r26c26 (La Valeta, tierra), r00c44 (esquina sureste de la isla, el centro en el mar pero con tierra en un borde: cercana) y r44c50 (mar abierto al noreste).
 - `test_ninguna_celda_mar_tiene_costa_dentro_y_toda_cercana_tiene_tierra` — Propiedad, no repetición de la regla: (a) ningún segmento de costa corta una celda `mar` ni deja un vértice dentro de ella; (b) toda `cercana` tiene el centro fuera y algo de tierra dentro (una esquina en tierra o un segmento que la corta). Regresión de un hallazgo de revisión: con centro-y-esquinas solo, 9 celdas activas `mar` eran en realidad de costa, porque un promontorio entra sin cubrir ni el centro ni una esquina; el test que recalculaba la misma regla con los mismos ayudantes no lo habría cazado nunca. Se comprueba con un cálculo por orientaciones, distinto del del código.
@@ -1303,6 +1306,13 @@
 - `test_manifiesto_con_procedencia_y_atribucion` — El manifiesto lleva el sha256 del CSV, la fecha de la base de OSM de la respuesta, la atribución ODbL y los recuentos; `verify_coast` lo da por íntegro y detecta un CSV alterado.
 - `test_el_archivo_publicado_esta_integro_y_sobre_las_activas_da_1030_77_32` — data/ml/cell_coast.csv coincide con su manifiesto y, sobre las celdas activas del panorama, da 1.030 tierra, 77 cercanas y 32 mar: la decisión de diseño (las cercanas cuentan, solo se va el mar) medida sobre la rejilla activa.
 - `test_sin_costa_cerrada_no_escribe_nada` — Una respuesta sin tramos de costa no deja ningún archivo: mejor nada que una clasificación toda de mar.
+- `test_con_la_costa_abierta_no_escribe_nada_y_dice_que_hacer` — Con algún conjunto de tramos sin cerrar la herramienta sale con 1, no escribe y explica qué hacer. Regresión de la prueba en Santander: un islote bastaba para que escribiera un artefacto con casi toda la ciudad como `mar` y saliera con 0; sin islotes salía con 1 pero sin decir por qué.
+- `test_forzar_la_costa_abierta_escribe_y_deja_rastro_en_el_manifiesto` — Con `--permitir-costa-abierta` sí escribe, para poder inspeccionarlo, y el manifiesto graba que se forzó: es lo que lee `verify_coast` para que la aplicación no filtre con él.
+- `test_la_opcion_de_forzado_no_marca_una_costa_que_cierra` — Con la costa de Malta, que cierra entera, el manifiesto no lleva la marca aunque se pase la opción: marcar un artefacto bueno haría que la marca dejara de significar algo.
+- `test_forzar_no_sirve_si_no_hay_ningun_anillo` — Sin un solo anillo cerrado no hay nada que clasificar, ni forzando: saldría todo `mar`. Y tiene que decir por qué: regresión de code-review, con la opción puesta salía el mensaje genérico, y una costa continental sin islotes es el caso más corriente al replicar.
+- `test_una_costa_abierta_no_se_lee` ×4 — Regresión de code-review: la marca se escribía y nadie la leía, así que un artefacto forzado filtraba la pantalla como uno bueno. Ahora `verify_coast` lo rechaza y `read_coast` no lo entrega; un manifiesto sin esas claves sigue valiendo. El CSV y su hash son buenos en todos los casos: lo que decide es lo que declara el manifiesto.
+- `test_al_negarse_avisa_de_que_el_artefacto_anterior_sigue_ahi` ×2 — Regresión de code-review: «no se escribe nada» se entiende como «no ha cambiado nada», y si en el directorio queda un artefacto forzado la negativa no se distingue de una que deja uno bueno. Se dice cuál de los dos es, y no se toca.
+- `test_sin_artefacto_anterior_la_negativa_no_habla_de_ninguno` — El aviso del artefacto previo solo sale si lo hay: si saliera siempre, dejaría de informar.
 - `test_dry_run_no_hace_red` — `--dry-run` imprime la consulta y no llama a la red (no construye el cliente de Overpass).
 
 ## `tests/test_ml_context.py`
@@ -1830,6 +1840,9 @@
 - `test_overpass_main_sin_intervalo_hace_un_ciclo_y_cierra_el_cliente` — `main` de Overpass sin intervalo hace un único ciclo con el margen indicado y cierra el cliente.
 - `test_overpass_main_con_intervalo_repite_y_ctrl_c_sale_con_0` — `main` de Overpass con intervalo repite los ciclos esperando el intervalo en horas, y Ctrl+C sale con código 0.
 - `test_overpass_main_un_error_fatal_sale_con_1_y_cierra_el_cliente` — Un error fatal en `main` de Overpass sale con código 1 y cierra el cliente.
+- `test_overpass_main_sin_db_ni_csv_usa_las_rutas_de_siempre` — Sin `--db` ni `--csv`, `main` abre `data/mobility.db` y `data/raw/route_weather_data.csv`. Importa porque el contenedor del recolector lo lanza sin esas opciones: cambiar el defecto lo dejaría escribiendo en otra base.
+- `test_overpass_main_con_db_y_csv_escribe_ahi_y_no_en_la_base_por_defecto` — Con `--db` y `--csv`, los POIs acaban en la base indicada y la de por defecto ni se crea. Importa porque sin esto probar otra ciudad mezclaba sus POIs con los de la base real. El defecto se desvía a `tmp_path` para que, si las opciones se ignorasen, el test falle sin tocar `data/`.
+- `test_overpass_main_solo_escribe_el_latido_si_la_base_es_la_de_por_defecto` ×2 — Con `--db` apuntando a otra base no se escribe `logs/poi_heartbeat`; con la de por defecto, aunque se nombre con ruta relativa, sí. Regresión de la revisión: el latido se comparte con el contenedor del recolector, y una ejecución de prueba lo refrescaba como si la base real se acabara de actualizar.
 - `test_contador_nuevo_empieza_en_las_llamadas_dadas_y_guarda_el_mes` — El contador mensual nuevo empieza con las llamadas dadas y guarda el mes en curso.
 - `test_contador_acumula_dentro_del_mismo_mes` — El contador mensual acumula las llamadas dentro del mismo mes.
 - `test_contador_se_reinicia_al_cambiar_de_mes` — El contador mensual se reinicia al cambiar de mes.
