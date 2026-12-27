@@ -10,7 +10,6 @@ entrena nada ni se importa scikit-learn. Al ajustar el perfil, las lentes se rec
 """
 
 import hashlib
-import html
 import re
 import sys
 from pathlib import Path
@@ -378,6 +377,14 @@ def trazas_celdas(
     return trazas
 
 
+def escapar_plotly(texto) -> str:
+    """Escapa solo `<` y `>` de un nombre que va a un texto de Plotly. Los nombres vienen de OpenStreetMap y Plotly
+    interpreta etiquetas, así que no pueden abrir ninguna; `html.escape` además convertía las comillas, y «Saint
+    Julian's» se veía como «Saint Julian&#x27;s» en el rótulo del mapa, que no descodifica entidades (por lo mismo, un
+    `<` en ese rótulo se lee «&lt;»; en los emergentes, que sí las descodifican, se lee «<»)."""
+    return str(texto).replace("<", "&lt;").replace(">", "&gt;")
+
+
 def build_map(vista, capa: str, seleccionada: Optional[str], acercar: bool = False, por_percentil: bool = False):
     """Mapa de la capa elegida, con cada celda dibujada como el cuadrado de 250 m que es. Si hay celda elegida se dibuja
     además su contorno; con `acercar`, el mapa se centra en ella y se acerca hasta que se ven las calles (que es lo que
@@ -386,7 +393,7 @@ def build_map(vista, capa: str, seleccionada: Optional[str], acercar: bool = Fal
     colores, titulo_barra = pv.layer_color(vista, capa, por_percentil)
     con, sin = vista[valores.notna()], vista[valores.isna()]
     textos = [
-        f"{i} · {html.escape(pv.place_label(r))}<br>{titulo}: {v:.2f}<br>Confianza: {r['confianza_nivel']}"
+        f"{i} · {escapar_plotly(pv.place_label(r))}<br>{titulo}: {v:.2f}<br>Confianza: {r['confianza_nivel']}"
         f"{pv.coast_hover(r)}"
         for i, (_, r), v in zip(con.index, con.iterrows(), valores[con.index])
     ]
@@ -420,7 +427,7 @@ def build_map(vista, capa: str, seleccionada: Optional[str], acercar: bool = Fal
                 name="celda elegida",
                 marker=dict(size=16, color="#1f77b4"),
                 hoverinfo="skip",
-                text=[html.escape(f"{elegida} · {pv.place_label(f)}")],
+                text=[escapar_plotly(f"{elegida} · {pv.place_label(f)}")],
                 textposition="top right",
                 textfont=dict(size=14, color="#0b3d6b"),
             )
@@ -513,8 +520,25 @@ COLUMNAS_TABLA = {
 
 
 def firma_tabla(tabla) -> str:
-    """Huella corta de las celdas (y su orden) de la tabla, para la clave de su selección."""
+    """Huella corta de las celdas (y su orden) de la tabla, para la clave de un widget que dependa de ellas."""
     return hashlib.md5("|".join(map(str, tabla.index)).encode("utf-8")).hexdigest()[:10]
+
+
+def aviso_sin_estrella(motivo: str) -> str:
+    """Aviso de que la ★ no se usa en esta categoría (`motivo`, ver `pv.motivo_estrella_no_discrimina`). La consecuencia
+    va delante, como en `AVISO_COSTA_ABIERTA`."""
+    return f"**En esta categoría la ★ no señala nada, así que no se marca ninguna celda:** {motivo}."
+
+
+def texto_sin_brecha(guardado, categoria: str) -> str:
+    """Frase del pie cuando `categoria` no trae brecha, o vacía si la trae. Se decide por categoría, como la capa: con
+    brecha solo en algunas, mirar la tabla entera dejaba a las demás sin capa y sin explicación. La causa (condiciones de
+    datos de terceros) solo se afirma cuando la tabla entera va sin ella."""
+    if guardado.loc[guardado["perfil"] == categoria, "brecha_relativa"].notna().any():
+        return ""
+    if guardado["brecha_relativa"].isna().all():
+        return " Esta tabla va sin la brecha de oferta (condiciones de datos de terceros, y no estaba validada)."
+    return " Esta categoría va sin la brecha de oferta."
 
 
 def render_candidate_cells(vista, perfil, categoria: str, zona: Optional[str], destino=None) -> List[str]:
@@ -541,10 +565,18 @@ def render_candidate_cells(vista, perfil, categoria: str, zona: Optional[str], d
         mostradas = candidatas if todas else candidatas.head(pv.MAX_FILAS_TABLA)
         tabla = pv.candidates_table(mostradas)
         n_estrella = int(candidatas["oportunidad"].sum())
+        motivo = pv.motivo_estrella_no_discrimina(vista)
+        if motivo:
+            st.warning(aviso_sin_estrella(motivo))
+            orden = "Las celdas van ordenadas por mercado, de mayor a menor. "
+        else:
+            orden = (
+                f"★ = mercado alto y competencia baja: **{n_estrella}** en {ambito}. "
+                "El resto va ordenado por mercado, de mayor a menor. "
+            )
         st.caption(
             f"Radio de la zona: {pv.RADIO_ZONA_M:.0f} m desde su centro (el mismo con el que se cuenta su competencia); "
-            f"solo celdas con confianza media o alta. ★ = mercado alto y competencia baja: **{n_estrella}** en {ambito}. "
-            "El resto va ordenado por mercado, de mayor a menor. **No es un puntaje**: pulsa el título de una columna para "
+            f"solo celdas con confianza media o alta. {orden}**No es un puntaje**: pulsa el título de una columna para "
             "ordenar por otra lente."
         )
         # La clave lleva las celdas (y su orden) que muestra la tabla: la selección es por POSICIÓN de fila, así que si la
@@ -690,15 +722,24 @@ def render_panorama_section(
             + ("No cambia con tu perfil: usa las categorías estándar." if perfil.personalizado else "")
         )
 
-    oportunidad = pv.opportunity_mask(vista)
+    motivo_estrella = pv.motivo_estrella_no_discrimina(vista)
+    oportunidad = pv.star_mask(vista)
     candidatas = vista[oportunidad].sort_values("mercado_total", ascending=False)
+    # Deuda conocida: el resto va en orden de rejilla, así que sin ★ la celda elegida por defecto es la primera de la
+    # rejilla (en Mqabba, casi vacía). Ordenarlo por mercado cambiaría el valor por defecto de todas las categorías y
+    # pide su propia medición.
     opciones_celdas = list(candidatas.index) + [i for i in vista.index if i not in set(candidatas.index)]
     etiquetas = {i: pv.cell_label(i, vista.loc[i]) for i in opciones_celdas}
+    # La clave lleva la firma de las celdas ★: Streamlit no repinta el valor elegido si solo cambia `format_func`, y al
+    # ajustar el perfil el desplegable cerrado seguía mostrando una ★ que ya no existía (visto en pantalla junto al aviso
+    # de que no se marca ninguna). Cuando cambian las ★ cambian también el orden de las opciones, así que empezar de nuevo
+    # por la primera no quita nada.
     elegida = st.selectbox(
-        "Celda para ver su ficha (primero, las de mercado alto y competencia baja)",
+        # Según haya ★ y no según haya aviso: en `food_drink` no salta el aviso y tampoco hay ninguna que vaya primero.
+        "Celda para ver su ficha" + ("" if candidatas.empty else " (primero, las de mercado alto y competencia baja)"),
         opciones_celdas,
         format_func=lambda i: ("★ " if i in candidatas.index else "") + etiquetas[i],
-        key=f"pano_celda_{categoria}",
+        key=f"pano_celda_{categoria}_{firma_tabla(candidatas)}",
     )
 
     acercar = st.toggle(
@@ -717,21 +758,24 @@ def render_panorama_section(
     filtro = manifiesto.get("filtro_costa")
     st.caption(texto_filtro_costa(filtro, len(vista), "" if filtro else motivo_sin_filtro_costa(ruta)))
 
-    st.caption(
-        f"★ = mercado en el 25 % superior y competencia directa en el 25 % inferior, con confianza no baja: **{len(candidatas)} de "
-        f"{miles(len(vista))} celdas** ({porcentaje(len(candidatas), len(vista))}). Es un filtro, no un puntaje; si las lentes fueran independientes "
-        "serían ~6 %, pero como se parecen, pocas celdas cumplen ambas cosas."
-    )
+    if motivo_estrella:
+        st.caption(f"Sin ★ en esta categoría: {motivo_estrella}.")
+    else:
+        marcadas_filtro, de_mercado_alto = pv.star_counts(vista)
+        st.caption(
+            "★ = mercado en el 25 % superior y competencia directa baja (ningún competidor, o en el 25 % inferior), con "
+            f"confianza no baja: **{len(candidatas)} de {miles(len(vista))} celdas** "
+            f"({porcentaje(len(candidatas), len(vista))}). Es un filtro, no un puntaje: la competencia deja pasar "
+            f"{miles(marcadas_filtro)} de las {miles(de_mercado_alto)} celdas de mercado alto."
+        )
     render_cell_card(vista.loc[elegida], perfil, bool(vista["brecha_relativa"].notna().any()), perfil.personalizado)
     st.caption(
         f"Datos: tabla precalculada el {manifiesto.get('procedencia', {}).get('ejecutado', 'fecha desconocida')} "
         f"(commit {manifiesto.get('procedencia', {}).get('commit', '?')}), {miles(len(vista))} celdas activas. Los residentes se "
         "aproximan con edificios no claramente no residenciales (en Malta, ~78 % de los edificios son `building=yes`): es un "
         "proxy de superficie construida, no población."
-        + (
-            " Después se retiró la brecha de oferta del panorama publicado (condiciones de datos de terceros); las lentes no cambian."
-            if manifiesto.get("derivado")
-            else ""
-        )
+        # Se mira la tabla y no la sección `derivado` del manifiesto: un panorama regenerado entero no la tiene, y
+        # aun así tiene que decir que va sin brecha.
+        + texto_sin_brecha(guardado, categoria)
     )
     return Panorama(vista=vista, perfil=perfil, marcadas=marcadas)

@@ -96,7 +96,9 @@ def test_siempre_indica_el_perfil_usado():
 
 
 def test_la_tabla_publicada_no_ofrece_brecha_en_ninguna_categoria():
-    """La brecha se retiró de `data/ml/` (docs/DATOS_Y_LICENCIAS.md): ni capa, ni aviso, ni intervalo en la ficha."""
+    """La brecha no va en `data/ml/` (docs/DATOS_Y_LICENCIAS.md): ni capa, ni aviso, ni intervalo en la ficha, y el pie
+    lo dice. Regresión de la regeneración del 27-dic-2026: el pie dependía de la sección `derivado` del manifiesto, que
+    un panorama regenerado entero no tiene, y la ausencia de la brecha dejaba de decirse."""
     for categoria in ("food_drink", "business", "hospital"):
         at = abrir(categoria)
         assert not any("Brecha" in o for o in at.radio[0].options), categoria
@@ -104,9 +106,7 @@ def test_la_tabla_publicada_no_ofrece_brecha_en_ninguna_categoria():
         assert not any(
             "modelo de brecha" in c for c in textos(at.caption)
         ), categoria  # ni se habla de un modelo que no hay
-        assert any(
-            "se retiró la brecha de oferta" in c for c in textos(at.caption)
-        ), categoria  # y se dice que se retiró
+        assert any("va sin la brecha de oferta" in c for c in textos(at.caption)), categoria  # y se dice que no va
         lentes = {
             "Competencia directa (conteo ponderado)",
             "Mercado (índice 0-1)",
@@ -114,6 +114,16 @@ def test_la_tabla_publicada_no_ofrece_brecha_en_ninguna_categoria():
             "Diversidad de proveedores (0-1)",
         }
         assert at.radio[0].options and set(at.radio[0].options) <= lentes, categoria  # solo lentes, nada más
+
+
+def test_una_categoria_sin_brecha_lo_dice_aunque_otras_de_la_tabla_la_traigan(datos_ml_con_brecha):
+    """Regresión del code-review: el pie miraba la columna de brecha de TODA la tabla. Con brecha solo en `food_drink` y
+    `business`, `hospital` se quedaba sin capa y sin la frase que lo explica."""
+    sin = abrir("hospital", datos_ml_con_brecha)
+    assert not any("Brecha" in o for o in sin.radio[0].options)
+    assert any("Esta categoría va sin la brecha de oferta" in c for c in textos(sin.caption))
+    con = abrir("food_drink", datos_ml_con_brecha)
+    assert not any("va sin la brecha de oferta" in c for c in textos(con.caption))
 
 
 def test_las_capas_son_las_tres_lentes_y_la_brecha_solo_donde_existe(datos_ml_con_brecha):
@@ -129,10 +139,73 @@ def test_las_capas_son_las_tres_lentes_y_la_brecha_solo_donde_existe(datos_ml_co
 
 
 def test_la_lista_de_celdas_empieza_por_las_de_mercado_alto_y_competencia_baja():
-    """La primera opción lleva la estrella del filtro de oportunidad, y la nota dice cuántas celdas son."""
-    at = abrir("food_drink")
+    """La primera opción lleva la estrella del filtro de oportunidad, y la nota dice cuántas celdas son. Se prueba con
+    `business` porque `food_drink` no tiene ninguna ★ desde la regeneración del 27-dic-2026: las que había salían de
+    celdas donde nunca se habían recolectado POIs."""
+    at = abrir("business")
     assert at.selectbox[0].options[0].startswith("★ ")
     assert any("celdas** (" in t and "Es un filtro, no un puntaje" in t for t in textos(at.caption))
+
+
+@pytest.mark.parametrize("categoria", ["mall", "taller"])
+def test_donde_la_estrella_no_discrimina_la_pantalla_lo_avisa_y_no_marca(categoria):
+    """En `mall` y `taller` el filtro dejaría pasar la mitad o más de las celdas de mercado alto. En vez de sembrar el
+    mapa de ★, se avisa con la consecuencia delante y la proporción de celdas sin competidor, y no se marca nada: ni
+    opciones, ni tabla por zona, ni un «0 %» que se lea como «no hay oportunidades»."""
+    at = abrir(categoria)
+    avisos = [w for w in textos(at.warning) if "la ★ no señala nada" in w]
+    assert len(avisos) == 1 and avisos[0].startswith("**En esta categoría la ★")
+    assert "el filtro dejaría pasar" in avisos[0] and "sin ningún competidor directo" in avisos[0]
+    assert not any(o.startswith("★") for o in at.selectbox[0].options)
+    assert "mercado alto" not in at.selectbox[0].label
+    assert not any("★ = " in c for c in textos(at.caption))
+    assert any(c.startswith("Sin ★ en esta categoría") for c in textos(at.caption))
+
+
+@pytest.mark.parametrize("categoria", ["leisure", "alojamiento"])
+def test_las_categorias_con_muchos_ceros_vuelven_a_tener_estrella(categoria):
+    """Regresión: con más de la mitad de las celdas sin competidor, el percentil del empate pasaba de 0,25 y la ★ no podía
+    marcar ninguna. Ahora marca, sin aviso."""
+    at = abrir(categoria)
+    assert at.selectbox[0].options[0].startswith("★ ")
+    assert not any("no señala nada" in w for w in textos(at.warning))
+    assert any("Es un filtro, no un puntaje" in c for c in textos(at.caption))
+
+
+def test_el_resumen_de_la_zona_no_repite_el_aviso_de_la_tabla():
+    """En `mall` la caja de aviso sobre la tabla y el resumen de la zona se ven a la vez: repetirlo debajo del resumen se
+    leía como un duplicado (visto en pantalla), así que el resumen no lo dice y la caja y el pie del mapa sí."""
+    categoria = "mall"
+    script = f"""
+import sys
+sys.path.insert(0, {str(ROOT)!r})
+import pandas as pd
+from src import location_scoring as ls
+from src.ml import business_profiles as bp
+from src.ml import panorama_view as pv
+from streamlit_app.dashboards import panorama_section as ps
+from streamlit_app.dashboards import recommendation_dashboard as rd
+guardado, counts, _ = ps.load_data(ps.DATA_ML)
+v = pv.compute_view(counts, bp.get_default_profile({categoria!r}), guardado, {categoria!r})
+pano = ps.Panorama(vista=v, perfil=bp.get_default_profile({categoria!r}), marcadas=[])
+out = pd.DataFrame({{"score": [0.5], "aporte_demanda": [0.5], "demanda": [1.0]}}, index=["Sliema"])
+rd.render_summary(out, [ls.POR_CLAVE["demanda"]], pano, "Sliema")
+"""
+    at = AppTest.from_string(script, default_timeout=120)
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert any("El **puntaje es de la zona**" in c for c in textos(at.caption))  # el resumen llegó a las celdas
+    assert not any("★ =" in c for c in textos(at.caption))  # ni una leyenda para un símbolo que no aparece
+    assert not any("no señala nada" in c for c in textos(at.caption) + textos(at.warning))
+
+
+@pytest.mark.parametrize("categoria, hay_estrella", [("business", True), ("food_drink", False), ("mall", False)])
+def test_el_desplegable_solo_promete_las_estrella_primero_si_hay_alguna(categoria, hay_estrella):
+    """Regresión del QA: `food_drink` no tiene aviso ni ninguna ★, y el desplegable seguía diciendo «primero, las de
+    mercado alto y competencia baja», un orden que no existía. El paréntesis depende de que haya ★, no del aviso."""
+    at = abrir(categoria)
+    assert any(o.startswith("★ ") for o in at.selectbox[0].options) is hay_estrella
+    assert ("primero, las de mercado alto" in at.selectbox[0].label) is hay_estrella
 
 
 def test_el_porcentaje_de_candidatas_no_se_redondea_a_cero():
@@ -591,7 +664,7 @@ def test_el_hover_del_mapa_escapa_el_html_de_la_localidad():
     vista["localidad"] = "<img src=x>&Co"
     fig = ps.build_map(vista, pv.available_layers(vista)[0], None)
     texto = next(t for t in fig.data if t.name not in ("sin datos",)).hovertext[0]
-    assert "<img" not in texto and "&lt;img src=x&gt;&amp;Co" in texto
+    assert "<img" not in texto and "&lt;img src=x&gt;&Co" in texto
 
 
 # ---- ver el área concreta: calle en el rótulo y mapa acercado ----------------------------------------------------
@@ -656,7 +729,7 @@ def test_el_rotulo_de_la_celda_elegida_tambien_escapa_el_html():
     sel = vista.index[0]
     fig = ps.build_map(vista, pv.available_layers(vista)[0], sel)
     rotulo = next(t for t in fig.data if t.name == "celda elegida" and t.mode == "markers+text").text[0]
-    assert "<b>" not in rotulo and "&lt;b&gt;Triq&lt;/b&gt;, A&amp;B" in rotulo
+    assert "<b>" not in rotulo and "&lt;b&gt;Triq&lt;/b&gt;, A&B" in rotulo
 
 
 def test_la_ficha_escapa_el_marcado_del_nombre_de_osm():
@@ -1445,3 +1518,93 @@ def test_sin_demografia_la_pantalla_sigue_dejando_el_aviso_en_el_log(tmp_path, c
     db = RouteDatabase(tmp_path / "t.csv", tmp_path / "t.db")
     rd._features_por_zona(db, "food_drink")
     assert "Ninguna zona tiene demografía cargada" in caplog.text
+
+
+# ---- nombres de OpenStreetMap dentro de Plotly -------------------------------------------------------------------
+def test_el_escape_para_plotly_solo_toca_los_angulos():
+    """Plotly interpreta etiquetas, así que `<` y `>` se escapan (los nombres vienen de OSM y cualquiera los edita), pero
+    las comillas no: `html.escape` convertía «Saint Julian's» en «Saint Julian&#x27;s» y así se veía en el rótulo."""
+    from streamlit_app.dashboards.panorama_section import escapar_plotly
+
+    assert escapar_plotly('Triq "A" & B, Saint Julian\'s') == 'Triq "A" & B, Saint Julian\'s'
+    assert escapar_plotly("<b>bar</b>") == "&lt;b&gt;bar&lt;/b&gt;"
+
+
+def test_los_dos_mapas_no_muestran_entidades_en_un_nombre_con_apostrofo_ni_dejan_pasar_etiquetas():
+    """Los cuatro sitios que pintan un nombre: emergente y rótulo del mapa del panorama, y los dos emergentes (con y sin
+    dato) del mapa de la zona."""
+    from src.ml import panorama_view as pv
+    from streamlit_app.dashboards import panorama_section as ps
+
+    vista, _, _ = _vista_y_mapa()
+    zona = "St Julian's"
+    ids = list(vista[pv.zone_cells(vista, zona) & vista["mercado_total"].notna()].index[:3])
+    vista = vista.copy()
+    vista.loc[ids, "calle"] = "Triq <b>"
+    vista.loc[ids, "localidad"] = "Saint Julian's"
+    vista.loc[ids[1], "mercado_total"] = float("nan")  # la rama «sin datos»
+    capa = "Mercado (índice 0-1)"
+    pano = ps.Panorama(vista=vista, perfil=bp.get_default_profile("food_drink"), marcadas=[])
+    figuras = (
+        ps.build_map(vista, capa, ids[0]),
+        rd.build_score_map(pd.DataFrame({"score": [0.5]}, index=[zona]), pano, zona, capa),
+    )
+    for fig in figuras:
+        escritos = [t for traza in fig.data for t in (*(traza.hovertext or []), *(getattr(traza, "text", None) or []))]
+        nuestros = [t for t in escritos if isinstance(t, str) and "Saint Julian" in t]
+        assert nuestros
+        assert all("Saint Julian's" in t and "&#x27;" not in t and "<b>" not in t for t in nuestros)
+
+
+@pytest.mark.parametrize("categoria, hay_estrella", [("leisure", True), ("mall", False), ("food_drink", False)])
+def test_el_resumen_solo_define_la_estrella_si_alguna_celda_sugerida_la_lleva(categoria, hay_estrella):
+    """Visto en pantalla: en `mall` el resumen decía «★ = mercado alto y competencia baja» sin ninguna ★ en las tres
+    celdas sugeridas. La leyenda va con el símbolo; el resto de la nota (de dónde sale cada cosa) se queda."""
+    script = f"""
+import sys
+sys.path.insert(0, {str(ROOT)!r})
+import pandas as pd
+from src import location_scoring as ls
+from src.ml import business_profiles as bp
+from src.ml import panorama_view as pv
+from streamlit_app.dashboards import panorama_section as ps
+from streamlit_app.dashboards import recommendation_dashboard as rd
+guardado, counts, _ = ps.load_data(ps.DATA_ML)
+v = pv.compute_view(counts, bp.get_default_profile({categoria!r}), guardado, {categoria!r})
+pano = ps.Panorama(vista=v, perfil=bp.get_default_profile({categoria!r}), marcadas=[])
+out = pd.DataFrame({{"score": [0.5], "aporte_demanda": [0.5], "demanda": [1.0]}}, index=["Sliema"])
+rd.render_summary(out, [ls.POR_CLAVE["demanda"]], pano, "Sliema")
+"""
+    at = AppTest.from_string(script, default_timeout=120)
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    nota = next(c for c in textos(at.caption) if "El **puntaje es de la zona**" in c)
+    assert ("★ = mercado alto y competencia baja" in nota) is hay_estrella
+    assert any("★ **" in m for m in textos(at.markdown)) is hay_estrella
+    assert "OpenStreetMap (ODbL)" in nota
+
+
+def test_al_cruzar_el_umbral_el_desplegable_de_celdas_es_otro_widget():
+    """Visto en pantalla: con el perfil de alojamiento, quitar «turistas» hace que la ★ deje de discriminar, pero el
+    desplegable CERRADO seguía mostrando «★ …» junto al aviso de que no se marca ninguna: Streamlit no repinta el valor
+    elegido si solo cambia `format_func`. La clave lleva la firma de las celdas ★, así que al cambiar estas se monta
+    otro widget. AppTest no reproduce el rótulo rancio del navegador; lo que fija es que la clave cambia."""
+    at = abrir("alojamiento")
+    antes = at.selectbox[0].key
+    assert at.selectbox[0].options[0].startswith("★ ")
+    segmentos = multiselect(at, "Le vendes a…")
+    segmentos.set_value([s for s in segmentos.value if s != "turistas"]).run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert any("no señala nada" in w for w in textos(at.warning))
+    assert at.selectbox[0].key != antes
+    assert not any(o.startswith("★") for o in at.selectbox[0].options)
+
+
+def test_elegir_otra_celda_no_cambia_la_clave_del_desplegable():
+    """La firma de la clave depende de las celdas ★, no de la elegida: si cambiara al elegir, la selección se
+    perdería en el mismo gesto."""
+    at = abrir("alojamiento")
+    clave, otra = at.selectbox[0].key, at.selectbox[0].options[3]
+    at.selectbox[0].select_index(3).run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert at.selectbox[0].key == clave and at.selectbox[0].index == 3 and at.selectbox[0].options[3] == otra

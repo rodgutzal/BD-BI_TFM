@@ -213,16 +213,16 @@ def test_manifiesto_con_procedencia_y_atribucion(tmp_path):
     assert places.verify_coast(tmp_path) != []
 
 
-def test_el_archivo_publicado_esta_integro_y_sobre_las_activas_da_1030_77_32():
-    """data/ml/cell_coast.csv coincide con su manifiesto y, sobre las celdas activas del panorama, da 1.030 tierra, 77
-    cercanas y 32 mar: la decisión de diseño (las cercanas cuentan, solo se va el mar) medida sobre la rejilla activa.
+def test_el_archivo_publicado_esta_integro_y_sobre_las_activas_da_1147_77_33():
+    """data/ml/cell_coast.csv coincide con su manifiesto y, sobre las celdas activas del panorama, da 1.147 tierra, 77
+    cercanas y 33 mar: la decisión de diseño (las cercanas cuentan, solo se va el mar) medida sobre la rejilla activa.
     """
     assert places.verify_coast(ROOT / "data" / "ml") == []
     costa = pd.read_csv(ROOT / "data" / "ml" / "cell_coast.csv").set_index("cell_id")["costa"]
     from src.ml import panorama
 
     activas = panorama.read_panorama(ROOT / "data" / "ml")["cell_id"].drop_duplicates()
-    assert costa.loc[activas].value_counts().to_dict() == {"tierra": 1030, "cercana": 77, "mar": 32}
+    assert costa.loc[activas].value_counts().to_dict() == {"tierra": 1147, "cercana": 77, "mar": 33}
 
 
 def test_sin_costa_cerrada_no_escribe_nada(tmp_path):

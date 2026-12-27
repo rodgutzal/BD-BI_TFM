@@ -234,6 +234,10 @@ lo que dice.
 
 ### 3.2 El orden de las recomendaciones cambia, y eso se declara
 
+**Medición del 24-dic-2026, no el estado actual.** Compara el antes y el después de aplicar la decisión con los datos
+de ese día. `data/ml/` se regeneró el 27-dic-2026 y las lentes forman parte del puntaje, así que los puestos y puntajes
+de abajo no tienen por qué coincidir con los que muestra hoy la pantalla; esta comparación no se ha repetido.
+
 > **La zona ganadora no cambia en ninguna de las 10 categorías**, y el puntaje se mueve como mucho **0,016**.
 
 Pero hay **cuatro intercambios en puestos medios**, con los pesos por defecto y las siete zonas:

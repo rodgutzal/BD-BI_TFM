@@ -127,10 +127,12 @@ def test_el_pais_de_data_commons_sale_de_la_configuracion():
 
 
 def test_la_rejilla_configurada_es_la_de_los_artefactos_versionados():
-    """Los artefactos de data/ml/ no traen la clave y se les atribuye la rejilla histórica: con la configuración de Malta
-    deben seguir valiendo. Si alguien mueve la rejilla, este test dice que hay que regenerarlos."""
+    """Los artefactos de data/ml/ son de la rejilla histórica, la graben (los escritos desde que existe la clave) o no
+    (a los anteriores se les atribuye): con la configuración de Malta deben seguir valiendo. Si alguien mueve la rejilla,
+    este test dice que hay que regenerarlos."""
     for nombre in MANIFIESTOS:
-        assert grid.CLAVE_REJILLA not in json.loads((DATA_ML / nombre).read_text(encoding="utf-8")), nombre
+        manifiesto = json.loads((DATA_ML / nombre).read_text(encoding="utf-8"))
+        assert manifiesto.get(grid.CLAVE_REJILLA, grid.REJILLA_SIN_CLAVE) == grid.REJILLA_SIN_CLAVE, nombre
     assert grid.huella_rejilla() == grid.REJILLA_SIN_CLAVE
     assert panorama.verify_outputs(DATA_ML) == []
     assert places.verify_places(DATA_ML) == []

@@ -73,7 +73,7 @@ CATEGORY_TAGS: Dict[str, List[str]] = {
     #   calcular su competencia por zona (`location_scoring.zone_competition` lee de ahí, no de los conteos).
     # - En `CONTEXTO` porque esa tupla decide dos cosas más: qué categorías NO definen una celda activa
     #   (`cell_counts.active_mask`) y cuáles no cuentan para `pois_vecindad` (la confianza del panorama).
-    #   Sacarla movería las 1.139 celdas activas y la confianza de TODOS los perfiles, o sea el panorama entero,
+    #   Sacarla movería las 1.257 celdas activas y la confianza de TODOS los perfiles, o sea el panorama entero,
     #   por añadir una categoría. No se toca.
     #
     # El riesgo que eso crea es contar el mismo hotel dos veces, porque el panorama suma POIs y contexto. Lo

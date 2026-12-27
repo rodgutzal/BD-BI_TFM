@@ -40,6 +40,11 @@ CAPAS = {
 CAPA_BRECHA = "Brecha de oferta — EXPLORATORIA, no validada"
 UMBRAL_MERCADO_ALTO = 0.75
 UMBRAL_COMPETENCIA_BAJA = 0.25
+# La ★ «no discrimina» si el filtro marcaría más de este tercio de las celdas que ya pasan mercado y confianza: la
+# condición de competencia tiene que descartar al menos dos tercios para que marcar diga algo. El denominador son esas
+# celdas y no todas, porque lo que se juzga es cuánto aporta la competencia sobre lo demás. Medido con los datos del
+# 27-dic-2026 (perfil por defecto): leisure 17 % y alojamiento 23 % quedan dentro; mall 49 % y taller 65 %, fuera.
+UMBRAL_NO_DISCRIMINA = 1 / 3
 TODA_LA_CATEGORIA = " (toda la categoría)"
 
 
@@ -158,8 +163,8 @@ def gap_table(guardado: pd.DataFrame, categoria: str) -> Tuple[Optional[pd.DataF
 # Oferta de local industrial: naves y edificios industriales cartografiados (categoría de contexto `edificio`).
 #
 # Es lo que quedó de la «logística» de la fase 2 cuando se midió lo que hay. Como CATEGORÍA de negocio no se sostiene:
-# en toda la rejilla hay 1 POI `logistics`, 1 `storage_rental`, 1 `wholesale`, 2 `trade` y 2 `truck`, siete en total, y
-# una lente de competencia sobre siete POIs no dice nada. Lo que sí hay en cantidad son EDIFICIOS: 464 industriales y
+# en toda la rejilla hay 1 POI `logistics`, 1 `storage_rental`, 1 `wholesale`, 3 `trade` y 2 `truck`, ocho en total, y
+# una lente de competencia sobre ocho POIs no dice nada. Lo que sí hay en cantidad son EDIFICIOS: 466 industriales y
 # 13 naves. Eso no es competencia ni mercado ni proveedores, así que NO es una cuarta lente: es un dato de la celda,
 # como `pois_vecindad`, y responde a otra pregunta —«¿hay nave por aquí?»— no a «¿cuánta competencia tengo?».
 #
@@ -191,15 +196,65 @@ def compute_view(counts: CellCounts, perfil: BusinessProfile, guardado: pd.DataF
     return attach_naves(build_panorama(counts, perfil, brecha, modelo, validada), counts)
 
 
+def _pasa_mercado_y_confianza(vista: pd.DataFrame) -> pd.Series:
+    """Las dos condiciones de la ★ que no son la competencia."""
+    return (vista["pct_mercado_total"] >= UMBRAL_MERCADO_ALTO) & (vista["confianza_nivel"] != "baja")
+
+
 def opportunity_mask(vista: pd.DataFrame) -> pd.Series:
-    """Celdas de mercado alto y competencia baja: percentil de mercado ≥ 0,75, percentil de competencia directa ≤ 0,25 y
-    confianza no baja. Es un FILTRO, no un puntaje: lo que se pide, a la vista. Como las lentes están muy correlacionadas
-    (miden sobre todo cuán urbana es la celda), pocas celdas lo cumplen."""
-    return (
-        (vista["pct_mercado_total"] >= UMBRAL_MERCADO_ALTO)
-        & (vista["pct_competencia_directa"] <= UMBRAL_COMPETENCIA_BAJA)
-        & (vista["confianza_nivel"] != "baja")
+    """Celdas de mercado alto y competencia baja: percentil de mercado ≥ 0,75, confianza no baja y, de competencia
+    directa, ningún competidor o percentil ≤ 0,25. Es un FILTRO, no un puntaje: lo que se pide, a la vista.
+
+    El «ningún competidor» va aparte porque el percentil de los empates es el rango medio: si más de la mitad de las
+    celdas está a cero, ese empate cae por encima de 0,25 y, solo con el percentil, ninguna celda de la categoría podía
+    llevar ★ (leisure, mall, taller y alojamiento). No se cambia `percentile_rank`, que también alimenta el umbral de
+    mercado. En las categorías con muchos ceros la condición de competencia se vuelve «sin competidores» y puede dejar
+    pasar demasiado: es la máscara CRUDA, lo que la pantalla marca es `star_mask`."""
+    competencia_baja = (vista["competencia_directa"] == 0) | (
+        vista["pct_competencia_directa"] <= UMBRAL_COMPETENCIA_BAJA
     )
+    return _pasa_mercado_y_confianza(vista) & competencia_baja
+
+
+def star_counts(vista: pd.DataFrame) -> Tuple[int, int]:
+    """(celdas que cumplen el filtro, celdas que pasan mercado y confianza): el numerador y el denominador con los que
+    se decide si la ★ discrimina. Sobre toda la vista, no sobre una zona: es una propiedad de la categoría."""
+    return int(opportunity_mask(vista).sum()), int(_pasa_mercado_y_confianza(vista).sum())
+
+
+def motivo_estrella_no_discrimina(vista: pd.DataFrame) -> str:
+    """Por qué la ★ no señala nada en esta vista, con sus cifras, o cadena vacía si sí discrimina. Sin ninguna celda de
+    mercado alto y confianza suficiente no hay nada que juzgar (ni ★ ni aviso).
+
+    Dice primero lo que de verdad dispara la regla (cuántas celdas dejaría pasar el filtro). El empate a cero solo se
+    nombra como causa si las celdas sin competidor bastan por sí solas para superar el límite: con un perfil reponderado
+    se puede pasar de él solo por el percentil, y culpar entonces a los ceros sería falso."""
+    marcadas, candidatas = star_counts(vista)
+    if not candidatas or marcadas / candidatas <= UMBRAL_NO_DISCRIMINA:
+        return ""
+    motivo = (
+        f"el filtro dejaría pasar {_miles(marcadas)} de las {_miles(candidatas)} celdas de mercado alto y confianza "
+        f"suficiente ({marcadas / candidatas:.1%}; el límite es {UMBRAL_NO_DISCRIMINA:.1%})"
+    )
+    sin = vista["competencia_directa"] == 0
+    sin_marcadas = int((opportunity_mask(vista) & sin).sum())
+    if sin_marcadas / candidatas > UMBRAL_NO_DISCRIMINA:
+        motivo += (
+            ". La causa son las celdas sin ningún competidor directo, que cuentan como competencia baja: son "
+            f"{_miles(int(sin.sum()))} de {_miles(len(vista))} ({sin.mean():.1%}) y, solo ellas, ya suman "
+            f"{_miles(sin_marcadas)} de esas {_miles(candidatas)}"
+        )
+    return motivo
+
+
+def _miles(n: int) -> str:
+    return f"{n:,}".replace(",", ".")
+
+
+def star_mask(vista: pd.DataFrame) -> pd.Series:
+    """Celdas que llevan ★ en pantalla y en el CSV: las de `opportunity_mask`, o ninguna si el filtro no discrimina."""
+    mascara = opportunity_mask(vista)
+    return mascara & False if motivo_estrella_no_discrimina(vista) else mascara
 
 
 def cell_label(cell_id: str, fila: pd.Series) -> str:
@@ -273,7 +328,7 @@ def candidate_cells(vista: pd.DataFrame, zona: Optional[str] = None) -> pd.DataF
     `oportunidad` (bool)."""
     dentro = zone_cells(vista, zona) if zona else pd.Series(True, index=vista.index)
     sub = vista[dentro & (vista["confianza_nivel"] != "baja")].copy()
-    sub["oportunidad"] = opportunity_mask(vista).reindex(sub.index)
+    sub["oportunidad"] = star_mask(vista).reindex(sub.index)
     return sub.sort_values(["oportunidad", "mercado_total"], ascending=[False, False], kind="stable")
 
 
@@ -298,15 +353,16 @@ def candidates_table(sub: pd.DataFrame) -> pd.DataFrame:
 
 def zone_summary(vista: pd.DataFrame) -> pd.DataFrame:
     """Las lentes resumidas por zona (celdas a `RADIO_ZONA_M` o menos): celdas activas, cuántas son ★, mediana de cada
-    lente y confianza media. Indexada por zona. Mediana, no suma: las zonas tienen distinto número de celdas."""
-    estrella = opportunity_mask(vista)
+    lente y confianza media. Indexada por zona. Mediana, no suma: las zonas tienen distinto número de celdas. Donde la ★
+    no discrimina la columna lleva «—»: un 0 se leería como «aquí no hay oportunidades»."""
+    estrella, sin_estrella = star_mask(vista), bool(motivo_estrella_no_discrimina(vista))
     filas = {}
     for zona in LOCATIONS:
         dentro = zone_cells(vista, zona)
         sub = vista[dentro]
         filas[zona] = {
             "Celdas activas": int(dentro.sum()),
-            "Celdas ★": int(estrella[dentro].sum()),
+            "Celdas ★": "—" if sin_estrella else int(estrella[dentro].sum()),
             "Competencia directa (mediana)": sub["competencia_directa"].median(),
             "Mercado (índice mediano)": sub["mercado_total"].median(),
             "Proveedores (mediana)": sub["proveedores_total"].median(),
@@ -361,7 +417,8 @@ def export_frame(vista: pd.DataFrame, ids: Sequence[str], perfil: BusinessProfil
     de_celda = ["confianza", "confianza_nivel", "pois_vecindad"]
     de_celda += [c for c in ("naves_vecindad",) if c in sub.columns]
     out = pd.concat([out, sub[lentes + pcts + de_celda]], axis=1)
-    out["oportunidad_estrella"] = opportunity_mask(vista).reindex(sub.index)
+    # Vacía, no False, donde la ★ no discrimina: un False se leería como «esta celda no es oportunidad».
+    out["oportunidad_estrella"] = pd.NA if motivo_estrella_no_discrimina(vista) else star_mask(vista).reindex(sub.index)
     out["perfil"], out["perfil_personalizado"] = perfil.nombre, bool(perfil.personalizado)
     out["enlace_mapa"] = [map_link(la, lo) for la, lo in zip(sub["lat"], sub["lon"])]
     out["fuente"] = FUENTE_DATOS
@@ -394,7 +451,12 @@ def layer_color(vista: pd.DataFrame, capa: str, por_percentil: bool = False) -> 
     Es la columna `pct_*` de la propia vista y no la del `panorama.csv` guardado, a propósito: la vista recalcula los
     percentiles sobre las celdas que se ven (sin las del mar) y con el perfil del usuario, y `opportunity_mask` (la ★)
     lee esa misma columna. Pintar los guardados (sobre todas las celdas activas, con el perfil por defecto) haría que el
-    color y la ★ discreparan en el margen. La brecha no tiene percentil: se pinta siempre con su valor."""
+    color y la ★ salieran de poblaciones distintas. La brecha no tiene percentil: se pinta siempre con su valor.
+
+    Aun así, en competencia el color y la ★ no dicen lo mismo: una celda sin competidores lleva ★ aunque su percentil
+    (el rango medio del empate a cero) pase de 0,25. Hoy se nota apenas: el máximo que lleva ★ es 0,2529 (`leisure`,
+    datos del 27-dic-2026), porque donde el empate llega a 0,35 (`mall`, `taller`) la ★ no se marca. El color es la
+    posición entre celdas; la ★ además acepta el cero."""
     valores, titulo = layer_values(vista, capa)
     if not por_percentil or capa == CAPA_BRECHA:
         return valores, titulo
