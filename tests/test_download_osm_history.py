@@ -1609,6 +1609,78 @@ def test_una_descarga_fallida_en_la_carpeta_nueva_se_puede_reintentar(tmp_path, 
     assert segunda["area"]["sur"] == 35.830
 
 
+@pytest.mark.parametrize("estado", ["completo", "sin_verificar", "MODIFICADO"])
+def test_con_la_huella_descartada_lo_verificado_no_se_pisa_sin_sobrescribir(tmp_path, estado):
+    """Regresión del QA: con la huella reescrita para otra caja y la configuración de vuelta a la anterior, la huella se
+    ignora y la descarga pisaba los siete archivos verificados, que no se pueden volver a obtener. Que una verificación
+    posterior no llegara al servidor, o no coincidiera, tampoco quita esa protección."""
+    huella = _anclado(tmp_path)
+    huella["area"] = dict(huella["area"], sur=35.830)
+    manifiesto = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
+    for entrada in manifiesto["archivos"].values():
+        entrada["verificacion"]["estado"] = estado
+    (tmp_path / "manifest.json").write_text(json.dumps(manifiesto), encoding="utf-8")
+    antes = {p.name: p.read_bytes() for p in tmp_path.glob("*_?.json")}
+    cliente = ClienteFalso({"https://x": servidor_con_recuento(n=9)})
+    comun = {"pausa_s": 0, "huella": huella}
+    lineas = []
+
+    m = dh.descargar(cliente, tmp_path, None, log=lineas.append, **comun)
+    assert sorted(m["omitidos"]) == sorted(antes) and cliente.session.llamadas == []
+    assert {p.name: p.read_bytes() for p in tmp_path.glob("*_?.json")} == antes
+    assert m["archivos"] == manifiesto["archivos"]  # la constancia de la verificación sigue ahí para la próxima vez
+    assert sum("--sobrescribir" in linea for linea in lineas) == 7
+
+    m = dh.descargar(cliente, tmp_path, None, log=lambda *_: None, sobrescribir=True, **comun)
+    assert m["omitidos"] == [] and m["archivos"]["hoy_0.json"]["elementos"] == 9
+
+
+def test_con_la_huella_descartada_un_archivo_incompleto_si_se_vuelve_a_descargar(tmp_path):
+    """Lo que el servidor desmintió no es un dato que conservar: pedir `--sobrescribir` para reponerlo obligaría a pisar
+    también los sanos."""
+    huella = _anclado(tmp_path)
+    huella["area"] = dict(huella["area"], sur=35.830)
+    manifiesto = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
+    manifiesto["archivos"]["hoy_1.json"]["verificacion"]["estado"] = "INCOMPLETO"
+    (tmp_path / "manifest.json").write_text(json.dumps(manifiesto), encoding="utf-8")
+    cliente = ClienteFalso({"https://x": servidor_con_recuento(n=9)})
+    m = dh.descargar(cliente, tmp_path, None, pausa_s=0, log=lambda *_: None, huella=huella)
+    assert "hoy_1.json" not in m["omitidos"] and len(m["omitidos"]) == 6
+    assert m["archivos"]["hoy_1.json"]["elementos"] == 9
+
+
+def test_verificar_una_carpeta_nueva_a_medias_no_impide_completarla(tmp_path, monkeypatch):
+    """La protección de lo verificado no puede reabrir el bloqueo del reintento: se omite, no se rechaza, y lo que faltaba
+    se descarga."""
+    huella = _anclado(tmp_path / "vieja")
+    monkeypatch.setattr(dh.grid, "SOUTH", 35.830)
+    nueva = tmp_path / "nueva"
+    comun = {"pausa_s": 0, "rondas": 1, "log": lambda *_: None, "huella": huella}
+    dh.descargar(_cliente_que_falla_en("2024-01-01T00:00:00Z"), nueva, None, **comun)
+    cliente = ClienteFalso({"https://x": servidor_con_recuento(n=4)})
+    assert len(dh.verificar_descarga(cliente, nueva, None, espera_s=0, **comun)["correctos"]) == 5
+
+    m = dh.descargar(cliente, nueva, None, **comun)
+    assert len(m["archivos"]) == 7 and m["fallidos"] == [] and len(m["omitidos"]) == 5
+
+
+def test_el_analisis_sigue_exigiendo_la_huella_donde_verificar_ya_no_la_aplica(tmp_path, monkeypatch, capsys):
+    """El análisis es a propósito más estricto que `--verificar`: en la carpeta de la caja nueva, con la huella vieja,
+    `--verificar` sale con 0 pero no hay ancla externa para esos datos, así que no se analizan. Sin este test, hacer que
+    `exigir_datos_verificados` usara `huella_aplicable` no rompía nada."""
+    huella = _anclado(tmp_path / "vieja")
+    monkeypatch.setattr(dh.grid, "SOUTH", 35.830)
+    monkeypatch.setattr(dh, "OverpassClient", lambda **kw: ClienteFalso({"https://x": servidor_con_recuento(n=6)}))
+    nueva = tmp_path / "nueva"
+    base = ["--out", str(nueva), "--pausa", "0", "--rondas", "1", "--espera", "0"]
+    assert dh.main(base) == 0 and dh.main(base + ["--verificar"]) == 0
+    capsys.readouterr()
+
+    assert len(dh.exigir_datos_verificados(nueva)) == 7  # sin huella nada más les falta: lo que rechaza es la huella
+    with pytest.raises(ValueError, match="la huella versionada registra otra área"):
+        dh.exigir_datos_verificados(nueva, huella)
+
+
 def test_verificar_en_la_carpeta_de_la_caja_nueva_no_acusa_de_modificados_archivos_sanos(tmp_path, monkeypatch, capsys):
     """Regresión de la revisión: `--verificar` a secas comparaba la carpeta nueva con la huella de la caja vieja y daba
     los siete por MODIFICADOS. Debe decidir como la descarga y seguir detectando un archivo alterado de verdad. Los datos

@@ -27,7 +27,8 @@ Qué hace y qué NO hace:
     `docs/HUELLA_OSM_HISTORY.json` (solo hashes, recuentos y fechas, sin datos) para VERSIONARLA en git como ancla externa, y
     `--verificar` la exige si existe y es de la caja de la carpeta (`huella_aplicable`).
   - Los trozos ANCLADOS en la huella no se sobrescriben al volver a descargar (esos datos no están en git y se perderían):
-    se omiten y se avisa, salvo con `--sobrescribir`. Para volver a anclar tras sobrescribir: `--sobrescribir`, luego
+    se omiten y se avisa, salvo con `--sobrescribir`; lo mismo con los ya verificados si la huella es de otra área y no
+    se aplica. Para volver a anclar tras sobrescribir: `--sobrescribir`, luego
     `--verificar --sin-huella`, luego `--huella`, y versionar el cambio de la huella (queda visible en git). Los archivos se
     escriben de forma atómica y el manifiesto se guarda tras cada trozo, así que una interrupción no deja un «completo» caducado.
   - EL ANÁLISIS debe empezar llamando a `exigir_datos_verificados(out_dir, huella)`: solo devuelve las rutas si los 7 trozos
@@ -162,6 +163,14 @@ def huella_aplicable(huella: Optional[dict], area_de_la_carpeta, log=print) -> O
         )
         return None
     return huella
+
+
+def verificado_sin_desmentir(entrada: Optional[dict]) -> bool:
+    """True si el manifiesto dice que el trozo pasó por `--verificar` y el servidor no lo desmintió. Es lo que distingue
+    datos que conservar de una descarga a medias cuando no hay huella que aplicar: en los dos casos la huella es de otra
+    área y el manifiesto declara la configurada. `sin_verificar` y `MODIFICADO` también cuentan, porque un recuento que no
+    llegó al servidor no puede quitar la protección; `INCOMPLETO` no, o reponerlo obligaría a sobrescribir los demás."""
+    return ((entrada or {}).get("verificacion") or {}).get("estado") not in (None, "INCOMPLETO")
 
 
 def construir_consulta(clausulas: List[str], bbox: Tuple[float, float, float, float], fecha: Optional[str]) -> str:
@@ -401,6 +410,9 @@ def descargar(
     - La huella de otra caja no se aplica a una carpeta que ya declara la configurada (`huella_aplicable`): sin eso, una
       descarga en carpeta nueva con un trozo fallido no se podía reintentar. El manifiesto se guarda antes del primer trozo
       para que ningún archivo exista sin su área declarada.
+    - Cuando la huella se descarta por eso, lo ya verificado (`verificado_sin_desmentir`) se omite igual que lo anclado:
+      la carpeta puede ser la de siempre y la huella la que se reescribió. Se omite en vez de rechazar para que el
+      reintento de una carpeta nueva siempre pueda completar lo que falta.
     - LÍMITE: sin huella y sin un manifiesto legible no hay nada que diga de qué caja son los archivos y se reescriben (el
       manifiesto que resulta solo lista lo descargado entonces).
     """
@@ -419,7 +431,9 @@ def descargar(
         except (OSError, ValueError, AttributeError):
             previos = {}
     previos = {a: d for a, d in previos.items() if (out_dir / a).exists()}
-    huella = huella_aplicable(huella, area_previa, log)
+    aplicable = huella_aplicable(huella, area_previa, log)
+    huella_descartada = huella is not None and aplicable is None
+    huella = aplicable
     registradas = [(area_previa, "el manifest.json de la carpeta")] if previos else []
     if huella is not None and any((out_dir / a).exists() for a in huella.get("archivos", {})):
         registradas.append((huella.get("area"), "la huella versionada"))
@@ -442,9 +456,14 @@ def descargar(
         t0 = time.perf_counter()
         archivo = f"{nombre}_{franja}.json"
         ruta = out_dir / archivo
-        if huella is not None and not sobrescribir and archivo in huella.get("archivos", {}) and ruta.exists():
+        protegido = None
+        if huella is not None and archivo in huella.get("archivos", {}):
+            protegido = "ANCLADO en la huella"
+        elif huella_descartada and verificado_sin_desmentir(previos.get(archivo)):
+            protegido = "ya VERIFICADO y sin huella que aplicarle"
+        if protegido and not sobrescribir and ruta.exists():
             manifiesto["omitidos"].append(archivo)
-            log(f"   {nombre} [{franja}]: ANCLADO en la huella, no se sobrescribe (usa --sobrescribir para forzarlo)")
+            log(f"   {nombre} [{franja}]: {protegido}, no se sobrescribe (usa --sobrescribir para forzarlo)")
             continue
         try:
             datos, endpoint = pedir(
@@ -787,7 +806,7 @@ def main(argv: Optional[list] = None) -> int:
     ap.add_argument(
         "--sobrescribir",
         action="store_true",
-        help="descarga también los trozos que ya están anclados en la huella (si no, se omiten para no perder datos)",
+        help="descarga también los trozos anclados o ya verificados que se omiten para no perder datos",
     )
     ap.add_argument(
         "--huella",
@@ -889,7 +908,7 @@ def main(argv: Optional[list] = None) -> int:
             f"   {archivo:24} {d['elementos']:7} elementos | hora del servidor {d.get('osm_base_servidor', d.get('osm_base'))} | {d['espejo']}"
         )
     for archivo in manifiesto.get("omitidos", []):
-        print(f"   OMITIDO {archivo}: anclado en la huella (usa --sobrescribir para volver a descargarlo)")
+        print(f"   OMITIDO {archivo}: anclado o ya verificado (usa --sobrescribir para volver a descargarlo)")
     for f in manifiesto["fallidos"]:
         print(f"   FALLÓ {f['archivo']}: {f['error']}")
     return 0 if not manifiesto["fallidos"] else 1

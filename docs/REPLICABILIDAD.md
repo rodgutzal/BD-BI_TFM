@@ -193,7 +193,8 @@ se cambia.
 La descarga histórica de OpenStreetMap (`data/osm_history/`, del estudio de riesgo de cierre) no lleva celdas
 sino coordenadas, y se protege de otra forma: su manifiesto y su huella graban la **caja** pedida, que tiene que
 ser la configurada (`download_osm_history.problema_de_area`). Si no lo es, ni se analiza ni se descarga encima: la
-caja nueva va en otra carpeta.
+caja nueva va en otra carpeta. Si la huella es de otra caja que la carpeta y la configuración, al descargar no se
+aplica, y lo ya verificado solo se reescribe con `--sobrescribir`.
 
 ---
 
