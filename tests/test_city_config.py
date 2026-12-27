@@ -129,6 +129,46 @@ def test_la_consulta_de_pois_cubre_la_rejilla_de_otra_ciudad_sin_tocar_margenes(
     assert este == pytest.approx(-3.7820 + r_lon / math.cos(math.radians(43.4745)), abs=1e-5)
 
 
+def test_el_contexto_y_las_calles_llegan_al_borde_real_de_la_rejilla_de_otra_ciudad():
+    """Gemelo con Santander de los de Malta: la propiedad es de la fórmula. Se compara por los dos lados el contexto y
+    las dos consultas de calles y localidades con el borde de sus 46 × 50 celdas."""
+    salida = con_otra_configuracion(
+        "city_config.SOUTH, city_config.NORTH = 43.386, 43.489\n" "city_config.WEST, city_config.EAST = -3.919, -3.767",
+        "import json\n"
+        "from tools import build_cell_places as b, download_osm_context as d\n"
+        "f = d.bbox_franjas(3)\n"
+        "print(json.dumps([[f[0][0], f[0][1], f[-1][2], f[-1][3]], b.construir_consulta(), b.construir_consulta_calles()]))",
+    )
+    contexto, *consultas = json.loads(salida)
+
+    dlat = 250 / 111_320
+    dlon = 250 / (111_320 * math.cos(math.radians((43.386 + 43.489) / 2)))
+    esperada = [43.386, -3.919, 43.386 + 46 * dlat, -3.919 + 50 * dlon]
+    assert contexto == pytest.approx(esperada, abs=1e-6)
+    for consulta in consultas:
+        caja = consulta.split("](")[-1].split(")")[0]
+        assert [float(v) for v in caja.split(",")] == pytest.approx(esperada, abs=1e-6)
+
+
+def test_la_pantalla_avisa_si_las_calles_se_pidieron_con_otra_caja(copia_ml):
+    """Una marca que nadie lee no es una garantía: quien mira la pantalla tiene que ver el aviso, y con la consulta al
+    día no debe verlo."""
+    ruta = copia_ml / places.ARCHIVOS["manifest"]
+    manifiesto = json.loads(ruta.read_text(encoding="utf-8"))
+    for clave in places.CLAVES_CONSULTA:
+        manifiesto[clave] = f'way["highway"]({places.bbox_consulta()});'
+    ruta.write_text(json.dumps(manifiesto), encoding="utf-8")
+    assert not [w for w in _pantalla(copia_ml).warning if places.CAJA_DISTINTA in w.value]
+
+    manifiesto["consulta_calles"] = 'way["highway"](35.840000,14.440000,35.940000,14.580000);'
+    ruta.write_text(json.dumps(manifiesto), encoding="utf-8")
+    at = _pantalla(copia_ml)
+
+    assert not at.exception
+    (aviso,) = [w.value for w in at.warning if places.CAJA_DISTINTA in w.value]
+    assert places.ARCHIVOS["manifest"] in aviso and "tools/build_cell_places.py" in aviso
+
+
 def test_nivel_e_idioma_de_la_localidad_se_leen_al_mismo_tiempo(monkeypatch):
     """Regresión de la revisión: el nivel administrativo se enlazaba al importar y el idioma al llamar, así que cambiar
     los dos en caliente aplicaba el idioma e ignoraba el nivel en silencio. Ambos se leen al llamar, también en la consulta.
@@ -174,7 +214,7 @@ def test_la_rejilla_configurada_es_la_de_los_artefactos_versionados():
         assert manifiesto.get(grid.CLAVE_REJILLA, grid.REJILLA_SIN_CLAVE) == grid.REJILLA_SIN_CLAVE, nombre
     assert grid.huella_rejilla() == grid.REJILLA_SIN_CLAVE
     assert panorama.verify_outputs(DATA_ML) == []
-    assert places.verify_places(DATA_ML) == []
+    assert places.read_places(DATA_ML) is not None  # la caja de la consulta se avisa aparte (tests/test_ml_places.py)
     assert places.verify_coast(DATA_ML) == []
 
 

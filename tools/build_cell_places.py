@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from src import city_config  # noqa: E402
-from src.ml import grid, panorama, places  # noqa: E402
+from src.ml import panorama, places  # noqa: E402
 from src.poi_client import OverpassClient  # noqa: E402
 
 TIMEOUT_SERVIDOR_S = 150
@@ -37,22 +37,18 @@ TIMEOUT_HTTP_S = 240
 PAUSA_S = 12  # entre las dos consultas, para no cargar el servicio público
 
 
-def _bbox() -> str:
-    return f"{grid.SOUTH:.6f},{grid.WEST:.6f},{grid.NORTH:.6f},{grid.EAST:.6f}"
-
-
 def construir_consulta() -> str:
     """Los límites de las localidades (consejos locales)."""
     return (
         f"[out:json][timeout:{TIMEOUT_SERVIDOR_S}];\n"
-        f'relation["boundary"="administrative"]["admin_level"="{city_config.NIVEL_LOCALIDAD}"]({_bbox()});\n'
+        f'relation["boundary"="administrative"]["admin_level"="{city_config.NIVEL_LOCALIDAD}"]({places.bbox_consulta()});\n'
         "out geom;"
     )
 
 
 def construir_consulta_calles() -> str:
     """Las vías con nombre. Sin nombre no sirven como rótulo, así que no se piden."""
-    return f'[out:json][timeout:{TIMEOUT_SERVIDOR_S}];\nway["highway"]["name"]({_bbox()});\nout geom;'
+    return f'[out:json][timeout:{TIMEOUT_SERVIDOR_S}];\nway["highway"]["name"]({places.bbox_consulta()});\nout geom;'
 
 
 def pedir(cliente, consulta: str):

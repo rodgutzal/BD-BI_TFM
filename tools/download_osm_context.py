@@ -25,7 +25,7 @@ from typing import Dict, List, Optional, Tuple
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from src.ml import grid  # noqa: E402
+from src.ml import extension  # noqa: E402
 from src.poi_client import CATEGORY_TAGS, OverpassClient, _parse_spec  # noqa: E402
 
 PAUSA_S = 12
@@ -71,14 +71,16 @@ TEMAS: Dict[str, dict] = {
 
 def bbox_franjas(n: int) -> List[Tuple[float, float, float, float]]:
     """Parte la rejilla en `n` franjas de latitud contiguas (sur, oeste, norte, este) que cubren TODA el área sin
-    huecos ni solapes."""
+    huecos ni solapes.
+
+    El área acaba en el borde REAL de la rejilla (`extension.BORDE_NORTE` y `BORDE_ESTE`) y no en `NORTH` ni `EAST`:
+    filas y columnas se redondean hacia arriba, y con la caja configurada la última fila y la última columna de Malta se
+    pedían solo a medias, así que su falta de contexto parecía una medición."""
     if n < 1:
         raise ValueError("n debe ser >= 1")
-    alto = (grid.NORTH - grid.SOUTH) / n
-    return [
-        (grid.SOUTH + i * alto, grid.WEST, grid.SOUTH + (i + 1) * alto if i < n - 1 else grid.NORTH, grid.EAST)
-        for i in range(n)
-    ]
+    sur, oeste, norte, este = extension.SOUTH, extension.WEST, extension.BORDE_NORTE, extension.BORDE_ESTE
+    alto = (norte - sur) / n
+    return [(sur + i * alto, oeste, sur + (i + 1) * alto if i < n - 1 else norte, este) for i in range(n)]
 
 
 def construir_consulta(clausulas: List[str], bbox: Tuple[float, float, float, float]) -> str:
@@ -146,7 +148,8 @@ def main(argv: Optional[list] = None) -> int:
 
     plan = consultas(args.themes)
     print(
-        f"Área: lat {grid.SOUTH}-{grid.NORTH}, lon {grid.WEST}-{grid.EAST} | trozos a pedir: {len(plan)} | salida: {args.out}"
+        f"Área: lat {extension.SOUTH}-{extension.BORDE_NORTE:.6f}, lon {extension.WEST}-{extension.BORDE_ESTE:.6f} "
+        f"| trozos a pedir: {len(plan)} | salida: {args.out}"
     )
     if args.dry_run:
         for tema, i, consulta in plan:

@@ -515,16 +515,27 @@ se regeneró con ellos: 54 de aquellas 235 celdas tienen ya algún POI del recol
 una observación. Lo que aporta el código es que las recolecciones siguientes no dependan de que alguien pase ese
 margen.
 
-**Deuda del mismo tipo, sin corregir.** Cuatro caminos siguen tomando como límite la caja configurada (`NORTH`
-y `EAST`) y no el borde real de la rejilla, que la sobrepasa:
+**Deuda del mismo tipo, corregida a medias.** Cuatro caminos tomaban como límite la caja configurada (`NORTH`
+y `EAST`) y no el borde real de la rejilla, que en Malta la sobrepasa unos 118 m al norte y 124 m al este. Dos ya
+piden hasta el borde real:
 
-- `tools/download_osm_context.py` (`bbox_franjas`): la franja no se pide como contexto de OSM.
-- `tools/download_osm_history.py` (`bbox_franjas` y `area_configurada`): tampoco en el histórico del estudio de
-  riesgo de cierre.
-- `tools/build_cell_places.py` (`_bbox`): los límites de localidades y las calles con nombre se piden solo hasta
-  ahí.
-- `src/ml/closure_labels.py` (`distancia_al_borde_m`): mide la distancia al borde contra la caja configurada. Es
-  coherente con lo que descarga el histórico, así que esos dos habría que cambiarlos a la vez.
+- `tools/download_osm_context.py` (`bbox_franjas`): el contexto de OSM.
+- `tools/build_cell_places.py` (`construir_consulta` y `construir_consulta_calles`, con la caja de
+  `places.bbox_consulta`): los límites de localidades y las calles con nombre.
+
+**Corregir el código no rehace lo ya descargado.** El manifiesto de calles y localidades guarda las consultas que
+se enviaron, y `places.verify_places` compara su caja con la que hoy cubre la rejilla. Si no coinciden, la
+aplicación sigue mostrando los rótulos y avisa en pantalla: con la rejilla ya comprobada, cada `cell_id` señala su
+sitio y lo que puede fallar está en el borde. `data/ml/cell_places.csv` sigue siendo el de la caja anterior, así
+que ese aviso sale hasta que se regenere. El contexto de OSM no tiene un control así: un directorio descargado
+antes de este cambio se lee sin ningún aviso.
+
+Los otros dos **siguen sin corregir**, y habría que cambiarlos a la vez porque uno mide contra lo que descarga el
+otro:
+
+- `tools/download_osm_history.py` (`bbox_franjas` y `area_configurada`): el histórico del estudio de riesgo de
+  cierre.
+- `src/ml/closure_labels.py` (`distancia_al_borde_m`): mide la distancia al borde contra la caja configurada.
 
 ### 9.5 Lo que hubo que investigar a mano
 

@@ -71,7 +71,8 @@ def test_una_costa_forzada_no_filtra_y_la_pantalla_lo_avisa(tmp_path):
     at = AppTest.from_string(APP_SECCION.format(raiz=str(ROOT), datos=str(destino)), default_timeout=60).run()
 
     assert not at.exception
-    (aviso,) = [w.value for w in at.warning]
+    # Aparte del de costa puede salir el de la caja de las calles, que depende de cuándo se regeneraron los datos copiados.
+    (aviso,) = [w.value for w in at.warning if places.CAJA_DISTINTA not in w.value]
     # Lo que pidió la revisión en el navegador: dos párrafos, la consecuencia delante y la acción en el segundo, para que
     # quien lea solo el principio se entere de que el puntaje cambia.
     consecuencia, accion = aviso.split("\n\n")

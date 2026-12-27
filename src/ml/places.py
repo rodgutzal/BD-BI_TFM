@@ -13,13 +13,14 @@ Es un dato PRECALCULADO (tools/build_cell_places.py hace DOS consultas a Overpas
 la pantalla no consulta la red.
 
 Este módulo solo usa numpy y pandas. Si el archivo falta o no coincide con su manifiesto, `read_places` devuelve None y
-la pantalla vuelve a rotular con la zona de referencia.
+la pantalla vuelve a rotular con la zona de referencia. La excepción es una consulta hecha con otra caja (`CAJA_DISTINTA`):
+se avisa y los rótulos se siguen usando.
 
 Archivos (`write_places`), en un directorio:
   cell_places.csv            cell_id, localidad, osm_relacion, criterio: «dentro» (el centro de la celda cae en la
                              localidad), «cercana» (centro en el mar pero el borde a ≤ 250 m) o vacío (ninguna);
                              calle y calle_m (distancia a ella; vacías si no hay ninguna con nombre cerca)
-  cell_places_manifest.json  procedencia, atribución y sha256 del CSV
+  cell_places_manifest.json  procedencia (con las dos consultas), atribución y sha256 del CSV
 """
 
 import json
@@ -32,7 +33,7 @@ import numpy as np
 import pandas as pd
 
 from src import city_config
-from src.ml import grid
+from src.ml import extension, grid
 from src.ml.inputs_bundle import file_hash
 
 CALLE_MAX_M = 150.0  # más lejos que esto, la calle ya no describe la celda (que mide 250 m de lado)
@@ -40,6 +41,10 @@ K_LAT_M = 111_320.0  # metros por grado de latitud; la longitud se corrige por e
 FORMATO = 2
 ARCHIVOS = {"places": "cell_places.csv", "manifest": "cell_places_manifest.json"}
 COLUMNAS = ("cell_id", "localidad", "osm_relacion", "criterio", "calle", "calle_m")
+# Principio del problema que devuelve `verify_places` cuando la consulta fue de otra caja: `read_places` lo distingue de
+# los que descartan el archivo y la pantalla lo busca para avisar.
+CAJA_DISTINTA = "consulta de otra caja"
+CLAVES_CONSULTA = ("consulta", "consulta_calles")  # el Overpass QL que se envió, tal como queda en el manifiesto
 ATRIBUCION = "© colaboradores de OpenStreetMap, ODbL (https://www.openstreetmap.org/copyright)"
 
 Punto = Tuple[float, float]  # (lat, lon)
@@ -472,6 +477,35 @@ def read_coast(out_dir) -> Optional[pd.Series]:
 # ---------------------------------------------------------------------------
 # Archivos de localidades
 # ---------------------------------------------------------------------------
+def bbox_consulta() -> str:
+    """La caja que hay que pedir a Overpass para calles y localidades, tal como va en la consulta (sur,oeste,norte,este):
+    la rejilla hasta su borde REAL, que pasa de `NORTH` y de `EAST`. Es texto a seis decimales porque así llega a la
+    consulta, y así la comparación con lo ya pedido no depende de la última cifra del coseno de cada plataforma."""
+    lados = (extension.SOUTH, extension.WEST, extension.BORDE_NORTE, extension.BORDE_ESTE)
+    return ",".join(f"{v:.6f}" for v in lados)
+
+
+def _problema_de_caja(manifiesto: Dict) -> Optional[str]:
+    """None si las calles y localidades se pidieron con la caja configurada; si no, qué hacer. La huella de rejilla no lo
+    ve: las celdas pueden ser las mismas y la consulta, distinta.
+
+    La caja se lee de las dos consultas que el manifiesto ya guarda, sin una clave aparte que pudiera contradecirlas. Se
+    mira la caja y no la consulta entera para que cambiar el tiempo máximo del servidor no dé nada por rancio.
+
+    Avisa y no descarta, al revés que `download_osm_history.problema_de_area`: allí una cobertura distinta cambia las
+    cifras de un estudio; aquí son rótulos, y con la rejilla ya comprobada cada `cell_id` señala su sitio. Descartarlos
+    dejaría TODAS las celdas sin calle en la app por lo que puede faltar en las del borde."""
+    pedidas = [set(re.findall(r"\((-?[\d.]+(?:,-?[\d.]+){3})\)", manifiesto.get(c, ""))) for c in CLAVES_CONSULTA]
+    if all(p == {bbox_consulta()} for p in pedidas):
+        return None
+    registradas = " y ".join(sorted(set().union(*pedidas))) or "ninguna"
+    return (
+        f"{CAJA_DISTINTA}: calles y localidades no se pidieron con la caja que hoy cubre la rejilla (registrada: "
+        f"{registradas}; configurada: {bbox_consulta()}). Se siguen mostrando, pero en las celdas del borde pueden "
+        "faltar o no ser las más cercanas. Regenera con tools/build_cell_places.py"
+    )
+
+
 def write_places(out_dir, tabla: pd.DataFrame, procedencia: Dict) -> Dict:
     """Escribe cell_places.csv (cell_id, localidad, osm_relacion, criterio, calle, calle_m) y su manifiesto; devuelve el
     manifiesto."""
@@ -501,7 +535,8 @@ def write_places(out_dir, tabla: pd.DataFrame, procedencia: Dict) -> Dict:
 
 
 def verify_places(out_dir) -> List[str]:
-    """Problemas de cell_places.csv respecto a su manifiesto y a la rejilla configurada (lista vacía = utilizable)."""
+    """Problemas de cell_places.csv respecto a su manifiesto, a la rejilla y a la caja configuradas (lista vacía = al
+    día). Todos descartan el archivo menos el que empieza por `CAJA_DISTINTA`, que solo se avisa."""
     directorio = Path(out_dir)
     try:
         manifiesto = json.loads((directorio / ARCHIVOS["manifest"]).read_text(encoding="utf-8"))
@@ -517,13 +552,15 @@ def verify_places(out_dir) -> List[str]:
         return [f"falta {ARCHIVOS['places']}"]
     if file_hash(ruta) != manifiesto.get("sha256"):
         return [f"{ARCHIVOS['places']}: el contenido no coincide con el hash del manifiesto"]
-    return []
+    caja = _problema_de_caja(manifiesto)
+    return [caja] if caja else []
 
 
 def read_places(out_dir) -> Optional[pd.DataFrame]:
     """Tabla indexada por cell_id con `localidad` y `calle` (cadena vacía si no se conocen), o None si el archivo falta
-    o no coincide con su manifiesto. Sin ella la pantalla sigue funcionando con la zona de referencia."""
-    if verify_places(out_dir):
+    o no coincide con su manifiesto. Sin ella la pantalla sigue funcionando con la zona de referencia. Una consulta de
+    otra caja no la descarta (ver `_problema_de_caja`)."""
+    if any(not p.startswith(CAJA_DISTINTA) for p in verify_places(out_dir)):
         return None
     tabla = pd.read_csv(Path(out_dir) / ARCHIVOS["places"], dtype=str, keep_default_na=False, na_values=[]).set_index(
         "cell_id"

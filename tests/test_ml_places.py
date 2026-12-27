@@ -2,6 +2,8 @@
 de Overpass, punto en polígono con huecos, asignación por cercanía en la costa y archivos con manifiesto. Sin red."""
 
 import json
+import math
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -177,8 +179,78 @@ def test_un_csv_alterado_o_ausente_no_se_lee(tmp_path):
     assert "falta" in places.verify_places(tmp_path)[0]
 
 
-def test_la_tabla_publicada_esta_integra_y_cubre_todas_las_celdas_del_panorama():
+def procedencia_al_dia() -> dict:
+    """Las dos consultas tal como las graba la herramienta."""
+    return {"consulta": tool.construir_consulta(), "consulta_calles": tool.construir_consulta_calles()}
+
+
+CAJA_CONFIGURADA = f"({places.bbox_consulta()})"
+CAJA_ANTERIOR = "(35.840000,14.440000,35.940000,14.580000)"  # la de Malta cuando se pedía hasta NORTH y EAST
+
+
+@pytest.mark.parametrize(
+    "cambios",
+    [
+        {clave: CAJA_ANTERIOR for clave in places.CLAVES_CONSULTA},
+        {"consulta": CAJA_ANTERIOR},
+        {"consulta_calles": CAJA_ANTERIOR},
+        {"consulta_calles": None},
+    ],
+)
+def test_una_consulta_de_otra_caja_se_detecta_y_se_avisa_sin_perder_los_rotulos(tmp_path, cambios):
+    """La huella de rejilla no ve la caja consultada, así que cambiarla dejaba el CSV rancio sin que nada lo notase. El
+    lector compara la de CADA consulta guardada (o su falta) y dice con qué regenerar; no descarta, porque los cell_id
+    siguen señalando su sitio y solo puede fallar el borde."""
+    places.write_places(tmp_path, tabla_ejemplo(), procedencia_al_dia())
+    assert places.verify_places(tmp_path) == []
+
+    ruta = tmp_path / places.ARCHIVOS["manifest"]
+    manifiesto = json.loads(ruta.read_text(encoding="utf-8"))
+    for clave, caja in cambios.items():
+        if caja is None:
+            del manifiesto[clave]
+        else:
+            manifiesto[clave] = manifiesto[clave].replace(CAJA_CONFIGURADA, caja)
+    ruta.write_text(json.dumps(manifiesto), encoding="utf-8")
+
+    (problema,) = places.verify_places(tmp_path)
+    assert problema.startswith(places.CAJA_DISTINTA) and "tools/build_cell_places.py" in problema
+    assert places.read_places(tmp_path).loc["r02c03", "calle"] == "Triq il-Kbira"
+
+
+def test_el_aviso_de_caja_no_tapa_un_archivo_que_si_hay_que_descartar(tmp_path):
+    """Que la caja solo se avise no puede abrir la puerta a un CSV alterado que además la tenga vieja."""
+    places.write_places(tmp_path, tabla_ejemplo(), {})
+    ruta = tmp_path / places.ARCHIVOS["places"]
+    ruta.write_text(ruta.read_text(encoding="utf-8").replace("Qormi", "Luqa"), encoding="utf-8")
+    assert places.read_places(tmp_path) is None and "hash" in places.verify_places(tmp_path)[0]
+
+
+def test_las_dos_consultas_llegan_al_borde_real_de_la_rejilla_y_no_mas_alla():
+    """Regresión: límites y calles se pedían hasta la caja configurada, que la rejilla sobrepasa. Los cuatro lados se
+    acotan por arriba y por abajo, y el borde se recalcula desde la configuración, no con lo que usa el código."""
+    dlat = 250 / 111_320
+    dlon = 250 / (111_320 * math.cos(math.radians((city_config.SOUTH + city_config.NORTH) / 2)))
+    esperada = (
+        city_config.SOUTH,
+        city_config.WEST,
+        city_config.SOUTH + math.ceil((city_config.NORTH - city_config.SOUTH) / dlat) * dlat,
+        city_config.WEST + math.ceil((city_config.EAST - city_config.WEST) / dlon) * dlon,
+    )
+    for consulta in (tool.construir_consulta(), tool.construir_consulta_calles()):
+        (caja,) = re.findall(r"\((-?[\d.]+(?:,-?[\d.]+){3})\)", consulta)
+        assert tuple(float(v) for v in caja.split(",")) == pytest.approx(esperada, abs=1e-6)
+
+
+@pytest.mark.xfail(
+    strict=True, reason="data/ml/cell_places.csv se consultó con la caja anterior; quitar la marca al regenerarlo"
+)
+def test_la_tabla_publicada_se_consulto_con_la_caja_de_hoy():
+    """Estricto a propósito: en cuanto se regenere el CSV este test pasa, falla como XPASS y obliga a quitar la marca."""
     assert places.verify_places(DATA_ML) == []
+
+
+def test_la_tabla_publicada_esta_integra_y_cubre_todas_las_celdas_del_panorama():
     lugares = places.read_places(DATA_ML)
     celdas = set(panorama.read_panorama(DATA_ML)["cell_id"])
     assert set(lugares.index) == celdas
@@ -241,6 +313,7 @@ def test_la_herramienta_asigna_desde_una_respuesta_guardada(tmp_path, monkeypatc
     assert manifiesto["base_osm"] == "2026-11-15T00:00:00Z" and manifiesto["localidades"] == 1
     assert manifiesto["calles"] == 1 and "highway" in manifiesto["consulta_calles"]
     assert manifiesto["nivel_admin"] == 9
+    assert places.verify_places(destino) == []  # lo que escribe la herramienta no nace avisado
     assert (destino / "panorama.csv").read_bytes() == antes  # el panorama no cambia
 
 
