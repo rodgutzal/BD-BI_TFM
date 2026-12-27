@@ -18,6 +18,8 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
+from src.ml import extension
+
 logger = logging.getLogger(__name__)
 
 # Categorías de interés y los tags OSM que las identifican.
@@ -105,30 +107,23 @@ DEFAULT_ENDPOINTS = [
 ]
 
 
-# Radio con el que `location_scoring.zone_competition` cuenta competidores alrededor de cada localidad. Vive aquí porque
-# también decide hasta dónde hay que pedir: un círculo que se salga de lo consultado cuenta de menos sin avisar.
-RADIO_ZONA_M = 1500
-
-
 def caja_de_consulta(locations: dict, margin_deg: float = 0.0) -> Tuple[float, float, float, float]:
     """(sur, oeste, norte, este) que hay que pedir a Overpass: la rejilla entera unida a los círculos de `RADIO_ZONA_M`
-    de cada localidad, más `margin_deg` por cada lado.
+    de cada localidad, más `margin_deg` por cada lado. Un margen negativo se ignora: recortaría la caja y reabriría el
+    hueco sin que nada lo notase.
 
     Sale de la rejilla y no de las localidades porque filas y columnas se redondean hacia arriba: su borde real pasa del
     configurado y ningún margen fijo lo garantiza (con 0,015°, Malta se quedaba corta unos 886 m al norte). No se añade
     el alcance de los anillos de vecindad: `CellCounts.from_pois` descarta lo que cae fuera de la rejilla, así que esos
     POIs no llegarían a ninguna suma. Los círculos sí salen de la rejilla y se miden sobre la tabla de POIs sin recortar.
     """
-    # Aquí y no arriba: la puntuación importa este módulo por `RADIO_ZONA_M`, y la rejilla arrastraría scipy a todos sus
-    # usuarios (lo vigila tests/test_coste_zona.py).
-    from src.ml import grid
-
-    sur, oeste, _, _ = grid.cell_bounds(0, 0)
-    _, _, norte, este = grid.cell_bounds(grid.N_ROWS - 1, grid.N_COLS - 1)
-    cajas = [(sur, oeste, norte, este)]
+    if margin_deg < 0:
+        logger.warning(f"Margen negativo ({margin_deg}) ignorado: la caja no puede recortarse")
+    margin_deg = max(0.0, margin_deg)
+    cajas = [(extension.SOUTH, extension.WEST, extension.BORDE_NORTE, extension.BORDE_ESTE)]
 
     # Ángulo del radio sobre la misma esfera (6.371 km) que usa el haversine que luego mide esos círculos.
-    angulo = RADIO_ZONA_M / 6_371_000
+    angulo = extension.RADIO_ZONA_M / 6_371_000
     for loc in locations.values():
         dlat = math.degrees(angulo)
         dlon = math.degrees(math.asin(math.sin(angulo) / math.cos(math.radians(loc.latitude))))
@@ -136,10 +131,10 @@ def caja_de_consulta(locations: dict, margin_deg: float = 0.0) -> Tuple[float, f
 
     sures, oestes, nortes, estes = zip(*cajas)
     return (
-        float(min(sures)) - margin_deg,
-        float(min(oestes)) - margin_deg,
-        float(max(nortes)) + margin_deg,
-        float(max(estes)) + margin_deg,
+        min(sures) - margin_deg,
+        min(oestes) - margin_deg,
+        max(nortes) + margin_deg,
+        max(estes) + margin_deg,
     )
 
 
@@ -237,8 +232,8 @@ class OverpassClient:
 
     def fetch_pois(self, locations: dict, margin_deg: float = 0.0) -> List[dict]:
         """Descarga, en una sola petición, los POIs de `caja_de_consulta`: la rejilla entera y el radio de cada zona de
-        `locations` (dict de src.locations.Location). `margin_deg` es un extra opcional sobre esa caja; la cobertura no
-        depende de él.
+        `locations` (dict de src.locations.Location). `margin_deg` es un extra opcional sobre esa caja: solo la ensancha
+        (los negativos se ignoran).
         """
         bbox = caja_de_consulta(locations, margin_deg)
         # El timeout del servidor Overpass debe ser menor que el timeout

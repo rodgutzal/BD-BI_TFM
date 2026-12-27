@@ -381,6 +381,34 @@ def test_overpass_la_caja_cubre_el_radio_de_competencia_de_cada_zona():
         assert oeste <= loc.longitude - dlon + 1e-6 and este >= loc.longitude + dlon - 1e-6, loc.name
 
 
+def test_overpass_la_caja_no_pide_mas_de_lo_que_se_consume():
+    """El límite superior: cada lado es el borde de la rejilla o el del círculo que más sobresalga, sin holgura. Sin esto
+    una caja medio grado más ancha por lado pasaba todos los tests, y pedir de más carga un servicio público y la memoria
+    del recolector."""
+    dlat = 250 / 111_320
+    dlon = 250 / (111_320 * math.cos(math.radians((city_config.SOUTH + city_config.NORTH) / 2)))
+    radios = []
+    for loc in LOCATIONS.values():
+        r_lat = DEFAULT_POI_RADIUS_M / 111_194.9
+        r_lon = r_lat / math.cos(math.radians(loc.latitude))
+        radios.append((loc.latitude - r_lat, loc.longitude - r_lon, loc.latitude + r_lat, loc.longitude + r_lon))
+    sures, oestes, nortes, estes = zip(*radios)
+    esperada = (
+        min(city_config.SOUTH, *sures),
+        min(city_config.WEST, *oestes),
+        max(city_config.SOUTH + math.ceil((city_config.NORTH - city_config.SOUTH) / dlat) * dlat, *nortes),
+        max(city_config.WEST + math.ceil((city_config.EAST - city_config.WEST) / dlon) * dlon, *estes),
+    )
+
+    assert _pedir_con_localidades() == pytest.approx(esperada, abs=1e-5)  # ~1 m
+
+
+def test_overpass_un_margen_negativo_no_recorta_la_caja():
+    """Regresión de la revisión: el margen se suma después de unir rejilla y radios, así que `--margin-deg -0.02` encogía
+    la caja y reabría el hueco sin ningún error."""
+    assert _pedir_con_localidades(margin_deg=-0.02) == _pedir_con_localidades()
+
+
 def test_overpass_el_margen_es_un_extra_sobre_la_caja_derivada():
     """`--margin-deg` ya no decide la cobertura: quien lo pase obtiene la caja derivada ensanchada por los cuatro lados,
     nunca una menor."""

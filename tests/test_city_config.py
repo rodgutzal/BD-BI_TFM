@@ -122,6 +122,11 @@ def test_la_consulta_de_pois_cubre_la_rejilla_de_otra_ciudad_sin_tocar_margenes(
     assert sur <= 43.386 and oeste <= -3.919
     assert norte >= 43.386 + 46 * dlat - 1e-9
     assert este >= -3.919 + 50 * dlon - 1e-9
+    # Y sin pasarse: al sur y al norte manda la rejilla; al oeste y al este, el radio de Santa Cruz y de El Sardinero.
+    r_lon = 1500 / 111_194.9
+    assert sur == pytest.approx(43.386, abs=1e-5) and norte == pytest.approx(43.386 + 46 * dlat, abs=1e-5)
+    assert oeste == pytest.approx(-3.9049 - r_lon / math.cos(math.radians(43.4429)), abs=1e-5)
+    assert este == pytest.approx(-3.7820 + r_lon / math.cos(math.radians(43.4745)), abs=1e-5)
 
 
 def test_nivel_e_idioma_de_la_localidad_se_leen_al_mismo_tiempo(monkeypatch):

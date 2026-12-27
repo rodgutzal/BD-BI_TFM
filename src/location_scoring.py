@@ -35,8 +35,8 @@ import pandas as pd
 from src import coste_zona as cz
 from src.fuentes import FUENTE_ACCESIBILIDAD
 from src.locations import LOCATIONS
+from src.ml.extension import RADIO_ZONA_M
 from src.ml.text_hibrido import interpretar
-from src.poi_client import RADIO_ZONA_M
 
 logger = logging.getLogger(__name__)
 
@@ -192,6 +192,11 @@ def zone_competition(db, category: str, radius_m: float = DEFAULT_POI_RADIUS_M) 
     `radius_m` del centro de cada zona. Para food_drink, corrige por
     FOOD_DRINK_OSM_COVERAGE (ver docstring del módulo) y deja constancia en
     `metodo`."""
+    if radius_m > RADIO_ZONA_M:
+        logger.warning(
+            f"Radio de {radius_m:.0f} m mayor que {RADIO_ZONA_M} m: el recolector solo garantiza POIs hasta ahí, así que "
+            "las zonas cercanas al borde pueden contar competidores de menos"
+        )
     pois = db.get_pois(categories=[category])
     corregido = category == "food_drink"
     rows = []

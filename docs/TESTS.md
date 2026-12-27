@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**75 archivos · 1744 funciones de test · 2134 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**75 archivos · 1748 funciones de test · 2138 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -15,7 +15,7 @@
 | [`tests/test_analytics.py`](#teststest_analyticspy) | 3 | 3 |
 | [`tests/test_analyze_weather_effect.py`](#teststest_analyze_weather_effectpy) | 4 | 4 |
 | [`tests/test_api.py`](#teststest_apipy) | 14 | 20 |
-| [`tests/test_api_clients.py`](#teststest_api_clientspy) | 25 | 25+ |
+| [`tests/test_api_clients.py`](#teststest_api_clientspy) | 27 | 27+ |
 | [`tests/test_business_type_classifier.py`](#teststest_business_type_classifierpy) | 17 | 59 |
 | [`tests/test_causal_analysis.py`](#teststest_causal_analysispy) | 49 | 59 |
 | [`tests/test_celdas_coropleticas.py`](#teststest_celdas_coropleticaspy) | 13 | 14 |
@@ -42,7 +42,7 @@
 | [`tests/test_fuentes.py`](#teststest_fuentespy) | 4 | 10 |
 | [`tests/test_hybrid_scheduler.py`](#teststest_hybrid_schedulerpy) | 3 | 3 |
 | [`tests/test_license.py`](#teststest_licensepy) | 4 | 4 |
-| [`tests/test_location_scoring.py`](#teststest_location_scoringpy) | 48 | 48 |
+| [`tests/test_location_scoring.py`](#teststest_location_scoringpy) | 49 | 49 |
 | [`tests/test_locations.py`](#teststest_locationspy) | 5 | 5 |
 | [`tests/test_mapa_por_percentil.py`](#teststest_mapa_por_percentilpy) | 16 | 19 |
 | [`tests/test_maps_capas.py`](#teststest_maps_capaspy) | 19 | 25+ |
@@ -66,7 +66,7 @@
 | [`tests/test_operations_dashboard.py`](#teststest_operations_dashboardpy) | 7 | 7+ |
 | [`tests/test_operations_status.py`](#teststest_operations_statuspy) | 11 | 16 |
 | [`tests/test_ors_null_fields.py`](#teststest_ors_null_fieldspy) | 2 | 2 |
-| [`tests/test_poi_extraction.py`](#teststest_poi_extractionpy) | 27 | 28 |
+| [`tests/test_poi_extraction.py`](#teststest_poi_extractionpy) | 28 | 29 |
 | [`tests/test_predictive_arbol_roc_auc.py`](#teststest_predictive_arbol_roc_aucpy) | 21 | 32+ |
 | [`tests/test_predictive_explicaciones.py`](#teststest_predictive_explicacionespy) | 22 | 22+ |
 | [`tests/test_predictive_modeling_dashboard.py`](#teststest_predictive_modeling_dashboardpy) | 13 | 13 |
@@ -209,6 +209,8 @@
 - `test_overpass_parsea_nodos_y_ways_y_descarta_lo_inutil` — Se interpretan nodos y vías y se descartan los elementos sin categoría o sin coordenadas; el que no tiene nombre recibe uno genérico.
 - `test_overpass_la_caja_por_defecto_cubre_el_borde_real_de_la_rejilla` — Regresión: la caja salía de las localidades más 0,015° y la rejilla, que redondea filas y columnas hacia arriba, sobresalía por el sur, el norte y el oeste. Esas celdas nunca se consultaban y su cero parecía una medición. El borde se recalcula aquí a partir de la configuración, no con las funciones que usa el código.
 - `test_overpass_la_caja_cubre_el_radio_de_competencia_de_cada_zona` — `zone_competition` cuenta a 1.500 m de cada localidad sobre los POIs sin recortar a la rejilla. Marsaskala está a menos de eso del borde este: con la caja de la rejilla sola, o con la antigua de 0,015°, se contaría de menos.
+- `test_overpass_la_caja_no_pide_mas_de_lo_que_se_consume` — El límite superior: cada lado es el borde de la rejilla o el del círculo que más sobresalga, sin holgura. Sin esto una caja medio grado más ancha por lado pasaba todos los tests, y pedir de más carga un servicio público y la memoria del recolector.
+- `test_overpass_un_margen_negativo_no_recorta_la_caja` — Regresión de la revisión: el margen se suma después de unir rejilla y radios, así que `--margin-deg -0.02` encogía la caja y reabría el hueco sin ningún error.
 - `test_overpass_el_margen_es_un_extra_sobre_la_caja_derivada` — `--margin-deg` ya no decide la cobertura: quien lo pase obtiene la caja derivada ensanchada por los cuatro lados, nunca una menor.
 - `test_overpass_fetch_envia_el_timeout_del_servidor_menor_que_el_del_cliente` — `fetch_pois` devuelve los POIs interpretados y envía un timeout de servidor menor que el del cliente.
 - `test_overpass_prueba_el_siguiente_espejo_si_uno_falla` — Si un servidor espejo de Overpass falla (error de red o 504), se prueba el siguiente.
@@ -660,7 +662,7 @@
 - `test_sin_artefacto_utilizable_el_puntaje_es_bit_a_bit_el_de_develop` ×6 — Lo que puntúa la pantalla sin artefacto, con uno al que le falta una zona o con uno roto es EXACTAMENTE lo que daba `develop`: mismos bits y mismo orden. Si la zona sin valor entrara como 0,5, esto fallaría.
 - `test_con_el_artefacto_el_coste_puntua_invertido` — La zona más barata se lleva el 1 y la más cara el 0: menos coste es mejor.
 - `test_la_api_dice_por_que_puntua_sin_coste_si_el_artefacto_no_sirve` ×2 — La pantalla lo avisa; quien llama a la API también tiene que poder saberlo, también sin pasar pesos.
-- `test_importar_la_puntuacion_no_arrastra_el_panorama` — Code-review: por una constante de texto, el módulo de puntuación cargaba panorama -> grid (scipy) en todos sus usuarios. En un proceso aparte, porque en este ya está todo importado.
+- `test_importar_la_puntuacion_no_arrastra_el_panorama` — Code-review: por una constante de texto, el módulo de puntuación cargaba panorama -> grid (scipy) en todos sus usuarios. Por lo mismo, el radio de zona no se lee del cliente de Overpass, que traería `requests`. En un proceso aparte, porque en este ya está todo importado.
 - `test_la_pantalla_sin_artefacto_no_menciona_el_coste` — Quien no tiene el archivo no ve deslizador, columna, aviso ni «no se ofrece Coste».
 - `test_la_pantalla_declara_las_cuatro_cosas_con_el_anio_del_manifiesto` — A la vista (no solo en la ayuda plegada): residencial, de venta, experimental, nivel relativo con su año, y la fuente. El deslizador y la columna de la tabla también salen.
 - `test_la_pantalla_nombra_la_zona_sin_valor_y_no_ofrece_el_coste` — Con una zona sin valor no se puntúa a medias: se nombra la zona y el criterio no aparece.
@@ -1106,6 +1108,7 @@
 - `test_sensibilidad_con_un_solo_criterio_no_calcula_nada` — Con un criterio puntuado su peso es 1: moverlo no deja suma que reescalar. Se dice (`un_criterio`) y no se inventa un rango.
 - `test_sensibilidad_con_peso_uno_no_divide_por_cero` — Con demanda = 1 y competencia = 0 (ambas en `out`), reescalar el resto de demanda divide por 1 − 1 = 0. Esa fila queda `peso_total` sin rango; la de competencia (peso 0) sí se calcula y no revienta.
 - `test_sensibilidad_zonas_identicas_no_se_cortan_ni_revientan` — Dos zonas con exactamente los mismos datos dan rectas idénticas: no hay cruce, la ganadora (la primera del orden) no cambia nunca y el cálculo no divide por una pendiente cero.
+- `test_un_radio_mayor_que_el_recolectado_avisa` — El recolector solo garantiza POIs hasta `RADIO_ZONA_M`: con un radio mayor las zonas del borde cuentan de menos y el número no lo delata. Con el radio por defecto no hay nada que avisar.
 
 ## `tests/test_locations.py`
 
@@ -1850,6 +1853,7 @@
 - `test_overpass_heartbeat_no_rompe_si_no_puede_escribir` — El heartbeat de Overpass no rompe el ciclo si no puede escribirse; deja un aviso en el log.
 - `test_overpass_main_sin_intervalo_hace_un_ciclo_y_cierra_el_cliente` — `main` de Overpass sin intervalo hace un único ciclo con el margen indicado y cierra el cliente.
 - `test_overpass_main_sin_margen_no_anade_ninguno` — El contenedor del recolector corre sin `--margin-deg`: el valor por defecto es el comportamiento real, y la cobertura ya la da la caja derivada de la rejilla.
+- `test_el_recolector_de_overpass_no_carga_scipy_ni_al_pedir` — El contenedor del recolector está limitado a 256 MB. Sacar de `grid` los bordes de la rejilla le metía scipy, y con un import dentro de la función solo se veía al pedir: por eso se llega a llamar a `fetch_pois`, sin red. En un proceso aparte, porque en este ya está todo importado.
 - `test_overpass_main_con_intervalo_repite_y_ctrl_c_sale_con_0` — `main` de Overpass con intervalo repite los ciclos esperando el intervalo en horas, y Ctrl+C sale con código 0.
 - `test_overpass_main_un_error_fatal_sale_con_1_y_cierra_el_cliente` — Un error fatal en `main` de Overpass sale con código 1 y cierra el cliente.
 - `test_overpass_main_sin_db_ni_csv_usa_las_rutas_de_siempre` — Sin `--db` ni `--csv`, `main` abre `data/mobility.db` y `data/raw/route_weather_data.csv`. Importa porque el contenedor del recolector lo lanza sin esas opciones: cambiar el defecto lo dejaría escribiendo en otra base.

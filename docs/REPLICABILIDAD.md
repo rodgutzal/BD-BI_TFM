@@ -466,7 +466,8 @@ localidad**. Solo con mover los puntos de las cuatro primeras no bastaba: la caj
 
 **El mismo acoplamiento dejaba un hueco en los datos reales de Malta.** No era solo un riesgo de una réplica:
 afectaba al propio proyecto. La rejilla de Malta (45 × 51) se pasaba de aquella caja unos 779 m al sur,
-886 m al norte y 550 m al oeste. Medido sobre los artefactos de `data/ml/` de ese día, recolectados con ella:
+886 m al norte y 550 m al oeste. Medido sobre los artefactos de `data/ml/` de ese día, recolectados con ella y antes
+de la recolección que se cuenta más abajo:
 
 - **433 de las 2295 celdas** tienen el centro fuera de la caja de POIs.
 - **235 de ellas tienen edificios**: 1519 de los 15 590 de la rejilla (**9,7 %**). De esas 235, **232 están
@@ -501,13 +502,23 @@ defecto, 0). Dos matices:
 - **No se pide nada más allá por los anillos de vecindad.** `CellCounts.from_pois` descarta los POIs que caen
   fuera de la rejilla, así que la vecindad de una celda del borde solo suma lo que hay dentro de la rejilla, se
   pida lo que se pida.
-- **Corregir el código no cambia los datos ya guardados.** Las celdas quedan cubiertas a partir de una
-  recolección hecha con la caja nueva y de regenerar `data/ml/`. El contenedor `poi-collector` lleva el código
-  dentro de la imagen: hasta reconstruirla (`docker compose build`) sigue pidiendo la caja antigua.
+**En los datos versionados de Malta la franja ya está cubierta.** El 27 de diciembre de 2026 los POIs se
+recolectaron a mano con `--margin-deg 0.023`, una caja que contiene entera la que hoy se deriva, y `data/ml/`
+se regeneró con ellos: 54 de aquellas 235 celdas tienen ya algún POI del recolector, y el cero de las demás es
+una observación. Lo que aporta el código es que las recolecciones siguientes no dependan de que alguien pase ese
+margen. El contenedor `poi-collector` lleva el código dentro de la imagen: hasta reconstruirla
+(`docker compose build`) sigue pidiendo la caja antigua.
 
-Del mismo tipo, aunque menor: el contexto de OSM (`bbox_franjas`, en `tools/download_osm_context.py`) se pide
-solo hasta `NORTH` y `EAST`, no hasta el borde real de la rejilla, así que la franja que se pasa tampoco se
-pide como contexto.
+**Deuda del mismo tipo, sin corregir.** Cuatro caminos siguen tomando como límite la caja configurada (`NORTH`
+y `EAST`) y no el borde real de la rejilla, que la sobrepasa:
+
+- `tools/download_osm_context.py` (`bbox_franjas`): la franja no se pide como contexto de OSM.
+- `tools/download_osm_history.py` (`bbox_franjas` y `area_configurada`): tampoco en el histórico del estudio de
+  riesgo de cierre.
+- `tools/build_cell_places.py` (`_bbox`): los límites de localidades y las calles con nombre se piden solo hasta
+  ahí.
+- `src/ml/closure_labels.py` (`distancia_al_borde_m`): mide la distancia al borde contra la caja configurada. Es
+  coherente con lo que descarga el histórico, así que esos dos habría que cambiarlos a la vez.
 
 ### 9.5 Lo que hubo que investigar a mano
 

@@ -490,10 +490,11 @@ def test_la_api_dice_por_que_puntua_sin_coste_si_el_artefacto_no_sirve(tmp_path,
 
 def test_importar_la_puntuacion_no_arrastra_el_panorama():
     """Code-review: por una constante de texto, el módulo de puntuación cargaba panorama -> grid (scipy) en todos sus
-    usuarios. En un proceso aparte, porque en este ya está todo importado."""
+    usuarios. Por lo mismo, el radio de zona no se lee del cliente de Overpass, que traería `requests`. En un proceso
+    aparte, porque en este ya está todo importado."""
     codigo = (
         "import sys, src.location_scoring; "
-        "print([m for m in ('scipy', 'src.ml.panorama', 'src.ml.grid') if m in sys.modules])"
+        "print([m for m in ('requests', 'scipy', 'src.ml.panorama', 'src.ml.grid') if m in sys.modules])"
     )
     salida = subprocess.run([sys.executable, "-c", codigo], cwd=ROOT, capture_output=True, text=True, check=True)
     assert salida.stdout.strip() == "[]"
