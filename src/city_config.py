@@ -33,8 +33,9 @@ LOCALIDADES: Dict[str, Tuple[float, float]] = {
 # Los intervalos de muestreo (src/route_extraction.py) están calculados para ESTE número de rutas dentro de las cuotas
 # gratuitas: con otra cantidad hay que recalcularlos.
 # Lo mismo con Foursquare: las llamadas de cada refresco crecen con las localidades y con la longitud de las rutas
-# (`foursquare_client.build_search_points`) y NADA avisa al pasar el tope gratuito. Antes de recolectar, cuenta los puntos
-# (ver DEFAULT_CORRIDOR_SPACING_KM).
+# (`foursquare_client.build_search_points`) y nada las frena: el recolector (`src/poi_extraction_foursquare.py`) las cuenta
+# y avisa en el log al pasar de `FREE_TIER_MONTHLY_LIMIT`, DESPUÉS de haberlas hecho. Antes de recolectar, cuenta los
+# puntos (ver DEFAULT_CORRIDOR_SPACING_KM).
 # Rutas de urban-mobility-analytics1 (hub Msida, todas cubiertas por TomTom)
 _RUTAS_HUB: List[Tuple[str, str]] = [
     ("Msida", "Gzira"),

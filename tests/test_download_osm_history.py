@@ -1579,6 +1579,85 @@ def test_la_caja_nueva_se_descarga_en_otra_carpeta_y_main_lo_explica(tmp_path, m
     assert nuevo["area"]["sur"] == 35.830 and nuevo["omitidos"] == [] and len(nuevo["archivos"]) == 7
 
 
+def _cliente_que_falla_en(fecha):
+    """Un espejo que responde a todo salvo a las consultas de datos de `fecha` (el canario sí lo contesta)."""
+    bueno = servidor_con_recuento(n=4)
+
+    def responder(consulta):
+        if "meta" not in consulta and f'[date:"{fecha}"]' in consulta:
+            return RuntimeError("caido")
+        return bueno(consulta)
+
+    return ClienteFalso({"https://x": responder})
+
+
+@pytest.mark.parametrize("instantes,sobrescribir", [(None, False), (["2024-01-01"], False), (None, True)])
+def test_una_descarga_fallida_en_la_carpeta_nueva_se_puede_reintentar(tmp_path, monkeypatch, instantes, sobrescribir):
+    """Regresión del QA: la huella de la caja vieja reconoce lo anclado por nombre, así que tras una primera pasada con un
+    trozo fallido la carpeta nueva quedaba rechazada para siempre. Tampoco debe omitir como «anclados» los recién bajados.
+    """
+    huella = _anclado(tmp_path / "vieja")
+    monkeypatch.setattr(dh.grid, "SOUTH", 35.830)
+    nueva = tmp_path / "nueva"
+    comun = {"pausa_s": 0, "rondas": 1, "log": lambda *_: None, "huella": huella}
+    primera = dh.descargar(_cliente_que_falla_en("2024-01-01T00:00:00Z"), nueva, None, **comun)
+    assert len(primera["archivos"]) == 5 and len(primera["fallidos"]) == 2
+
+    cliente = ClienteFalso({"https://x": servidor_con_recuento(n=4)})
+    segunda = dh.descargar(cliente, nueva, instantes, sobrescribir=sobrescribir, **comun)
+    assert len(segunda["archivos"]) == 7 and segunda["fallidos"] == [] and segunda["omitidos"] == []
+    assert segunda["area"]["sur"] == 35.830
+
+
+def test_interrumpir_el_primer_trozo_no_deja_la_carpeta_nueva_sin_poder_reintentar(tmp_path, monkeypatch):
+    """Un archivo escrito sin que el manifiesto declare su área sería indistinguible de uno anclado de la caja vieja: el
+    área se declara antes de escribir el primero."""
+    huella = _anclado(tmp_path / "vieja")
+    monkeypatch.setattr(dh.grid, "SOUTH", 35.830)
+    nueva = tmp_path / "nueva"
+    comun = {"pausa_s": 0, "log": lambda *_: None, "huella": huella}
+    with monkeypatch.context() as m:
+
+        def interrumpir(ruta):
+            raise KeyboardInterrupt
+
+        m.setattr(dh, "sha256_de", interrumpir)  # justo después de escribir el archivo y antes de anotarlo
+        with pytest.raises(KeyboardInterrupt):
+            dh.descargar(ClienteFalso({"https://x": servidor_con_recuento(n=4)}), nueva, None, **comun)
+    assert (nueva / "2022-01-01_0.json").exists()
+    cliente = ClienteFalso({"https://x": servidor_con_recuento(n=4)})
+    assert len(dh.descargar(cliente, nueva, None, **comun)["archivos"]) == 7
+
+
+@pytest.mark.parametrize("manifiesto", [None, "{ roto"])
+def test_sin_manifiesto_legible_la_huella_impide_pisar_la_carpeta_de_otra_caja(tmp_path, monkeypatch, manifiesto):
+    """Aquí la huella es la ÚNICA barrera (con manifiesto, este ya basta): sin este caso, quitar su comprobación al
+    descargar no hacía fallar nada."""
+    huella = _anclado(tmp_path)
+    if manifiesto is None:
+        (tmp_path / "manifest.json").unlink()
+    else:
+        (tmp_path / "manifest.json").write_text(manifiesto, encoding="utf-8")
+    antes = {p.name: p.read_bytes() for p in tmp_path.glob("*.json")}
+    monkeypatch.setattr(dh.grid, "SOUTH", 35.830)
+    cliente = ClienteFalso({"https://x": servidor_con_recuento(n=9)})
+    with pytest.raises(ValueError, match="la huella versionada registra otra área"):
+        dh.descargar(cliente, tmp_path, None, pausa_s=0, log=lambda *_: None, huella=huella)
+    assert cliente.session.llamadas == []
+    assert {p.name: p.read_bytes() for p in tmp_path.glob("*.json")} == antes
+
+
+def test_una_huella_sin_area_no_se_descarta_aunque_la_carpeta_declare_la_configurada(tmp_path):
+    """Solo se ignora una huella que DEMUESTRA ser de otra caja: una sin `area` sigue siendo un error, no una vía para
+    perder la protección de lo anclado."""
+    huella = _anclado(tmp_path)
+    del huella["area"]
+    cliente = ClienteFalso({"https://x": servidor_con_recuento(n=9)})
+    with pytest.raises(ValueError, match="la huella versionada registra otra área"):
+        dh.descargar(cliente, tmp_path, None, pausa_s=0, log=lambda *_: None, huella=huella)
+    assert cliente.session.llamadas == []
+
+
 def test_exigir_datos_verificados_detecta_una_alteracion_conjunta_si_se_da_la_huella(tmp_path):
     """Archivo y manifiesto alterados a juego: con la huella del repo, el análisis se niega."""
     _descargado_y_verificado(tmp_path)

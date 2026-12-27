@@ -174,16 +174,27 @@ def test_lo_que_se_escribe_graba_la_rejilla_actual(tmp_path, copia_ml):
     tabla = panorama.read_panorama(copia_ml).set_index("cell_id")
     conteos = panorama.read_counts(copia_ml)
     destino = tmp_path / "nuevo"
+    heredada = {grid.CLAVE_REJILLA: "heredada"}
     escritos = [
-        panorama.write_outputs(destino, tabla, conteos, {grid.CLAVE_REJILLA: "heredada"}),
+        panorama.write_outputs(destino, tabla, conteos, heredada),
         places.write_places(
             destino,
             pd.DataFrame([["r00c00", "", "", "", "", None]], columns=list(places.COLUMNAS)),
-            {},
+            heredada,
         ),
-        places.write_coast(destino, pd.DataFrame([["r00c00", 0, 0, "mar"]], columns=list(places.COLUMNAS_COSTA)), {}),
+        places.write_coast(
+            destino, pd.DataFrame([["r00c00", 0, 0, "mar"]], columns=list(places.COLUMNAS_COSTA)), heredada
+        ),
     ]
     assert [m[grid.CLAVE_REJILLA] for m in escritos] == [grid.huella_rejilla()] * 3
+
+
+@pytest.mark.parametrize("parte", ["SOUTH", "WEST", "DLAT", "DLON", "N_ROWS", "N_COLS"])
+def test_cada_parte_de_la_huella_cuenta_por_si_sola(monkeypatch, parte):
+    """Moviendo la configuración, el paso y el número de filas cambian acompañados, y una huella que olvidara uno seguiría
+    pasando: aquí se altera cada parte sola."""
+    monkeypatch.setattr(grid, parte, getattr(grid, parte) + 1)
+    assert grid.huella_rejilla() != grid.REJILLA_SIN_CLAVE
 
 
 def test_lo_generado_con_otra_rejilla_no_se_lee(tmp_path, copia_ml, monkeypatch):
@@ -241,6 +252,23 @@ def test_la_pantalla_avisa_si_costa_o_calles_son_de_otra_rejilla(copia_ml):
     assert len(avisos) == 2
     assert any("tools/build_coastline.py" in a for a in avisos)
     assert any("tools/build_cell_places.py" in a for a in avisos)
+
+
+def test_la_lista_de_mediciones_locales_coincide_con_las_marcas_del_codigo():
+    """El test de abajo se parametriza desde la lista, así que borrar una entrada solo le quitaba un caso. Aquí la otra
+    fuente son las marcas del código: toda constante marcada está en la lista y viceversa."""
+    marcadas = set()
+    for carpeta in ("src", "tools", "streamlit_app"):
+        for ruta in (ROOT / carpeta).rglob("*.py"):
+            pendiente = False
+            for linea in ruta.read_text(encoding="utf-8").splitlines():
+                if linea.startswith("# MEDICIÓN LOCAL"):
+                    pendiente = True
+                elif pendiente and not linea.startswith("#"):
+                    modulo = ".".join(ruta.relative_to(ROOT).with_suffix("").parts)
+                    marcadas.add(f"{modulo}.{linea.split('=')[0].split(':')[0].strip()}")
+                    pendiente = False
+    assert marcadas == set(city_config.MEDICIONES_LOCALES)
 
 
 @pytest.mark.parametrize("nombre", city_config.MEDICIONES_LOCALES)

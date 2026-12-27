@@ -73,7 +73,8 @@ pueden copiar a otra ciudad sin volver a elegirlos:
   Define el objetivo de la clasificación y se calibró al tráfico de Malta.
 - `DEFAULT_CORRIDOR_SPACING_KM` (`src/foursquare_client.py`): separación de los puntos de búsqueda, ajustada a la
   cuota gratuita con las localidades y rutas actuales. Con más localidades o rutas más largas hay más llamadas y
-  nada avisa al pasar el tope.
+  nada las frena: el recolector (`src/poi_extraction_foursquare.py`) las cuenta y avisa en el log al pasar de 500 en
+  el mes (`FREE_TIER_MONTHLY_LIMIT`), después de haberlas hecho.
 - `DEFAULT_ORS_INTERVAL_MIN` y `DEFAULT_TOMTOM_INTERVAL_MIN` (`src/route_extraction.py`): los intervalos de
   muestreo, calculados para el número de rutas actual (§4.2).
 

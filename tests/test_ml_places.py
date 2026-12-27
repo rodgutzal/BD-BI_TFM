@@ -226,6 +226,11 @@ def test_la_herramienta_asigna_desde_una_respuesta_guardada(tmp_path, monkeypatc
         json.dumps({"elements": [calle("Triq tal-Prova", (lat, lon), (lat, lon + 0.001))]}), "utf-8"
     )
     monkeypatch.setattr(tool, "pedir", lambda *a, **k: pytest.fail("no debe pedir nada"))
+    # Un nivel distinto del de Malta: con el 8 de siempre, un manifiesto que lo llevara escrito a mano pasaría igual.
+    monkeypatch.setattr(city_config, "NIVEL_LOCALIDAD", 9)
+    cuadro_crudo = json.loads(crudo.read_text(encoding="utf-8"))
+    cuadro_crudo["elements"][0]["tags"]["admin_level"] = "9"
+    crudo.write_text(json.dumps(cuadro_crudo), encoding="utf-8")
     argv = ["--data-dir", str(destino), "--crudo", str(crudo), "--crudo-calles", str(crudo_calles)]
     assert tool.main(argv) == 0
     lugares = places.read_places(destino)
@@ -235,6 +240,7 @@ def test_la_herramienta_asigna_desde_una_respuesta_guardada(tmp_path, monkeypatc
     manifiesto = json.loads((destino / places.ARCHIVOS["manifest"]).read_text(encoding="utf-8"))
     assert manifiesto["base_osm"] == "2026-11-15T00:00:00Z" and manifiesto["localidades"] == 1
     assert manifiesto["calles"] == 1 and "highway" in manifiesto["consulta_calles"]
+    assert manifiesto["nivel_admin"] == 9
     assert (destino / "panorama.csv").read_bytes() == antes  # el panorama no cambia
 
 

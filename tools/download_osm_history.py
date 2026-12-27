@@ -378,6 +378,12 @@ def descargar(
     - Una carpeta guarda UNA sola área: si ya hay archivos de otra, lanza `ValueError` sin pedir ni escribir nada, también con
       `sobrescribir`. `area` es una por manifiesto, así que mezclar haría que afirmara una cobertura que los archivos
       conservados (anclados, de otros instantes o de un trozo que falle) no tienen.
+    - La huella reconoce lo anclado por NOMBRE, y los nombres son iguales en cualquier caja. Por eso, si es de otra área y el
+      manifiesto de la carpeta ya declara la configurada, no habla de esta carpeta y no se le aplica: sin eso, una descarga
+      en carpeta nueva con un trozo fallido no se podía reintentar. El manifiesto se guarda antes del primer trozo para que
+      ningún archivo exista sin su área declarada.
+    - LÍMITE: sin huella y sin un manifiesto legible no hay nada que diga de qué caja son los archivos y se reescriben (el
+      manifiesto que resulta solo lista lo descargado entonces).
     """
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -394,6 +400,10 @@ def descargar(
         except (OSError, ValueError, AttributeError):
             previos = {}
     previos = {a: d for a, d in previos.items() if (out_dir / a).exists()}
+    # `not in (None, ...)`: una huella sin `area` no demuestra ser de otra caja, así que sigue protegiendo y se rechaza.
+    if huella is not None and area_previa == area_configurada() and huella.get("area") not in (None, area_previa):
+        log("   La huella versionada es de otra área y esta carpeta ya declara la configurada: no se le aplica.")
+        huella = None
     registradas = [(area_previa, "el manifest.json de la carpeta")] if previos else []
     if huella is not None and any((out_dir / a).exists() for a in huella.get("archivos", {})):
         registradas.append((huella.get("area"), "la huella versionada"))
@@ -411,6 +421,7 @@ def descargar(
     }
     # (espejo, fecha) -> None si el espejo respeta esa fecha, o el motivo definitivo si no (se verifica una vez por par)
     verificados: Dict[Tuple[str, str], Optional[str]] = {}
+    _guardar_manifiesto(out_dir, manifiesto)  # la carpeta declara su área antes de recibir ningún archivo
     for k, (nombre, franja, fecha, consulta) in enumerate(trabajo):
         t0 = time.perf_counter()
         archivo = f"{nombre}_{franja}.json"

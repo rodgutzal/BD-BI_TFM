@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**75 archivos · 1698 funciones de test · 2058 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**75 archivos · 1704 funciones de test · 2072 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -20,7 +20,7 @@
 | [`tests/test_causal_analysis.py`](#teststest_causal_analysispy) | 49 | 59 |
 | [`tests/test_celdas_coropleticas.py`](#teststest_celdas_coropleticaspy) | 13 | 14 |
 | [`tests/test_check_collection_gaps.py`](#teststest_check_collection_gapspy) | 10 | 10 |
-| [`tests/test_city_config.py`](#teststest_city_configpy) | 12 | 17+ |
+| [`tests/test_city_config.py`](#teststest_city_configpy) | 14 | 24+ |
 | [`tests/test_closure_features.py`](#teststest_closure_featurespy) | 22 | 23+ |
 | [`tests/test_closure_labels.py`](#teststest_closure_labelspy) | 93 | 175+ |
 | [`tests/test_closure_validation.py`](#teststest_closure_validationpy) | 32 | 37+ |
@@ -34,7 +34,7 @@
 | [`tests/test_database.py`](#teststest_databasepy) | 11 | 13+ |
 | [`tests/test_database_windows.py`](#teststest_database_windowspy) | 12 | 12 |
 | [`tests/test_demographics.py`](#teststest_demographicspy) | 15 | 15 |
-| [`tests/test_download_osm_history.py`](#teststest_download_osm_historypy) | 133 | 182+ |
+| [`tests/test_download_osm_history.py`](#teststest_download_osm_historypy) | 137 | 189+ |
 | [`tests/test_ensemble_predictor.py`](#teststest_ensemble_predictorpy) | 17 | 17 |
 | [`tests/test_forecasting.py`](#teststest_forecastingpy) | 9 | 9 |
 | [`tests/test_formatter_pins.py`](#teststest_formatter_pinspy) | 4 | 4 |
@@ -338,10 +338,12 @@
 - `test_la_huella_cambia_solo_si_cambian_las_celdas` ×6 — Dos configuraciones con los mismos `cell_id` en los mismos lugares no pueden dar por rancio nada; cualquier otra diferencia sí, aunque el número de filas y columnas no se mueva.
 - `test_un_artefacto_sin_clave_queda_rancio_si_la_configuracion_cambia` — El caso que de verdad ocurrirá al replicar: se edita city_config y data/ml/ sigue siendo el de Malta, sin clave. Darlo por bueno mezclaría celdas de dos rejillas sin ningún aviso.
 - `test_lo_que_se_escribe_graba_la_rejilla_actual` — Los tres escritores graban la huella, y pisan la que venga heredada de otro manifiesto (la herramienta que deriva un panorama de otro copia claves del anterior).
+- `test_cada_parte_de_la_huella_cuenta_por_si_sola` ×6 — Moviendo la configuración, el paso y el número de filas cambian acompañados, y una huella que olvidara uno seguiría pasando: aquí se altera cada parte sola.
 - `test_lo_generado_con_otra_rejilla_no_se_lee` — Se genera un artefacto, se cambia la rejilla y se lee: cada lector lo rechaza y dice qué pasa. Incluye `verificar=False`, que salta los hashes pero no puede saltarse esto.
 - `test_sin_manifiesto_no_se_leen_celdas_ni_sin_verificar` — Sin manifiesto no hay forma de saber de qué rejilla son los `cell_id`.
 - `test_la_pantalla_dice_que_el_panorama_es_de_otra_rejilla` — Quien cambia la configuración tiene que saber por qué desapareció el panorama y con qué se regenera.
 - `test_la_pantalla_avisa_si_costa_o_calles_son_de_otra_rejilla` — Con el panorama regenerado pero no la costa ni las calles, la pantalla degradaría en silencio («cerca de …»). Con todo al día no debe avisar.
+- `test_la_lista_de_mediciones_locales_coincide_con_las_marcas_del_codigo` — El test de abajo se parametriza desde la lista, así que borrar una entrada solo le quitaba un caso. Aquí la otra fuente son las marcas del código: toda constante marcada está en la lista y viceversa.
 - `test_cada_medicion_local_esta_marcada_y_no_es_configuracion` — Un número medido en Malta que pareciera un parámetro se copiaría a otra ciudad como si valiera. Cada uno lleva la marca justo encima de su definición y no existe en city_config.
 
 ## `tests/test_closure_features.py`
@@ -920,6 +922,10 @@
 - `test_la_huella_y_el_manifiesto_se_comparan_por_separado` ×2 — Cualquiera de los dos que declare otra caja basta: el manifiesto vive junto a los datos y se puede reescribir, y una huella sin `area` no dice para qué caja se ancló.
 - `test_no_se_descarga_otra_caja_sobre_la_misma_carpeta` ×3 — El agravante: al volver a descargar tras el cambio, los archivos conservados (anclados o de otros instantes) seguían en la carpeta mientras `area` pasaba a la caja nueva. Ahora no se pide ni se escribe nada.
 - `test_la_caja_nueva_se_descarga_en_otra_carpeta_y_main_lo_explica` — La salida que promete el mensaje existe: una carpeta vacía se descarga aunque la huella sea de la caja vieja. Y sobre la carpeta vieja, la descarga y `--verificar` salen con 1 sin traceback ni marcar nada como INCOMPLETO.
+- `test_una_descarga_fallida_en_la_carpeta_nueva_se_puede_reintentar` ×3 — Regresión del QA: la huella de la caja vieja reconoce lo anclado por nombre, así que tras una primera pasada con un trozo fallido la carpeta nueva quedaba rechazada para siempre. Tampoco debe omitir como «anclados» los recién bajados.
+- `test_interrumpir_el_primer_trozo_no_deja_la_carpeta_nueva_sin_poder_reintentar` — Un archivo escrito sin que el manifiesto declare su área sería indistinguible de uno anclado de la caja vieja: el área se declara antes de escribir el primero.
+- `test_sin_manifiesto_legible_la_huella_impide_pisar_la_carpeta_de_otra_caja` ×2 — Aquí la huella es la ÚNICA barrera (con manifiesto, este ya basta): sin este caso, quitar su comprobación al descargar no hacía fallar nada.
+- `test_una_huella_sin_area_no_se_descarta_aunque_la_carpeta_declare_la_configurada` — Solo se ignora una huella que DEMUESTRA ser de otra caja: una sin `area` sigue siendo un error, no una vía para perder la protección de lo anclado.
 - `test_exigir_datos_verificados_detecta_una_alteracion_conjunta_si_se_da_la_huella` — Archivo y manifiesto alterados a juego: con la huella del repo, el análisis se niega.
 - `test_escribir_huella_se_niega_a_anclar_un_archivo_distinto_del_verificado` — Si en disco hay otro archivo (descarga interrumpida) con el manifiesto antiguo «completo», no se ancla su hash viejo.
 - `test_main_con_una_huella_rota_sale_con_error_claro_no_con_un_traceback` — Una huella ilegible no se ignora en silencio, pero tampoco revienta: mensaje y código 1 (en cualquier modo).
