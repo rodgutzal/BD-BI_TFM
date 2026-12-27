@@ -29,22 +29,23 @@ unos datos concretos, y varias de esas calibraciones solo existen porque alguien
 
 ## 1. Inventario de ataduras a Malta
 
-Cada fila está comprobada en el código. Las líneas corresponden al estado del repositorio en diciembre de 2026.
+Cada fila está comprobada en el código. La tabla cita por nombre y no por número de línea, que se desplaza.
 
 | Dónde | Qué está atado |
 |---|---|
-| `src/locations.py:22-55` | **7 localidades** con latitud/longitud fijas (`:23-29`) y **12 rutas** entre ellas (`:35-40` y `:46-51`) |
-| `src/ml/grid.py:21-22` | Extensión de la rejilla escrita a mano: **35,840–35,940 N** y **14,440–14,580 E** |
-| `src/ml/places.py:37` | `NIVEL_LOCALIDAD = 8`, el nivel administrativo de los consejos locales malteses en OpenStreetMap |
-| `src/location_scoring.py:44` | `FOOD_DRINK_OSM_COVERAGE = 0.611`, **medido en una sola zona de Malta** (ver §5) |
-| `src/demographics_extraction.py:340` | `country/MLT` como valor por defecto de `--country`. **No es solo una etiqueta**: con ese DCID se pide la serie nacional (`:283-284`) y de ella sale la tasa de crecimiento que lleva la población de cada zona a un año común. Esa población es el criterio «demanda», así que un país por defecto equivocado **escalaría las zonas de la ciudad nueva con el crecimiento de Malta**. El texto de ayuda del propio parámetro (`:341`), que dice que sirve «solo para la referencia nacional del diagnóstico», está desfasado respecto al código |
-| `src/foursquare_client.py:119-216` | Reglas de categorías: «Ajustado tras revisar nombres reales devueltos por Foursquare **para Malta**» (el comentario está en `:119-121`; las reglas ocupan hasta `:216`) |
-| `src/foursquare_client.py:89-90` | Distancias calculadas con aproximación **plana**, justificada «a la escala de Malta, donde ningún corredor supera ~10km» |
-| `src/poi_client.py:198-210` | El rectángulo de consulta a Overpass se deriva de las 7 localidades, con un margen de 0,015° |
-| `tools/download_osm_history.py:151` | `CANARIO_BBOX`, una caja de prueba fija dentro de Malta, independiente de la rejilla |
+| `src/city_config.py`: `LOCALIDADES`, `RUTAS` | **7 localidades** con latitud/longitud fijas y **12 rutas** entre ellas. Configuración: se cambia ahí |
+| `src/city_config.py`: `SOUTH`, `NORTH`, `WEST`, `EAST` | Extensión de la rejilla escrita a mano: **35,840–35,940 N** y **14,440–14,580 E**. Configuración: al cambiarla, los artefactos por celda quedan rancios (§4.3) |
+| `src/city_config.py`: `NIVEL_LOCALIDAD`, `IDIOMA_NOMBRES_OSM` | `8`, el nivel administrativo de los consejos locales malteses en OpenStreetMap, y el idioma preferido de los nombres. Configuración |
+| `src/location_scoring.py`: `FOOD_DRINK_OSM_COVERAGE` | `0.611`, **medido en una sola zona de Malta** (ver §5). No es configuración: va marcado como «MEDICIÓN LOCAL» |
+| `src/city_config.py`: `PAIS_DATA_COMMONS` | `country/MLT`, el valor por defecto de `--country`. **No es solo una etiqueta**: con ese DCID se pide la serie nacional y de ella sale la tasa de crecimiento que lleva la población de cada zona a un año común. Esa población es el criterio «demanda», así que un país equivocado **escalaría las zonas de la ciudad nueva con el crecimiento de Malta** |
+| `src/foursquare_client.py`: `_CATEGORY_RULES` | Reglas de categorías «ajustado tras revisar nombres reales devueltos por Foursquare **para Malta**». Marcadas como «MEDICIÓN LOCAL» |
+| `src/forecasting.py`: `ORDER`, `SEASONAL_ORDER`, `VALIDATION_NOTE` | Órdenes del pronóstico elegidos, y nota de validación escrita, sobre el tráfico de Malta. Marcados como «MEDICIÓN LOCAL» |
+| `src/foursquare_client.py`: `build_search_points` | Distancias calculadas con aproximación **plana**, justificada «a la escala de Malta, donde ningún corredor supera ~10km» |
+| `src/poi_client.py`: `fetch_pois` | El rectángulo de consulta a Overpass se deriva de las localidades, con un margen de 0,015° |
+| `src/city_config.py`: `CANARIO_BBOX`, `CANARIO_MIN_ELEMENTOS`, `BBOX_COSTA` | La caja de prueba de los espejos de Overpass y la de la línea de costa, independientes de la rejilla. Configuración |
 | `src/business_type_classifier.py`, `src/sectores.py` | Palabras clave y catálogo de sectores **en español** |
 | `data/text/*.psv`, `data/ml/text_classifier.json` | Frases de entrenamiento del clasificador de texto, **en español** |
-| `src/route_extraction.py:48-52` | Los intervalos de muestreo (**15 min** ORS, **27 min** TomTom) están «calculados para 12 rutas dentro de las cuotas gratuitas» |
+| `src/route_extraction.py`: `DEFAULT_ORS_INTERVAL_MIN`, `DEFAULT_TOMTOM_INTERVAL_MIN` | Los intervalos de muestreo (**15 min** ORS, **27 min** TomTom) están «calculados para 12 rutas dentro de las cuotas gratuitas» |
 | Dashboards | Zoom fijo: `panorama_section.py` (`ZOOM_ISLA = 10.5`, `ZOOM_CELDA = 15.5`), `recommendation_dashboard.py` (`ZOOM_ISLA = 11.5`, `ZOOM_ZONA = 13.5`) y `maps_dashboard.py` (`zoom=11.5` en `render_route_map`); y textos que nombran Malta |
 
 Además, hay **supuestos de Malta escritos dentro de la lógica del ML**, que no son constantes de
@@ -57,15 +58,15 @@ edificios de Malta son `building=yes`»), el recuento de mayoristas cartografiad
 > «hoy hay un solo mayorista cartografiado» y `:81` habla de «3 mayoristas»—. No conviene citar la cifra
 > en la memoria sin resolver antes cuál es la correcta.
 
-**No existe ningún archivo de configuración de ciudad.** Se buscó `city`, `ciudad`, `CITY_`, YAML, TOML,
-INI, `.env` y variables de entorno: los archivos de configuración versionados son `.env.example`,
-`pyproject.toml`, `docker-compose.yml`, `Dockerfile`, el flujo de CI y `src/config.py`, y ninguna de sus
-variables se refiere a una ciudad. `src/config.py` contiene claves de API, la conexión a la base y la elección de
-proveedor de tráfico (`get_data_source()`, `:53-63`).
+**La configuración de ciudad está en `src/city_config.py`** (un módulo de Python). Reúne las filas de la
+tabla marcadas como configuración; el resto sigue atado. No reúne el idioma del texto libre (palabras clave,
+catálogo de sectores y frases de entrenamiento), que no es un parámetro, ni el tamaño de celda, que es una
+decisión de método, ni las mediciones locales, enumeradas en `MEDICIONES_LOCALES`. `src/config.py` sigue
+conteniendo claves de API, la conexión a la base y la elección de proveedor de tráfico.
 
 ### Cuánto acoplamiento hay, medido
 
-El borrador de trabajo estimaba que extraer una configuración de ciudad «toca 14 módulos y unas 15
+El borrador de trabajo, anterior a la extracción, estimaba que una configuración de ciudad «toca 14 módulos y unas 15
 pruebas». Medido con el AST de Python sobre los archivos que importan `src.locations` o `src.ml.grid`, o
 que usan `NIVEL_LOCALIDAD` o `FOOD_DRINK_OSM_COVERAGE`:
 
@@ -83,8 +84,8 @@ más (20 frente a 15).
 Un inventario honesto tiene que decir también qué no está atado, o la sección se vuelve una lista de
 defectos en vez de un análisis.
 
-- **La rejilla no está escrita a mano, se deriva.** `src/ml/grid.py:18` fija el tamaño de celda en
-  **250 m** y el número de filas y columnas sale de la extensión: `N_ROWS = 45`, `N_COLS = 51`,
+- **La rejilla no está escrita a mano, se deriva.** `src/ml/grid.py` fija el tamaño de celda en
+  **250 m** (`CELL_SIZE_M`) y el número de filas y columnas sale de la extensión: `N_ROWS = 45`, `N_COLS = 51`,
   **2.295 celdas** (comprobado ejecutando el módulo). Cambiar el rectángulo recalcula todo solo. Lo atado
   es el rectángulo, no la maquinaria.
 - **La resolución de zonas demográficas es por nombre**, no por identificador maltés
@@ -165,8 +166,11 @@ El clasificador de texto es un caso aparte: se entrena con `data/text/*.psv`, **
 Overpass. Una ciudad de otro idioma no necesita regenerarlo: necesita **reescribir las frases de
 entrenamiento**.
 
-La rejilla, en cambio, no es un artefacto de `data/ml/`: son constantes en `src/ml/grid.py`, y por eso
-aparece en el inventario de código del §1 y no aquí.
+La rejilla, en cambio, no es un artefacto de `data/ml/`: es configuración, y por eso aparece en el
+inventario del §1 y no aquí. Lo que sí hace cada artefacto por celda es **grabar en su manifiesto la rejilla
+con que se generó**: al leerlo se compara y, si no coincide, se declara rancio y no se usa. Los artefactos
+versionados son anteriores a esa clave y se les atribuye la rejilla de Malta, así que dejan de valer en cuanto
+se cambia.
 
 ---
 
@@ -175,7 +179,7 @@ aparece en el inventario de código del §1 y no aquí.
 Este es el ejemplo que mejor explica por qué replicar no es portar, y merece ir en la memoria con detalle.
 
 Overpass ve menos restaurantes que Foursquare. Para la categoría de restauración, el conteo de competencia
-se corrige dividiendo por `FOOD_DRINK_OSM_COVERAGE = 0.611` (`src/location_scoring.py:44`).
+se corrige dividiendo por `FOOD_DRINK_OSM_COVERAGE = 0.611` (`src/location_scoring.py`).
 
 Conviene decir con precisión qué significa ese 61,1 %, porque es fácil contarlo mal —y esta misma sección
 lo contó mal en un borrador—. El código dice que Overpass ve «~61 % de los restaurantes reales **que ve
@@ -208,9 +212,9 @@ desconocido, y hoy no hay manera de volver a medirlo ni siquiera en Malta sin re
 Foursquare.** Es una constante calibrada, no un parámetro de configuración, y la diferencia entre ambas
 cosas es justo lo que hace que «cambiar la ciudad» no sea un refactor.
 
-**Recomendación derivada:** las constantes de este tipo deberían estar marcadas en el código como
-*medición local*, separadas de las que son configuración, para que nadie las copie a otra ciudad
-suponiéndolas universales.
+**Lo que se hizo al respecto:** las constantes de este tipo están marcadas en el código como
+*MEDICIÓN LOCAL* y enumeradas en `city_config.MEDICIONES_LOCALES`, fuera de la configuración, para que nadie
+las copie a otra ciudad suponiéndolas universales.
 
 ---
 

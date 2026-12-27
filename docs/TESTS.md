@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**74 archivos · 1681 funciones de test · 2029 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**75 archivos · 1692 funciones de test · 2045 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -20,6 +20,7 @@
 | [`tests/test_causal_analysis.py`](#teststest_causal_analysispy) | 49 | 59 |
 | [`tests/test_celdas_coropleticas.py`](#teststest_celdas_coropleticaspy) | 13 | 14 |
 | [`tests/test_check_collection_gaps.py`](#teststest_check_collection_gapspy) | 10 | 10 |
+| [`tests/test_city_config.py`](#teststest_city_configpy) | 11 | 16+ |
 | [`tests/test_closure_features.py`](#teststest_closure_featurespy) | 22 | 23+ |
 | [`tests/test_closure_labels.py`](#teststest_closure_labelspy) | 93 | 175+ |
 | [`tests/test_closure_validation.py`](#teststest_closure_validationpy) | 32 | 37+ |
@@ -325,6 +326,22 @@
 - `test_report_avisa_si_ahora_mismo_no_llega_trafico` — El informe avisa «AHORA MISMO» si el último dato es antiguo y devuelve su edad.
 - `test_report_mide_el_tiempo_total_sin_datos` — El informe cuenta los huecos y suma el tiempo total sin datos, sin avisar de sequía actual si los datos son recientes.
 - `test_report_sin_datos` — Sin datos, el informe devuelve cero huecos y escribe «Sin datos».
+
+## `tests/test_city_config.py`
+
+> Configuración de ciudad (src/city_config.py) y huella de rejilla de los artefactos por celda de data/ml/.
+
+- `test_la_configuracion_llega_a_quien_la_usa` — Cambiar city_config cambia localidades, rutas, rejilla, nivel administrativo, idioma de los nombres, costa y canario. Importa porque una clave que nadie lee haría creer que se replicó la ciudad mientras todo sigue en Malta.
+- `test_el_pais_de_data_commons_sale_de_la_configuracion` — El país decide la tasa de crecimiento de la población: un `--country` fijado a Malta escalaría otra ciudad con el crecimiento maltés (docs/REPLICABILIDAD.md).
+- `test_la_rejilla_configurada_es_la_de_los_artefactos_versionados` — Los artefactos de data/ml/ no traen la clave y se les atribuye la rejilla histórica: con la configuración de Malta deben seguir valiendo. Si alguien mueve la rejilla, este test dice que hay que regenerarlos.
+- `test_la_huella_cambia_solo_si_cambian_las_celdas` ×6 — Dos configuraciones con los mismos `cell_id` en los mismos lugares no pueden dar por rancio nada; cualquier otra diferencia sí, aunque el número de filas y columnas no se mueva.
+- `test_un_artefacto_sin_clave_queda_rancio_si_la_configuracion_cambia` — El caso que de verdad ocurrirá al replicar: se edita city_config y data/ml/ sigue siendo el de Malta, sin clave. Darlo por bueno mezclaría celdas de dos rejillas sin ningún aviso.
+- `test_lo_que_se_escribe_graba_la_rejilla_actual` — Los tres escritores graban la huella, y pisan la que venga heredada de otro manifiesto (la herramienta que deriva un panorama de otro copia claves del anterior).
+- `test_lo_generado_con_otra_rejilla_no_se_lee` — Se genera un artefacto, se cambia la rejilla y se lee: cada lector lo rechaza y dice qué pasa. Incluye `verificar=False`, que salta los hashes pero no puede saltarse esto.
+- `test_sin_manifiesto_no_se_leen_celdas_ni_sin_verificar` — Sin manifiesto no hay forma de saber de qué rejilla son los `cell_id`.
+- `test_la_pantalla_dice_que_el_panorama_es_de_otra_rejilla` — Quien cambia la configuración tiene que saber por qué desapareció el panorama y con qué se regenera.
+- `test_la_pantalla_avisa_si_costa_o_calles_son_de_otra_rejilla` — Con el panorama regenerado pero no la costa ni las calles, la pantalla degradaría en silencio («cerca de …»). Con todo al día no debe avisar.
+- `test_cada_medicion_local_esta_marcada_y_no_es_configuracion` — Un número medido en Malta que pareciera un parámetro se copiaría a otra ciudad como si valiera. Cada uno lleva la marca justo encima de su definición y no existe en city_config.
 
 ## `tests/test_closure_features.py`
 

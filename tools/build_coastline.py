@@ -29,14 +29,13 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from src import city_config  # noqa: E402
 from src.ml import grid, panorama, places  # noqa: E402
 from src.poi_client import OverpassClient  # noqa: E402
 
 TIMEOUT_SERVIDOR_S = 150
 TIMEOUT_HTTP_S = 240
-# Archipiélago maltés (sur, oeste, norte, este): verificado, con él los 93 tramos cierran en 36 anillos y ninguno queda
-# abierto. NO usar el bbox de la rejilla (ver arriba).
-BBOX_ARCHIPIELAGO = (35.76, 14.15, 36.11, 14.62)
+BBOX_ARCHIPIELAGO = city_config.BBOX_COSTA  # NO usar el bbox de la rejilla (ver arriba)
 
 
 def construir_consulta() -> str:

@@ -84,7 +84,8 @@ BD_BI_TFM/
 │   └── 01_init.sql               ← esquema de TimescaleDB (tabla traffic_trips + continuous aggregate)
 ├── src/
 │   ├── config.py                 ← claves de API, DATA_SOURCE, config de TimescaleDB
-│   ├── locations.py              ← ubicaciones y las 12 rutas fusionadas
+│   ├── city_config.py            ← configuración de la ciudad: localidades, rutas, rejilla y fuentes externas
+│   ├── locations.py              ← ubicaciones y las 12 rutas fusionadas, como objetos
 │   ├── ors_client.py             ← cliente OpenRouteService (nuevo, extraído del script original)
 │   ├── tomtom_client.py          ← cliente TomTom
 │   ├── weather_client.py         ← cliente OpenWeather (con cache)
@@ -588,6 +589,7 @@ Convenciones: un archivo por módulo o tema; **ningún test toca `data/mobility.
 | `test_formatter_pins.py` | Las versiones fijadas de black e isort coinciden en el workflow, `requirements-dev.txt` y el README, y el CI comprueba el formato (sin neutralizar el paso con `|| true`) de todos los archivos de código, que existen, con la configuración de `pyproject.toml` |
 | `test_merge_legacy_data.py` | La fusión heredada se detiene, sin tocar la base, si falta el CSV de TomTom (que ya no se publica) |
 | `test_hybrid_scheduler.py` | `HybridScheduler`: cada fuente con su propio reloj, primer ciclo inmediato y cierre por señal. **Ojo:** simula la lógica con una función auxiliar en vez de ejecutar `run()`; el bucle real lo prueba `test_collector.py` |
+| `test_city_config.py` | Configuración de ciudad: cambiarla llega a quien la usa; cada artefacto por celda graba su rejilla y uno de otra rejilla (o sin clave, si la configuración ya no es la de Malta) se declara rancio con el motivo; las mediciones locales van marcadas y no son configuración |
 | `test_collector.py` | `DataCollector` de punta a punta con clientes falsos y sin esperas: un ciclo guarda las 12 rutas en CSV y SQLite, clima por lugar, umbral de "Alta demora" (>20 min, estricto), tolerancia a fallos de clima/ruta/guardado, TimescaleDB solo con configuración, heartbeat (redirigido, no toca `logs/`), medallón incremental (cada ciclo procesa solo sus filas), el bucle real de `HybridScheduler` y la parada por Ctrl+C o SIGTERM (el ciclo en curso termina y se guarda, los clientes se cierran al salir, una segunda señal sale ya y el compose da 90 s de gracia) |
 | `test_ml_grid.py` | Rejilla de 250 m (fija, 45×51 celdas, bordes, identificadores, vecindad por anillos sin dar la vuelta) y conteos por celda × subcategoría (`Selector`, POIs fuera de la rejilla, tabla precalculada) |
 | `test_ml_inputs_bundle.py` | Fase 1c: paquete de entrada del ML para entrenar en otra máquina — hash de tablas independiente del orden, exportación idéntica a la base de origen (que no se toca), rutas agregadas, tablas opcionales ausentes, negativa a pisar o a exportar sobre la base, verificación contra el manifiesto (valor alterado, filas perdidas, tabla ausente, formato), contexto de OSM dentro del paquete con prioridad del directorio, procedencia de resultados, las herramientas aceptan el paquete en `--db` y requirements-ml.txt fija versiones exactas (y requirements.txt fija scipy y statsmodels) |

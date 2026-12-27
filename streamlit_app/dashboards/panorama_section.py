@@ -72,6 +72,20 @@ def load_coast(ruta: Path):
     return _cargar_costa(str(ruta), manifiesto.read_text(encoding="utf-8"))
 
 
+def avisos_de_rejilla(ruta: Path) -> List[str]:
+    """Por qué la costa o las calles presentes en `ruta` no se usan por ser de otra rejilla. Sin este aviso la pantalla
+    degradaría en silencio («cerca de …») y quien cambió la configuración no sabría qué regenerar. El panorama no entra:
+    si está rancio, la sección entera ya lo dice."""
+    avisos = []
+    for nombre, verificar in (
+        (places.ARCHIVOS_COSTA["manifest"], places.verify_coast),
+        (places.ARCHIVOS["manifest"], places.verify_places),
+    ):
+        if (ruta / nombre).exists():
+            avisos += [f"`{nombre}`: {p}" for p in verificar(ruta) if p.startswith("artefacto rancio")]
+    return avisos
+
+
 def load_data(ruta: Path):
     """(panorama guardado, conteos, manifiesto) o (None, None, motivo) si la tabla falta o no coincide con su manifiesto.
 
@@ -611,6 +625,9 @@ def render_panorama_section(
         "las tres lentes están muy correlacionadas porque miden sobre todo cuán urbana es la celda, y los datos no permiten "
         "aprender cuánto vale cada una."
     )
+
+    for aviso in avisos_de_rejilla(ruta):
+        st.warning(aviso)
 
     con_brecha = bool(guardado.loc[guardado["perfil"] == categoria, "brecha_relativa"].notna().any())
     perfil, avisos = render_profile_controls(categoria, base, counts, con_brecha)

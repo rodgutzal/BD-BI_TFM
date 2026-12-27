@@ -54,6 +54,7 @@ from typing import Dict, List, Optional, Tuple
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from src import city_config  # noqa: E402
 from src.ml import grid  # noqa: E402
 from src.ml.closure_features import CATEGORIAS as CATEGORIAS_PROTOCOLO  # noqa: E402
 from src.poi_client import CATEGORY_TAGS, OverpassClient, _parse_spec  # noqa: E402
@@ -145,11 +146,11 @@ def plan(instantes: Optional[List[str]] = None) -> List[Tuple[str, int, Optional
     return trabajo
 
 
-# Canario para saber si un espejo respeta `[date:]`. Zona del centro de Sliema/Gzira, editada sin parar: se pide UNA VEZ POR
+# Canario para saber si un espejo respeta `[date:]`. Una zona editada sin parar (ver city_config): se pide UNA VEZ POR
 # FECHA que se vaya a pedir y se comprueba por las dos caras (medido en overpass-api.de: con el mapa actual, 243 de 283
 # elementos de esta zona tienen una versión posterior a 2022).
-CANARIO_BBOX = (35.895, 14.480, 35.915, 14.510)
-CANARIO_MIN_ELEMENTOS = 20
+CANARIO_BBOX = city_config.CANARIO_BBOX
+CANARIO_MIN_ELEMENTOS = city_config.CANARIO_MIN_ELEMENTOS
 # Debe haber alguna versión de los 2 años anteriores a la fecha; si no, el espejo va atrasado.
 CANARIO_VENTANA_DIAS = 730
 FORMATO_FECHA = "%Y-%m-%dT%H:%M:%SZ"

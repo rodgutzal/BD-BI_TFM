@@ -164,7 +164,7 @@ independiente — no ciclos alternados, cada fuente respeta su propio
 intervalo sin importar qué esté haciendo la otra.
 
 **Números calculados y verificados** (con las 12 rutas de
-`src/locations.py`):
+`src/city_config.py`):
 
 | Fuente | Cuota real | Intervalo elegido | Uso resultante |
 |---|---|---|---|
@@ -177,7 +177,7 @@ combinado de ambas se suma) no se convierte en el nuevo cuello de
 botella: su free tier permite 1.000.000 de llamadas/mes, muy por encima
 del uso combinado estimado (~32.000/mes).
 
-**Si cambia el número de rutas** (`src/locations.py`), estos intervalos
+**Si cambia el número de rutas** (`src/city_config.py`), estos intervalos
 dejan de ser válidos — hay que recalcular. La fórmula: `intervalo_min =
 (días_del_mes × 24 × 60) / (cuota_mensual / número_de_rutas)`.
 

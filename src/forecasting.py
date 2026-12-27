@@ -24,7 +24,9 @@ import numpy as np
 import pandas as pd
 
 SEASONAL_PERIOD = 24
+# MEDICIÓN LOCAL (Malta), NO es configuración: órdenes elegidos validando sobre el tráfico de Malta.
 ORDER = (1, 0, 1)
+# MEDICIÓN LOCAL (Malta), NO es configuración: ídem.
 SEASONAL_ORDER = (0, 1, 1, SEASONAL_PERIOD)
 SCALE = 100  # la serie (0-1) se ajusta en escala 0-100: con 0-1, sigma2 ~ 1e-4 y el optimizador sufre
 MAXITER = 200  # converge en 11-35 iteraciones; el tope solo es una red de seguridad
@@ -32,6 +34,7 @@ HORIZON = 24
 
 # Resultado de tools/validate_forecast.py sobre la base real (35 cortes diarios, ago-oct 2026). Es una
 # fotografía con fecha: se vuelve a calcular ejecutando la herramienta.
+# MEDICIÓN LOCAL (Malta), NO es configuración: en otra ciudad este texto sería falso.
 VALIDATION_NOTE = (
     "Validación con 35 cortes (ajustar con el pasado y pronosticar las 24 h siguientes; tools/validate_forecast.py, "
     "6-nov-2026): este modelo converge en 35/35 y su error (MAE 0,0233) es estadísticamente indistinguible del de la "

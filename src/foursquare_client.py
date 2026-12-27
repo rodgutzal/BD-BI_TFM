@@ -116,6 +116,7 @@ def build_search_points(
 #     "Coffee Shop" o "Dessert Shop" ya hayan sido tomados como restaurant
 #     antes de que "shop" los mande a retail, y para que "Department Store"
 #     llegue al balde "mall" antes que al "store" genérico.
+# MEDICIÓN LOCAL (Malta), NO es configuración: en otra ciudad hay que revisar de nuevo los nombres devueltos.
 # Ajustado tras revisar nombres reales devueltos por Foursquare para Malta:
 # la primera versión dejaba en "other" a Pizzeria, Bistro, Steakhouse,
 # Burger Joint, Trattoria, etc. (~la mitad de "other" era comida).

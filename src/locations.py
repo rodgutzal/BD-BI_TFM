@@ -1,13 +1,13 @@
-"""Configuración centralizada de ubicaciones y rutas en Malta.
+"""Ubicaciones y rutas de la ciudad, como objetos.
 
-Fusiona las ubicaciones/rutas de BD_BI_TFM (hub Msida + Valletta, vía
-OpenRouteService) y de urban-mobility-analytics1 (hub Msida, vía TomTom).
-Todas las coordenadas usan como referencia el dataclass `Location` del
-segundo repo (más centralizado y consistente); las rutas son la UNIÓN de
-ambos proyectos para no perder histórico ni cobertura de ninguno de los dos.
+Los valores (nombres, coordenadas y rutas) se eligen en `src/city_config.py`; aquí se les da forma. Las rutas son la
+UNIÓN de las de BD_BI_TFM (hub Msida + Valletta, vía OpenRouteService) y urban-mobility-analytics1 (hub Msida, vía
+TomTom), para no perder histórico ni cobertura de ninguno de los dos.
 """
 
 from dataclasses import dataclass
+
+from src import city_config
 
 
 @dataclass
@@ -19,40 +19,8 @@ class Location:
     longitude: float
 
 
-LOCATIONS = {
-    "Msida": Location("Msida", 35.8970, 14.4890),
-    "Gzira": Location("Gzira", 35.9059, 14.4950),
-    "Sliema": Location("Sliema", 35.9122, 14.5040),
-    "Valletta": Location("Valletta", 35.8989, 14.5146),
-    "St Julian's": Location("St Julian's", 35.9181, 14.4898),
-    "Birkirkara": Location("Birkirkara", 35.8972, 14.4611),
-    "Marsaskala": Location("Marsaskala", 35.8620, 14.5670),
-}
-
-
-# Rutas de urban-mobility-analytics1 (hub Msida, todas cubiertas por TomTom)
-_ROUTES_URBAN_MOBILITY = [
-    ("Msida", "Gzira"),
-    ("Msida", "Sliema"),
-    ("Msida", "Valletta"),
-    ("Msida", "St Julian's"),
-    ("Msida", "Birkirkara"),
-    ("Msida", "Marsaskala"),
-]
-
-# Rutas adicionales de BD_BI_TFM (hub Msida/Valletta, originalmente ORS)
-# que no estaban ya cubiertas por la lista anterior.
-_ROUTES_BD_BI_TFM_EXTRA = [
-    ("Valletta", "Marsaskala"),
-    ("Valletta", "Sliema"),
-    ("Valletta", "Birkirkara"),
-    ("Sliema", "St Julian's"),
-    ("Birkirkara", "Valletta"),
-    ("Marsaskala", "Valletta"),
-]
-
-# Unión de ambos proyectos, sin duplicados, preservando orden.
-ROUTES = _ROUTES_URBAN_MOBILITY + _ROUTES_BD_BI_TFM_EXTRA
+LOCATIONS = {nombre: Location(nombre, lat, lon) for nombre, (lat, lon) in city_config.LOCALIDADES.items()}
+ROUTES = list(city_config.RUTAS)
 
 
 def get_location(name: str) -> Location:

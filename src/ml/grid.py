@@ -1,8 +1,10 @@
-"""Rejilla geográfica de ~250 m sobre el área de Malta que cubren las zonas monitorizadas.
+"""Rejilla geográfica de ~250 m sobre el área de la ciudad que cubren las zonas monitorizadas.
 
 Es la unidad del asistente de recomendación (ver docs/DISENO_ML_RECOMENDACION.md): cada celda recibe indicadores
-de competencia, mercado y proveedores. La rejilla es FIJA (constantes, no depende de los datos) para que los
-identificadores de celda sean estables entre ejecuciones y entre máquinas.
+de competencia, mercado y proveedores. La rejilla es FIJA (no depende de los datos) para que los identificadores de
+celda sean estables entre ejecuciones y entre máquinas. Su extensión se elige en `src/city_config.py`, así que dos
+configuraciones pueden dar el mismo identificador a lugares distintos: por eso cada artefacto por celda graba la huella
+de su rejilla (`huella_rejilla`) y quien lo lee la compara (`problema_de_rejilla`).
 
 Geometría: 250 m en latitud son 250 / 111 320 grados; en longitud se corrige por el coseno de la latitud de
 referencia (centro del área), así que las celdas son casi cuadradas. Fila 0 = sur, columna 0 = oeste.
@@ -10,17 +12,18 @@ referencia (centro del área), así que las celdas son casi cuadradas. Fila 0 = 
 
 import functools
 import math
-from typing import Tuple
+from typing import Mapping, Optional, Tuple
 
 import numpy as np
 import pandas as pd
 from scipy import ndimage
 
+from src import city_config
+
 CELL_SIZE_M = 250.0
 
-# Extensión de la rejilla: abarca los POIs conocidos (lat 35,847-35,932; lon 14,446-14,572) con margen.
-SOUTH, NORTH = 35.840, 35.940
-WEST, EAST = 14.440, 14.580
+SOUTH, NORTH = city_config.SOUTH, city_config.NORTH
+WEST, EAST = city_config.WEST, city_config.EAST
 
 _M_PER_DEG_LAT = 111_320.0
 _REF_LAT = (SOUTH + NORTH) / 2
@@ -33,6 +36,36 @@ SHAPE: Tuple[int, int] = (N_ROWS, N_COLS)
 # Peso de cada anillo de vecindad al sumar indicadores: la celda cuenta entera, su vecindad inmediata (8 celdas
 # alrededor, hasta ~250-350 m) a la mitad y el siguiente anillo (16 celdas, hasta ~500-700 m) a la cuarta parte.
 RING_WEIGHTS = (1.0, 0.5, 0.25)
+
+CLAVE_REJILLA = "rejilla"  # clave del manifiesto de cada artefacto indexado por celda
+# La rejilla que estaba escrita en este módulo antes de existir la clave. Un manifiesto sin ella solo puede haberse
+# generado con esta (las constantes no cambiaron desde que se crearon), así que se le atribuye: los artefactos ya
+# versionados siguen valiendo con Malta y quedan rancios con cualquier otra. Es un LITERAL a propósito: calcularlo desde
+# la configuración daría por buenos los artefactos antiguos en cualquier ciudad, que es justo lo que se quiere impedir.
+REJILLA_SIN_CLAVE = "sur=35.840000000 oeste=14.440000000 dlat=0.002245778 dlon=0.002772073 filas=45 columnas=51"
+
+
+def huella_rejilla() -> str:
+    """Resume lo que decide a qué lugar señala cada `cell_id`: origen, paso en grados y número de filas y columnas.
+
+    No entran `NORTH`, `EAST` ni `CELL_SIZE_M` tal cual, sino a través de lo que producen: mover el borde este sin ganar
+    una columna deja las mismas celdas y no debe dar por rancio nada. Nueve decimales de grado (~0,1 mm) absorben la
+    última cifra del coseno, que puede variar entre plataformas. Es texto y no un hash para que el aviso enseñe en qué
+    difieren."""
+    origen_y_paso = f"sur={SOUTH:.9f} oeste={WEST:.9f} dlat={DLAT:.9f} dlon={DLON:.9f}"
+    return f"{origen_y_paso} filas={N_ROWS} columnas={N_COLS}"
+
+
+def problema_de_rejilla(manifiesto: Mapping, regenerar_con: str) -> Optional[str]:
+    """None si el artefacto de `manifiesto` se generó con la rejilla configurada; si no, por qué no se usa y qué hacer."""
+    grabada, actual = manifiesto.get(CLAVE_REJILLA, REJILLA_SIN_CLAVE), huella_rejilla()
+    if grabada == actual:
+        return None
+    return (
+        "artefacto rancio: se generó con otra rejilla y sus cell_id señalan otros lugares, así que no se usa "
+        f"(artefacto: {grabada}; configuración actual: {actual}). Regenéralo con {regenerar_con} o restaura la "
+        "extensión en src/city_config.py"
+    )
 
 
 def cell_index(lat, lon):
@@ -75,7 +108,7 @@ def cell_bounds(fila, col):
 
 @functools.lru_cache(maxsize=1)
 def _cell_features() -> dict:
-    """Una `Feature` por celda de la rejilla, por identificador. La rejilla es fija (constantes), así que los 2.295
+    """Una `Feature` por celda de la rejilla, por identificador. La rejilla es fija durante el proceso, así que sus
     polígonos se construyen una sola vez por proceso y no en cada repintado de la pantalla."""
     out = {}
     for fila in range(N_ROWS):
