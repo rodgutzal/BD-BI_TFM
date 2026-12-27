@@ -1,8 +1,8 @@
 """Configuración de la ciudad: lo que hay que cambiar para apuntar el proyecto a otro sitio. Hoy, Malta.
 
 Es un módulo de Python y no un YAML por coherencia con `src/config.py` y para no añadir un analizador. Aquí solo hay
-valores ELEGIDOS; lo que se deduce de ellos (tamaño en grados de la celda, filas, columnas) lo calcula `src/ml/grid.py`.
-No importa nada del proyecto, para que `src.locations` siga siendo ligero.
+valores ELEGIDOS; lo que se deduce de ellos (tamaño en grados de la celda, filas, columnas) lo calcula
+`src/ml/extension.py`. No importa nada del proyecto, para que `src.locations` siga siendo ligero.
 
 Cambiar esto NO basta para replicar el proyecto (docs/REPLICABILIDAD.md):
   - Cambiar la rejilla deja rancios los artefactos por celda de `data/ml/`: cada manifiesto graba la rejilla con que se

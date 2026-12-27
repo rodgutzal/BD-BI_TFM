@@ -4,6 +4,8 @@ Sin red: se sustituye `client.session` por una sesión falsa que devuelve respue
 excepciones de `requests`, y se comprueba la petición que se habría enviado y el parseo del resultado.
 """
 
+import math
+import re
 import sys
 from datetime import timedelta
 from pathlib import Path
@@ -15,6 +17,9 @@ import requests
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from src import city_config  # noqa: E402
+from src.location_scoring import DEFAULT_POI_RADIUS_M  # noqa: E402
+from src.locations import LOCATIONS  # noqa: E402
 from src.ors_client import ORSClient  # noqa: E402
 from src.poi_client import CATEGORY_TAGS, OverpassClient  # noqa: E402
 from src.tomtom_client import TomTomClient  # noqa: E402
@@ -334,14 +339,91 @@ def test_overpass_parsea_nodos_y_ways_y_descarta_lo_inutil():
     assert pois[1]["latitude"] == 35.8 and pois[1]["name"] == "Business (sin nombre)"
 
 
-def test_overpass_fetch_calcula_el_bbox_con_margen_y_el_timeout_del_servidor():
-    """`fetch_pois` calcula el rectángulo de búsqueda con el margen y envía el timeout del servidor y el del cliente."""
+def _caja_pedida(cliente):
+    """(sur, oeste, norte, este) tal como viajó en la consulta."""
+    texto = cliente.session.llamadas[0]["data"]["data"]
+    return tuple(float(v) for v in re.search(r"\(([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+)\);", texto).groups())
+
+
+def _pedir_con_localidades(margin_deg=None):
+    cliente = _con_sesion(OverpassClient(), Respuesta({"elements": []}))
+    extra = {} if margin_deg is None else {"margin_deg": margin_deg}
+    cliente.fetch_pois(LOCATIONS, **extra)
+    assert len(cliente.session.llamadas) == 1  # una caja mayor sigue siendo una sola petición
+    return _caja_pedida(cliente)
+
+
+def test_overpass_la_caja_por_defecto_cubre_el_borde_real_de_la_rejilla():
+    """Regresión: la caja salía de las localidades más 0,015° y la rejilla, que redondea filas y columnas hacia arriba,
+    sobresalía por el sur, el norte y el oeste. Esas celdas nunca se consultaban y su cero parecía una medición. El
+    borde se recalcula aquí a partir de la configuración, no con las funciones que usa el código."""
+    dlat = 250 / 111_320
+    dlon = 250 / (111_320 * math.cos(math.radians((city_config.SOUTH + city_config.NORTH) / 2)))
+    filas = math.ceil((city_config.NORTH - city_config.SOUTH) / dlat)
+    columnas = math.ceil((city_config.EAST - city_config.WEST) / dlon)
+
+    sur, oeste, norte, este = _pedir_con_localidades()
+
+    assert sur <= city_config.SOUTH and oeste <= city_config.WEST
+    assert norte >= city_config.SOUTH + filas * dlat - 1e-9
+    assert este >= city_config.WEST + columnas * dlon - 1e-9
+
+
+def test_overpass_la_caja_cubre_el_radio_de_competencia_de_cada_zona():
+    """`zone_competition` cuenta a 1.500 m de cada localidad sobre los POIs sin recortar a la rejilla. Marsaskala está a
+    menos de eso del borde este: con la caja de la rejilla sola, o con la antigua de 0,015°, se contaría de menos."""
+    sur, oeste, norte, este = _pedir_con_localidades()
+
+    for loc in LOCATIONS.values():
+        dlat = DEFAULT_POI_RADIUS_M / 111_194.9
+        dlon = dlat / math.cos(math.radians(loc.latitude))
+        assert sur <= loc.latitude - dlat and norte >= loc.latitude + dlat, loc.name
+        assert oeste <= loc.longitude - dlon + 1e-6 and este >= loc.longitude + dlon - 1e-6, loc.name
+
+
+def test_overpass_la_caja_no_pide_mas_de_lo_que_se_consume():
+    """El límite superior: cada lado es el borde de la rejilla o el del círculo que más sobresalga, sin holgura. Sin esto
+    una caja medio grado más ancha por lado pasaba todos los tests, y pedir de más carga un servicio público y la memoria
+    del recolector."""
+    dlat = 250 / 111_320
+    dlon = 250 / (111_320 * math.cos(math.radians((city_config.SOUTH + city_config.NORTH) / 2)))
+    radios = []
+    for loc in LOCATIONS.values():
+        r_lat = DEFAULT_POI_RADIUS_M / 111_194.9
+        r_lon = r_lat / math.cos(math.radians(loc.latitude))
+        radios.append((loc.latitude - r_lat, loc.longitude - r_lon, loc.latitude + r_lat, loc.longitude + r_lon))
+    sures, oestes, nortes, estes = zip(*radios)
+    esperada = (
+        min(city_config.SOUTH, *sures),
+        min(city_config.WEST, *oestes),
+        max(city_config.SOUTH + math.ceil((city_config.NORTH - city_config.SOUTH) / dlat) * dlat, *nortes),
+        max(city_config.WEST + math.ceil((city_config.EAST - city_config.WEST) / dlon) * dlon, *estes),
+    )
+
+    assert _pedir_con_localidades() == pytest.approx(esperada, abs=1e-5)  # ~1 m
+
+
+def test_overpass_un_margen_negativo_no_recorta_la_caja():
+    """Regresión de la revisión: el margen se suma después de unir rejilla y radios, así que `--margin-deg -0.02` encogía
+    la caja y reabría el hueco sin ningún error."""
+    assert _pedir_con_localidades(margin_deg=-0.02) == _pedir_con_localidades()
+
+
+def test_overpass_el_margen_es_un_extra_sobre_la_caja_derivada():
+    """`--margin-deg` ya no decide la cobertura: quien lo pase obtiene la caja derivada ensanchada por los cuatro lados,
+    nunca una menor."""
+    base = _pedir_con_localidades()
+    ancha = _pedir_con_localidades(margin_deg=0.01)
+
+    assert ancha == pytest.approx((base[0] - 0.01, base[1] - 0.01, base[2] + 0.01, base[3] + 0.01), abs=1e-9)
+
+
+def test_overpass_fetch_envia_el_timeout_del_servidor_menor_que_el_del_cliente():
+    """`fetch_pois` devuelve los POIs interpretados y envía un timeout de servidor menor que el del cliente."""
     c = _con_sesion(OverpassClient(timeout=90), Respuesta({"elements": ELEMENTOS}))
-    pois = c.fetch_pois(_zona(), margin_deg=0.01)
-    assert len(pois) == 2
+    assert len(c.fetch_pois(_zona())) == 2
     llamada = c.session.llamadas[0]
-    assert "(35.79,14.49,35.91,14.61)" in llamada["data"]["data"]  # sur, oeste, norte, este
-    assert "[timeout:75]" in llamada["data"]["data"] and llamada["timeout"] == 90  # servidor < cliente
+    assert "[timeout:75]" in llamada["data"]["data"] and llamada["timeout"] == 90
 
 
 def test_overpass_prueba_el_siguiente_espejo_si_uno_falla():

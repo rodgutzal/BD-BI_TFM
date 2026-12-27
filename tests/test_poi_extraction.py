@@ -8,6 +8,7 @@ llamadas) se redirigen a `tmp_path`.
 
 import json
 import logging
+import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -160,6 +161,34 @@ def test_overpass_main_sin_intervalo_hace_un_ciclo_y_cierra_el_cliente(main_over
     ov.main()
     assert main_overpass["ciclos"] == [("bd", main_overpass["cliente"], 0.05)]
     assert main_overpass["cliente"].cerrado == 1
+
+
+def test_overpass_main_sin_margen_no_anade_ninguno(main_overpass, monkeypatch):
+    """El contenedor del recolector corre sin `--margin-deg`: el valor por defecto es el comportamiento real, y la
+    cobertura ya la da la caja derivada de la rejilla."""
+    monkeypatch.setattr(sys, "argv", ["poi_extraction"])
+    ov.main()
+    assert main_overpass["ciclos"][0][2] == 0.0
+
+
+def test_el_recolector_de_overpass_no_carga_scipy_ni_al_pedir():
+    """El contenedor del recolector está limitado a 256 MB. Sacar de `grid` los bordes de la rejilla le metía scipy, y
+    con un import dentro de la función solo se veía al pedir: por eso se llega a llamar a `fetch_pois`, sin red. En un
+    proceso aparte, porque en este ya está todo importado."""
+    codigo = (
+        "import sys\n"
+        "from src import poi_extraction as ov\n"
+        "class R:\n"
+        "    def raise_for_status(self): pass\n"
+        "    def json(self): return {'elements': []}\n"
+        "c = ov.OverpassClient()\n"
+        "c.session.post = lambda url, data, timeout: R()\n"
+        "c.fetch_pois(ov.LOCATIONS)\n"
+        "print([m for m in ('scipy', 'src.ml.grid') if m in sys.modules])"
+    )
+    raiz = Path(__file__).resolve().parent.parent
+    salida = subprocess.run([sys.executable, "-c", codigo], cwd=raiz, capture_output=True, text=True, check=True)
+    assert salida.stdout.strip() == "[]"
 
 
 def test_overpass_main_con_intervalo_repite_y_ctrl_c_sale_con_0(main_overpass, monkeypatch):

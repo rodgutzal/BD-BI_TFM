@@ -630,3 +630,13 @@ def test_sensibilidad_zonas_identicas_no_se_cortan_ni_revientan():
     out = score_zones(f, {"demanda": 0.5, "competencia": 0.5})
     r = ls.sensibilidad_de_pesos(out, ls.criterios_disponibles(f), out.index[0])
     assert all(not i["decide"] for i in r["criterios"])
+
+
+def test_un_radio_mayor_que_el_recolectado_avisa(db, caplog):
+    """El recolector solo garantiza POIs hasta `RADIO_ZONA_M`: con un radio mayor las zonas del borde cuentan de menos y el
+    número no lo delata. Con el radio por defecto no hay nada que avisar."""
+    with caplog.at_level("WARNING", logger=ls.__name__):
+        zone_competition(db, "business")
+        assert not caplog.records
+        zone_competition(db, "business", radius_m=3000)
+    assert "3000" in caplog.text and "competidores de menos" in caplog.text

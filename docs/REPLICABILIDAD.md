@@ -42,7 +42,6 @@ Cada fila está comprobada en el código.
 | `src/foursquare_client.py`: `_CATEGORY_RULES` | Reglas de categorías «ajustado tras revisar nombres reales devueltos por Foursquare **para Malta**». Marcadas como «MEDICIÓN LOCAL» |
 | `src/forecasting.py`: `ORDER`, `SEASONAL_ORDER`, `VALIDATION_NOTE` | Órdenes del pronóstico elegidos, y nota de validación escrita, sobre el tráfico de Malta. Marcados como «MEDICIÓN LOCAL» |
 | `src/foursquare_client.py`: `build_search_points` | Distancias calculadas con aproximación **plana**, justificada «a la escala de Malta, donde ningún corredor supera ~10km» |
-| `src/poi_client.py`: `fetch_pois` | El rectángulo de consulta a Overpass se deriva de las localidades, con un margen de 0,015° |
 | `src/city_config.py`: `CANARIO_BBOX`, `CANARIO_MIN_ELEMENTOS`, `BBOX_COSTA` | La caja de prueba de los espejos de Overpass y la de la línea de costa, independientes de la rejilla. Configuración |
 | `src/business_type_classifier.py`, `src/sectores.py` | Palabras clave y catálogo de sectores **en español** |
 | `data/text/*.psv`, `data/ml/text_classifier.json` | Frases de entrenamiento del clasificador de texto, **en español** |
@@ -100,10 +99,10 @@ más (20 frente a 15).
 Un inventario honesto tiene que decir también qué no está atado, o la sección se vuelve una lista de
 defectos en vez de un análisis.
 
-- **La rejilla no está escrita a mano, se deriva.** `src/ml/grid.py` fija el tamaño de celda en
-  **250 m** (`CELL_SIZE_M`) y el número de filas y columnas sale de la extensión: `N_ROWS = 45`, `N_COLS = 51`,
-  **2.295 celdas** (comprobado ejecutando el módulo). Cambiar el rectángulo recalcula todo solo. Lo atado
-  es el rectángulo, no la maquinaria.
+- **La rejilla no está escrita a mano, se deriva.** `src/ml/extension.py` fija el tamaño de celda en
+  **250 m** (`CELL_SIZE_M`) y calcula de la extensión el número de filas y columnas: `N_ROWS = 45`, `N_COLS = 51`,
+  **2.295 celdas** (comprobado ejecutando el módulo); `src/ml/grid.py` los toma de ahí. Cambiar el rectángulo
+  recalcula todo solo. Lo atado es el rectángulo, no la maquinaria.
 - **La resolución de zonas demográficas es por nombre**, no por identificador maltés
   (encabezado de `src/demographics_client.py`): basta con dar los nombres de las zonas de la ciudad nueva.
 - **La capa demográfica se diseñó explícitamente para moverse.** El encabezado de `src/demographics_client.py`
@@ -320,8 +319,8 @@ fuera del repositorio. La excepción fueron el latido y el registro del recolect
 cambia.
 
 **En una frase: el panorama se construye en menos de dos minutos, pero el paso de la costa lo reducía a 9
-celdas de 1283 sin dar ningún error (ya corregido, §9.4), y un punto de localidad mal elegido basta para vaciar
-el centro de la ciudad sin ningún aviso (sin corregir).**
+celdas de 1283 sin dar ningún error (ya corregido, §9.4), y un punto de localidad mal elegido bastaba para vaciar
+el centro de la ciudad sin ningún aviso (corregido después: la consulta de POIs sale ahora de la rejilla, §9.4).**
 
 ### 9.1 Cómo se elige la ciudad: no se puede sin editar Python
 
@@ -358,8 +357,10 @@ y `place=town` (Santa Cruz de Bezana, Camargo y El Astillero), con diferencias d
 
 La rejilla resultante tiene **46 filas × 50 columnas = 2300 celdas** de 250 m, es decir, **11,50 × 12,50 km**
 (Malta: 2295 celdas). Como filas y columnas se redondean hacia arriba, el borde real de la rejilla pasa del
-configurado: al norte llega a 43,489306 y al este a -3,764359. Por eso **no queda entera dentro de la caja que
-pide el recolector de POIs: se pasa unos 213 m al este**.
+configurado: al norte llega a 43,489306 y al este a -3,764359. Por eso, con la caja de POIs de entonces (las
+localidades más 0,015°), **no quedaba entera dentro: se pasaba unos 213 m al este**. Hoy la caja se deriva de la
+rejilla (§9.4) y con este mismo bloque la cubre sin tocar ningún margen (lo comprueba `tests/test_city_config.py`,
+sin red).
 
 **Tampoco cubre todo el municipio de Santander.** Comparando su límite y la línea de costa de OSM con el borde
 real de la rejilla, quedan fuera tierra al norte (hasta unos 615 m, entre las longitudes -3,827 y -3,785) y la
@@ -449,8 +450,8 @@ de que falta el manifiesto). Con el `cell_coast.csv` de Malta en su lugar ocurre
 ser de otra rejilla, no se usa y `avisos_de_rejilla` lo dice. Se probaron esas funciones, no la pantalla en el
 navegador.
 
-**El punto de cada localidad decide qué POIs existen, y nada lo comprueba.** El recolector **no usa la
-rejilla**: pide la envolvente de las localidades más 0,015° (`OverpassClient.fetch_pois`). En un primer
+**El punto de cada localidad decidía qué POIs existían, y nada lo comprobaba (corregido).** El recolector **no
+usaba la rejilla**: pedía la envolvente de las localidades más 0,015° (`OverpassClient.fetch_pois`). En un primer
 intento, con cuatro localidades, se puso como punto de cada municipio el que devuelve `out center` de Overpass.
 **No es un centroide, sino el centro de la caja envolvente** del polígono, y es fácil tomar uno por otro: para
 Santander da (43,4646, -3,8261), mientras el centroide de área es (43,4639, -3,833). Ninguno es la ciudad. La
@@ -463,9 +464,10 @@ La corrección fueron **dos cambios**: mover los puntos al núcleo urbano y **a�
 localidad**. Solo con mover los puntos de las cuatro primeras no bastaba: la caja habría acabado al este en
 -3,795, unos 2,5 km antes que la rejilla.
 
-**El mismo acoplamiento deja un hueco en los datos reales de Malta.** No es solo un riesgo de una réplica:
-afecta al proyecto tal como está. La rejilla de Malta (45 × 51) se pasa de su caja de POIs unos 779 m al sur,
-886 m al norte y 550 m al oeste. Medido sobre los artefactos versionados de `data/ml/`:
+**El mismo acoplamiento dejaba un hueco en los datos reales de Malta.** No era solo un riesgo de una réplica:
+afectaba al propio proyecto. La rejilla de Malta (45 × 51) se pasaba de aquella caja unos 779 m al sur,
+886 m al norte y 550 m al oeste. Medido sobre los artefactos de `data/ml/` de ese día, recolectados con ella y antes
+de la recolección que se cuenta más abajo:
 
 - **433 de las 2295 celdas** tienen el centro fuera de la caja de POIs.
 - **235 de ellas tienen edificios**: 1519 de los 15 590 de la rejilla (**9,7 %**). De esas 235, **232 están
@@ -489,17 +491,37 @@ otras 36 aparecen, activas por sus vecinas y con cero POIs del recolector propio
 tampoco contexto.
 
 No es que se haya comprobado que no hay negocios: en 221 de las 235 celdas **nunca se pidieron**, y en las otras 14
-se pidió solo una parte. Cuántos hay en lo que no se pidió no se sabe. No se ha corregido, porque exige volver a
-recolectar los POIs de Malta con otra caja.
+se pidió solo una parte. Cuántos había en lo que no se pidió no se sabía con esos datos.
 
-Por eso la contención estricta de la rejilla en la caja de POIs no se cumple ni en la ciudad de referencia; lo
-que hay que comprobar al replicar es que la caja cubra **toda la parte poblada** de la rejilla. **Nada en el
-proyecto lo detecta**: ningún test compara la caja de POIs con la rejilla (`tests/test_ml_grid.py` comprueba lo
-inverso, que la rejilla contenga los POIs conocidos).
+**Corregido en el código.** La caja sale ahora de `poi_client.caja_de_consulta`: la rejilla hasta su borde real,
+unida a los círculos de 1.500 m de cada localidad, que es hasta donde cuenta competidores
+`location_scoring.zone_competition` y que pueden salirse de la rejilla. Sigue siendo una sola petición. Al
+replicar ya no hay que ajustar ningún margen; `--margin-deg` queda como un extra opcional sobre esa caja (por
+defecto, 0). Dos matices:
 
-Del mismo tipo, aunque menor: el contexto de OSM (`bbox_franjas`, en `tools/download_osm_context.py`) se pide
-solo hasta `NORTH` y `EAST`, no hasta el borde real de la rejilla, así que la franja que se pasa tampoco se
-pide como contexto.
+- **No se pide nada más allá por los anillos de vecindad.** `CellCounts.from_pois` descarta los POIs que caen
+  fuera de la rejilla, así que la vecindad de una celda del borde solo suma lo que hay dentro de la rejilla, se
+  pida lo que se pida.
+- **Corregir el código no basta para que el recolector lo use.** El contenedor `poi-collector` lleva el código
+  dentro de la imagen: hasta reconstruirla (`docker compose build`) sigue pidiendo la caja antigua. Tampoco
+  cambia lo ya guardado: en otra ciudad, o si se cambia la rejilla, hay que recolectar y regenerar `data/ml/`.
+
+**En los datos versionados de Malta la franja ya está cubierta.** El 27 de diciembre de 2026 los POIs se
+recolectaron a mano con `--margin-deg 0.023`, una caja que contiene entera la que hoy se deriva, y `data/ml/`
+se regeneró con ellos: 54 de aquellas 235 celdas tienen ya algún POI del recolector, y el cero de las demás es
+una observación. Lo que aporta el código es que las recolecciones siguientes no dependan de que alguien pase ese
+margen.
+
+**Deuda del mismo tipo, sin corregir.** Cuatro caminos siguen tomando como límite la caja configurada (`NORTH`
+y `EAST`) y no el borde real de la rejilla, que la sobrepasa:
+
+- `tools/download_osm_context.py` (`bbox_franjas`): la franja no se pide como contexto de OSM.
+- `tools/download_osm_history.py` (`bbox_franjas` y `area_configurada`): tampoco en el histórico del estudio de
+  riesgo de cierre.
+- `tools/build_cell_places.py` (`_bbox`): los límites de localidades y las calles con nombre se piden solo hasta
+  ahí.
+- `src/ml/closure_labels.py` (`distancia_al_borde_m`): mide la distancia al borde contra la caja configurada. Es
+  coherente con lo que descarga el histórico, así que esos dos habría que cambiarlos a la vez.
 
 ### 9.5 Lo que hubo que investigar a mano
 
@@ -522,8 +544,8 @@ la rejilla de Malta abarca los POIs conocidos con margen. Lo que hubo que resolv
   Osa, Cabo Menor) junto a parajes, fincas y urbanizaciones. **Ninguna regla mecánica probada aquí separa los
   núcleos del resto**: elegir las localidades es un juicio.
   - El punto de El Sardinero **se puso a mano** (43,4745, -3,7820) y **no coincide** con su nodo
-    `place=neighbourhood` (43,4731, -3,7879), a unos 500 m. Con las coordenadas del nodo, la caja de POIs se
-    habría quedado más corta: al este en -3,773 y al norte en 43,488.
+    `place=neighbourhood` (43,4731, -3,7879), a unos 500 m. Con las coordenadas del nodo, la caja de POIs de
+    entonces se habría quedado más corta: al este en -3,773 y al norte en 43,488.
   - Hay además un nodo `place=neighbourhood` llamado «Centro» (43,4617, -3,8092), junto al punto usado para
     Santander.
 - **Accesibilidad y recomendador**: sin histórico de tráfico no hay uno de los seis criterios, y no se recogió

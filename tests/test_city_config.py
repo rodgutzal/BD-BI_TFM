@@ -2,6 +2,7 @@
 
 import importlib
 import json
+import math
 import shutil
 import subprocess
 import sys
@@ -88,6 +89,44 @@ def test_la_configuracion_llega_a_quien_la_usa():
         [1.0, 2.0, 1.05, 2.05],
         3,
     ]
+
+
+def test_la_consulta_de_pois_cubre_la_rejilla_de_otra_ciudad_sin_tocar_margenes():
+    """Santander (docs/REPLICABILIDAD.md §9.1): otra latitud, así que otro coseno, y 46 × 50 celdas. Con la caja sacada
+    de las localidades la rejilla se salía unos 213 m al este; aquí no se pasa ningún margen."""
+    salida = con_otra_configuracion(
+        "city_config.LOCALIDADES = {'Santander': (43.4619, -3.8100), 'El Sardinero': (43.4745, -3.7820),\n"
+        "    'Santa Cruz de Bezana': (43.4429, -3.9049), 'Camargo': (43.4301, -3.8616),\n"
+        "    'El Astillero': (43.4002, -3.8186)}\n"
+        "city_config.RUTAS = [('Santander', 'El Sardinero')]\n"
+        "city_config.SOUTH, city_config.NORTH = 43.386, 43.489\n"
+        "city_config.WEST, city_config.EAST = -3.919, -3.767",
+        "import json\n"
+        "from src.locations import LOCATIONS\n"
+        "from src.poi_client import OverpassClient\n"
+        "class R:\n"
+        "    def raise_for_status(self): pass\n"
+        "    def json(self): return {'elements': []}\n"
+        "consultas = []\n"
+        "c = OverpassClient()\n"
+        "c.session.post = lambda url, data, timeout: consultas.append(data['data']) or R()\n"
+        "c.fetch_pois(LOCATIONS)\n"
+        "print(json.dumps([len(consultas), consultas[0].split('(')[-1].split(')')[0]]))",
+    )
+    peticiones, caja = json.loads(salida)
+    sur, oeste, norte, este = (float(v) for v in caja.split(","))
+
+    dlat = 250 / 111_320
+    dlon = 250 / (111_320 * math.cos(math.radians((43.386 + 43.489) / 2)))
+    assert peticiones == 1
+    assert sur <= 43.386 and oeste <= -3.919
+    assert norte >= 43.386 + 46 * dlat - 1e-9
+    assert este >= -3.919 + 50 * dlon - 1e-9
+    # Y sin pasarse: al sur y al norte manda la rejilla; al oeste y al este, el radio de Santa Cruz y de El Sardinero.
+    r_lon = 1500 / 111_194.9
+    assert sur == pytest.approx(43.386, abs=1e-5) and norte == pytest.approx(43.386 + 46 * dlat, abs=1e-5)
+    assert oeste == pytest.approx(-3.9049 - r_lon / math.cos(math.radians(43.4429)), abs=1e-5)
+    assert este == pytest.approx(-3.7820 + r_lon / math.cos(math.radians(43.4745)), abs=1e-5)
 
 
 def test_nivel_e_idioma_de_la_localidad_se_leen_al_mismo_tiempo(monkeypatch):

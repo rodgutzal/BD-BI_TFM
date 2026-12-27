@@ -25,6 +25,7 @@ from src.ml.business_profiles import (
     desviacion_competencia,
 )
 from src.ml.cell_counts import CellCounts, Selector, selector
+from src.ml.extension import RADIO_ZONA_M  # el mismo radio con el que el puntaje por zona cuenta su competencia
 from src.ml.osm_context import CONTEXTO
 from src.ml.panorama import COLUMNAS_BRECHA, build_panorama, percentile_rank
 from src.poi_client import CATEGORY_TAGS
@@ -265,7 +266,6 @@ def cell_label(cell_id: str, fila: pd.Series) -> str:
 # ---------------------------------------------------------------------------
 # Lugar, celdas por zona y exportación
 # ---------------------------------------------------------------------------
-RADIO_ZONA_M = 1500.0  # el mismo radio con el que el puntaje por zona cuenta su competencia (location_scoring)
 MAX_FILAS_TABLA = 15
 FUENTE_DATOS = "© colaboradores de OpenStreetMap (ODbL)"
 

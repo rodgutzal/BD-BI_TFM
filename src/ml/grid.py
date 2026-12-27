@@ -7,7 +7,8 @@ configuraciones pueden dar el mismo identificador a lugares distintos: por eso c
 de su rejilla (`huella_rejilla`) y quien lo lee la compara (`problema_de_rejilla`).
 
 Geometría: 250 m en latitud son 250 / 111 320 grados; en longitud se corrige por el coseno de la latitud de
-referencia (centro del área), así que las celdas son casi cuadradas. Fila 0 = sur, columna 0 = oeste.
+referencia (centro del área), así que las celdas son casi cuadradas. Fila 0 = sur, columna 0 = oeste. El tamaño de
+celda, el paso en grados y el número de filas y columnas se calculan en `src/ml/extension.py`, que no carga scipy.
 """
 
 import functools
@@ -18,19 +19,16 @@ import numpy as np
 import pandas as pd
 from scipy import ndimage
 
-from src import city_config
+from src.ml import extension
 
-CELL_SIZE_M = 250.0
-
-SOUTH, NORTH = city_config.SOUTH, city_config.NORTH
-WEST, EAST = city_config.WEST, city_config.EAST
-
-_M_PER_DEG_LAT = 111_320.0
-_REF_LAT = (SOUTH + NORTH) / 2
-DLAT = CELL_SIZE_M / _M_PER_DEG_LAT
-DLON = CELL_SIZE_M / (_M_PER_DEG_LAT * math.cos(math.radians(_REF_LAT)))
-N_ROWS = math.ceil((NORTH - SOUTH) / DLAT)
-N_COLS = math.ceil((EAST - WEST) / DLON)
+# La geometría se calcula en `extension`, que no carga scipy; aquí se le da nombre porque es a la rejilla a quien se le
+# pregunta.
+CELL_SIZE_M = extension.CELL_SIZE_M
+SOUTH, NORTH = extension.SOUTH, extension.NORTH
+WEST, EAST = extension.WEST, extension.EAST
+_M_PER_DEG_LAT = extension.M_PER_DEG_LAT
+DLAT, DLON = extension.DLAT, extension.DLON
+N_ROWS, N_COLS = extension.N_ROWS, extension.N_COLS
 SHAPE: Tuple[int, int] = (N_ROWS, N_COLS)
 
 # Peso de cada anillo de vecindad al sumar indicadores: la celda cuenta entera, su vecindad inmediata (8 celdas
