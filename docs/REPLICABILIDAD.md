@@ -503,7 +503,10 @@ defecto, 0). Dos matices:
   fuera de la rejilla, así que la vecindad de una celda del borde solo suma lo que hay dentro de la rejilla, se
   pida lo que se pida.
 - **Corregir el código no basta para que el recolector lo use.** El contenedor `poi-collector` lleva el código
-  dentro de la imagen: hasta reconstruirla (`docker compose build`) sigue pidiendo la caja antigua. Tampoco
+  dentro de la imagen, así que hasta reconstruirla (`docker compose build`) sigue pidiendo la caja antigua.
+  En este despliegue se reconstruyó el **27 de diciembre de 2026** (`COMMIT_IMAGEN = e601b77`) y el contenedor
+  recreado recolectó al arrancar con la caja derivada: **una sola consulta a Overpass, 4285 POIs en ~2 s**, y
+  **109,3 MiB** de pico de memoria frente al límite de 256 del servicio. Tampoco
   cambia lo ya guardado: en otra ciudad, o si se cambia la rejilla, hay que recolectar y regenerar `data/ml/`.
 
 **En los datos versionados de Malta la franja ya está cubierta.** El 27 de diciembre de 2026 los POIs se
