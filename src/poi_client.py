@@ -5,7 +5,7 @@ comerciales y negocios/comercios en general).
 A diferencia de ors_client.py/tomtom_client.py, Overpass no requiere API key
 ni cuenta: es un servicio público sobre datos de OpenStreetMap. Se consulta
 una única vez por refresco (no por ruta) usando un bounding box que cubre
-la rejilla entera (src.ml.grid) y el radio de competencia de cada zona
+la rejilla entera (src.ml.extension) y el radio de competencia de cada zona
 (ver `caja_de_consulta`), con reintento sobre varios espejos públicos por si
 alguno está saturado.
 """

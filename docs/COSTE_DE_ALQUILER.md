@@ -95,7 +95,7 @@ Quedan escritas por si el camino 4 se reabre, no porque se vaya a tomar:
 ## 5. Lo que arrastra
 
 - **El criterio nuevo rebalancea los pesos, pero no por donde el plan suponía.** Antes de este cambio eran **seis** criterios y sus `peso_defecto` sumaban exactamente **1,0**; con el séptimo son **siete y suman 1,15** (comprobado ejecutándolo en los dos estados). El plan avisaba de que un séptimo «cambia los pesos de fábrica, que suman 1,00», y conviene precisarlo: `pesos_por_defecto` **ya divide entre el total**, así que la suma se mantiene sola y nada se rompe. Lo que hay que decidir no es aritmético sino de producto: **cuánto peso quitarle a los otros seis para dárselo al coste**, y justificarlo. Eso sí toca el bloque 1 entero.
-- **La granularidad no cuadra con la rejilla.** El dato es por localidad; el recomendador trabaja además con celdas de `CELL_SIZE_M = 250.0` (`src/ml/grid.py:19`). Un valor por localidad asignado a todas sus celdas introduce una **discontinuidad artificial en los bordes**, y conviene decirlo en pantalla antes que descubrirlo en la defensa.
+- **La granularidad no cuadra con la rejilla.** El dato es por localidad; el recomendador trabaja además con celdas de `CELL_SIZE_M = 250.0` (`src/ml/extension.py`). Un valor por localidad asignado a todas sus celdas introduce una **discontinuidad artificial en los bordes**, y conviene decirlo en pantalla antes que descubrirlo en la defensa.
 - **El dato tiene fecha y el mercado se mueve.** Cualquier cifra que se guarde necesita manifiesto con su fecha, como el resto del proyecto.
 - **Riesgo legal real.** El precedente de TomTom en este mismo repositorio demuestra que no es teórico.
 

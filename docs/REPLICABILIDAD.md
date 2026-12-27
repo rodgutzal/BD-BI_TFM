@@ -99,10 +99,10 @@ más (20 frente a 15).
 Un inventario honesto tiene que decir también qué no está atado, o la sección se vuelve una lista de
 defectos en vez de un análisis.
 
-- **La rejilla no está escrita a mano, se deriva.** `src/ml/grid.py` fija el tamaño de celda en
-  **250 m** (`CELL_SIZE_M`) y el número de filas y columnas sale de la extensión: `N_ROWS = 45`, `N_COLS = 51`,
-  **2.295 celdas** (comprobado ejecutando el módulo). Cambiar el rectángulo recalcula todo solo. Lo atado
-  es el rectángulo, no la maquinaria.
+- **La rejilla no está escrita a mano, se deriva.** `src/ml/extension.py` fija el tamaño de celda en
+  **250 m** (`CELL_SIZE_M`) y calcula de la extensión el número de filas y columnas: `N_ROWS = 45`, `N_COLS = 51`,
+  **2.295 celdas** (comprobado ejecutando el módulo); `src/ml/grid.py` los toma de ahí. Cambiar el rectángulo
+  recalcula todo solo. Lo atado es el rectángulo, no la maquinaria.
 - **La resolución de zonas demográficas es por nombre**, no por identificador maltés
   (encabezado de `src/demographics_client.py`): basta con dar los nombres de las zonas de la ciudad nueva.
 - **La capa demográfica se diseñó explícitamente para moverse.** El encabezado de `src/demographics_client.py`
@@ -502,12 +502,15 @@ defecto, 0). Dos matices:
 - **No se pide nada más allá por los anillos de vecindad.** `CellCounts.from_pois` descarta los POIs que caen
   fuera de la rejilla, así que la vecindad de una celda del borde solo suma lo que hay dentro de la rejilla, se
   pida lo que se pida.
+- **Corregir el código no basta para que el recolector lo use.** El contenedor `poi-collector` lleva el código
+  dentro de la imagen: hasta reconstruirla (`docker compose build`) sigue pidiendo la caja antigua. Tampoco
+  cambia lo ya guardado: en otra ciudad, o si se cambia la rejilla, hay que recolectar y regenerar `data/ml/`.
+
 **En los datos versionados de Malta la franja ya está cubierta.** El 27 de diciembre de 2026 los POIs se
 recolectaron a mano con `--margin-deg 0.023`, una caja que contiene entera la que hoy se deriva, y `data/ml/`
 se regeneró con ellos: 54 de aquellas 235 celdas tienen ya algún POI del recolector, y el cero de las demás es
 una observación. Lo que aporta el código es que las recolecciones siguientes no dependan de que alguien pase ese
-margen. El contenedor `poi-collector` lleva el código dentro de la imagen: hasta reconstruirla
-(`docker compose build`) sigue pidiendo la caja antigua.
+margen.
 
 **Deuda del mismo tipo, sin corregir.** Cuatro caminos siguen tomando como límite la caja configurada (`NORTH`
 y `EAST`) y no el borde real de la rejilla, que la sobrepasa:

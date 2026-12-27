@@ -587,7 +587,7 @@ Se midió **dentro del contenedor, sobre el bind mount, en una copia**: el `CREA
 | Dónde | Qué está atado |
 |---|---|
 | `src/locations.py:22-55` | 7 localidades (`:23-29`) y 12 rutas (`:35-40`, `:46-51`) con lat/lon fijas |
-| `src/ml/grid.py:21-22` | Extensión de la rejilla escrita a mano (35,840-35,940 N; 14,440-14,580 E) → 45×51 = 2.295 celdas |
+| ~~`src/ml/grid.py:21-22`~~ → `src/city_config.py` | Extensión de la rejilla escrita a mano (35,840-35,940 N; 14,440-14,580 E) → 45×51 = 2.295 celdas. ✅ Movida en el #116; filas y columnas se calculan en `src/ml/extension.py` |
 | ~~`src/ml/places.py:37`~~ → `src/city_config.py` | `NIVEL_LOCALIDAD = 8`, que es el nivel de los consejos locales malteses. ✅ Movido en el #116, y ahora se lee **al llamar**: antes se enlazaba al importar, de modo que un `monkeypatch` lo ignoraba en silencio mientras respetaba el idioma |
 | `src/location_scoring.py:44` | `FOOD_DRINK_OSM_COVERAGE = 0.611`, **medido en una sola zona de Malta** (cerca de Marsaskala, la menos densa) y hoy **no reproducible**: el log que hace falta está en `.gitignore` y mide 0 bytes |
 | `src/demographics_extraction.py:340` | `country/MLT` por defecto |

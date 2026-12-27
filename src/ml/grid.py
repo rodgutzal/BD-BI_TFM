@@ -7,7 +7,8 @@ configuraciones pueden dar el mismo identificador a lugares distintos: por eso c
 de su rejilla (`huella_rejilla`) y quien lo lee la compara (`problema_de_rejilla`).
 
 Geometría: 250 m en latitud son 250 / 111 320 grados; en longitud se corrige por el coseno de la latitud de
-referencia (centro del área), así que las celdas son casi cuadradas. Fila 0 = sur, columna 0 = oeste.
+referencia (centro del área), así que las celdas son casi cuadradas. Fila 0 = sur, columna 0 = oeste. El tamaño de
+celda, el paso en grados y el número de filas y columnas se calculan en `src/ml/extension.py`, que no carga scipy.
 """
 
 import functools
