@@ -382,6 +382,17 @@ def test_el_consejo_corresponde_a_lo_que_dijo_overpass(motivo):
     assert "franjas" not in mensaje  # esta herramienta no tiene
 
 
+@pytest.mark.parametrize("orden", [("memoria", "tiempo"), ("tiempo", "memoria")], ids="-".join)
+def test_el_consejo_reune_los_motivos_de_todos_los_espejos(orden):
+    """Regresión de QA: aconsejar solo por el último espejo no tumbaba ningún test. Si uno se quedó sin memoria y otro
+    sin tiempo, hacen falta los dos ajustes, falle el que falle al final."""
+    primero, segundo = ({"remark": MOTIVOS[m][0], "elements": []} for m in orden)
+    with pytest.raises(RuntimeError) as error:
+        tool.pedir(_Cliente(uno=primero, dos=segundo), "q")
+    for pieza in ("[maxsize:", "TIMEOUT_SERVIDOR_S", "que el servidor la rechace"):
+        assert pieza in str(error.value), pieza
+
+
 @pytest.mark.parametrize("a_medias", ["--crudo", "--crudo-calles"])
 def test_cada_volcado_a_medias_se_rechaza_por_su_cuenta(tmp_path, a_medias):
     """Regresión de QA: con el mismo archivo a medias en las dos opciones, saltaba la comprobación de los límites y la

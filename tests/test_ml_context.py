@@ -575,6 +575,25 @@ def test_el_rechazo_del_contexto_dice_que_dijo_overpass_y_lo_que_sirve(remark, e
     assert {pieza for pieza in ("[maxsize:", "TIMEOUT_SERVIDOR_S", "`franjas`") if pieza in mensaje} == esperados
 
 
+@pytest.mark.parametrize("memoria_primero", [True, False], ids=["memoria-tiempo", "tiempo-memoria"])
+def test_el_consejo_del_contexto_reune_los_motivos_de_todos_los_espejos(memoria_primero):
+    """Regresión de QA: ni aconsejar solo por el último espejo ni perder lo que dijo el anterior tumbaba ningún test."""
+    memoria, tiempo = "runtime error: Query run out of memory using about 2048 MB of RAM.", "runtime error: timed out"
+    uno, dos = (memoria, tiempo) if memoria_primero else (tiempo, memoria)
+    cliente = ClienteFalso(lambda url, q: Respuesta({"remark": uno if url == "https://uno" else dos, "elements": []}))
+    with pytest.raises(RuntimeError) as error:
+        dl.pedir(cliente, "q")
+    for pieza in ("[maxsize:", "TIMEOUT_SERVIDOR_S", "que el servidor la rechace"):
+        assert pieza in str(error.value), pieza
+
+    cliente = ClienteFalso(
+        lambda url, q: Respuesta({"remark": uno, "elements": []}) if url == "https://uno" else Respuesta(error=True)
+    )
+    with pytest.raises(RuntimeError) as error:
+        dl.pedir(cliente, "q")
+    assert uno in str(error.value) and "HTTP 504" in str(error.value)
+
+
 def test_un_trozo_fallido_se_anota_y_el_resto_se_descarga(tmp_path):
     """Un trozo fallido se anota en el resumen y el resto se descarga."""
 

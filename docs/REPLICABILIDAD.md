@@ -568,9 +568,10 @@ tienen riesgo al replicar otra ciudad, donde hay que añadir el destino a mano:
 El cuarto, el del coste por zona (`src/coste_zona.py`, `--out`), no tiene ese riesgo: su dato es de la NSO de
 Malta.
 
-**Un cambio de `NIVEL_LOCALIDAD` no lo detecta nadie.** La huella de rejilla no lo incluye y `verify_places` compara
-solo la caja de las consultas: tras cambiarlo, el lector y la pantalla siguen dando por buenas las localidades del
-nivel anterior. Hay que regenerar `cell_places.csv` a mano.
+**Un cambio de `NIVEL_LOCALIDAD` no lo detectan ni el lector ni la pantalla.** La huella de rejilla no lo incluye y
+`verify_places` compara solo la caja de las consultas, así que siguen dando por buenas las localidades del nivel
+anterior. Para el CSV versionado lo avisa la suite (`tests/test_ml_places.py` compara su `nivel_admin` con el
+configurado); un CSV generado en otra carpeta no tiene ese control. Hay que regenerarlo a mano.
 
 **Un manifiesto cuya raíz no sea un objeto** (`[]`, `1`, `"x"` o `null`) hace que `places.verify_places` y
 `places.verify_coast` lancen `AttributeError`, y con ellas la pantalla. Es anterior a este cambio.

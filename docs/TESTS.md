@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**75 archivos · 1764 funciones de test · 2164 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**75 archivos · 1766 funciones de test · 2168 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -52,13 +52,13 @@
 | [`tests/test_migrations.py`](#teststest_migrationspy) | 18 | 18 |
 | [`tests/test_ml_arbol.py`](#teststest_ml_arbolpy) | 30 | 43+ |
 | [`tests/test_ml_coast.py`](#teststest_ml_coastpy) | 21 | 25+ |
-| [`tests/test_ml_context.py`](#teststest_ml_contextpy) | 40 | 44+ |
+| [`tests/test_ml_context.py`](#teststest_ml_contextpy) | 41 | 46+ |
 | [`tests/test_ml_grid.py`](#teststest_ml_gridpy) | 19 | 22 |
 | [`tests/test_ml_inputs_bundle.py`](#teststest_ml_inputs_bundlepy) | 36 | 36 |
 | [`tests/test_ml_lenses.py`](#teststest_ml_lensespy) | 38 | 38+ |
 | [`tests/test_ml_panorama.py`](#teststest_ml_panoramapy) | 36 | 36 |
 | [`tests/test_ml_panorama_view.py`](#teststest_ml_panorama_viewpy) | 50 | 58 |
-| [`tests/test_ml_places.py`](#teststest_ml_placespy) | 42 | 50+ |
+| [`tests/test_ml_places.py`](#teststest_ml_placespy) | 43 | 52+ |
 | [`tests/test_ml_text_classifier.py`](#teststest_ml_text_classifierpy) | 44 | 57 |
 | [`tests/test_ml_validation.py`](#teststest_ml_validationpy) | 31 | 33+ |
 | [`tests/test_model_manifest.py`](#teststest_model_manifestpy) | 57 | 70+ |
@@ -1365,6 +1365,7 @@
 - `test_si_todos_los_espejos_fallan_lanza_runtimeerror` — Si todos los espejos fallan, se lanza `RuntimeError`.
 - `test_un_trozo_a_medias_no_se_guarda` — Con `remark` Overpass entrega un trozo incompleto con HTTP 200: cuenta como fallo del espejo y, si ninguno lo termina, el trozo se anota como fallido y no deja archivo que parezca una zona sin nada.
 - `test_el_rechazo_del_contexto_dice_que_dijo_overpass_y_lo_que_sirve` ×3 — El mensaje conserva el `remark` y aconseja el ajuste que corresponde: `maxsize` para la memoria, `timeout` para el tiempo. Sin lo primero no se sabe cuál de las dos fue.
+- `test_el_consejo_del_contexto_reune_los_motivos_de_todos_los_espejos` ×2 — Regresión de QA: ni aconsejar solo por el último espejo ni perder lo que dijo el anterior tumbaba ningún test.
 - `test_un_trozo_fallido_se_anota_y_el_resto_se_descarga` — Un trozo fallido se anota en el resumen y el resto se descarga.
 - `test_dry_run_no_hace_llamadas_de_red_ni_crea_la_carpeta` — Con `--dry-run` no se crea el cliente, no hay llamadas de red y no se crea la carpeta de salida.
 - `test_main_descarga_con_un_cliente_falso_y_devuelve_el_codigo_segun_los_fallos` — `main` devuelve 0 si la descarga va bien y 1 si algún trozo falla.
@@ -1602,6 +1603,7 @@
 - `test_el_comando_del_aviso_regenera_la_carpeta_leida_y_no_otra` ×2 — Regresión de QA: el aviso proponía la herramienta sin `--data-dir`, que por defecto escribe en `data/ml`, así que copiarlo al replicar otra ciudad pisaba los datos de Malta.
 - `test_una_respuesta_a_medias_no_se_da_por_buena` — Overpass sin tiempo responde 200 con `remark` y datos parciales: se prueba otro espejo, y si ninguno termina se falla diciendo qué hacer. Aceptarla escribía un manifiesto con la caja de hoy y sin aviso.
 - `test_el_consejo_corresponde_a_lo_que_dijo_overpass` — Regresión de QA: se aconsejaba subir el tiempo también ante un fallo de memoria, que se ajusta con `maxsize`.
+- `test_el_consejo_reune_los_motivos_de_todos_los_espejos` ×2 — Regresión de QA: aconsejar solo por el último espejo no tumbaba ningún test. Si uno se quedó sin memoria y otro sin tiempo, hacen falta los dos ajustes, falle el que falle al final.
 - `test_cada_volcado_a_medias_se_rechaza_por_su_cuenta` ×2 — Regresión de QA: con el mismo archivo a medias en las dos opciones, saltaba la comprobación de los límites y la de las calles no se ejercía nunca. Aquí solo uno está a medias y el otro serviría para escribir. El error dice cuál.
 - `test_el_aviso_de_caja_no_tapa_un_archivo_que_si_hay_que_descartar` — Que la caja solo se avise no puede abrir la puerta a un CSV alterado que además la tenga vieja.
 - `test_las_dos_consultas_llegan_al_borde_real_de_la_rejilla_y_no_mas_alla` — Regresión: límites y calles se pedían hasta la caja configurada, que la rejilla sobrepasa. Los cuatro lados se acotan por arriba y por abajo, y el borde se recalcula desde la configuración, no con lo que usa el código.

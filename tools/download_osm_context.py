@@ -83,7 +83,8 @@ def que_hacer_a_medias(motivos: str) -> str:
     if "out of memory" in motivos:
         pasos.append(
             "se quedó sin memoria, y más tiempo no la da: añade [maxsize:1073741824] (bytes; por defecto son 512 MB) a "
-            f"la cabecera en `construir_consulta`, {franjas}"
+            "la cabecera en `construir_consulta` (cuanto más se pida, más fácil es que el servidor la rechace), "
+            f"{franjas}"
         )
     if "timed out" in motivos:
         pasos.append(f"agotó el tiempo: sube TIMEOUT_SERVIDOR_S (y TIMEOUT_HTTP_S por encima), {franjas}")
