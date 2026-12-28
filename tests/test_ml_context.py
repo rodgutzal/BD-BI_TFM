@@ -3,6 +3,8 @@ modelos, y la herramienta de descarga tools/download_osm_context.py (sin red: cl
 
 import importlib.util
 import json
+import math
+import re
 import sqlite3
 import sys
 from pathlib import Path
@@ -14,6 +16,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from src import city_config  # noqa: E402
 from src.ml import business_profiles as bp  # noqa: E402
 from src.ml import features, grid, models, osm_context, validation  # noqa: E402
 from src.ml.cell_counts import CellCounts, Selector  # noqa: E402
@@ -447,12 +450,35 @@ class ClienteFalso:
 def test_las_franjas_cubren_toda_el_area_sin_huecos_ni_solapes():
     """Las franjas de descarga cubren toda el área sin huecos ni solapes, y pedir 0 franjas lanza `ValueError`."""
     franjas = dl.bbox_franjas(3)
-    assert franjas[0][0] == grid.SOUTH and franjas[-1][2] == grid.NORTH
+    assert franjas[0][0] == grid.SOUTH and franjas[-1][2] == pytest.approx(grid.SOUTH + grid.N_ROWS * grid.DLAT)
     for a, b in zip(franjas, franjas[1:]):
         assert a[2] == pytest.approx(b[0])  # el norte de una es el sur de la siguiente
-    assert all(f[1] == grid.WEST and f[3] == grid.EAST for f in franjas)
+    assert all(f[1] == grid.WEST and f[3] == pytest.approx(grid.WEST + grid.N_COLS * grid.DLON) for f in franjas)
     with pytest.raises(ValueError):
         dl.bbox_franjas(0)
+
+
+def test_el_contexto_se_pide_hasta_el_borde_real_de_la_rejilla_y_no_mas_alla():
+    """Regresión: las franjas paraban en la caja configurada y la rejilla, que redondea filas y columnas hacia arriba,
+    la sobrepasa. Se mira la consulta que de verdad se enviaría, en todos los temas y por los cuatro lados, acotando por
+    arriba y por abajo: pedir de menos deja celdas sin medir y pedir de más carga un servicio público. El borde se
+    recalcula desde la configuración, no con las constantes que usa el código."""
+    dlat = 250 / 111_320
+    dlon = 250 / (111_320 * math.cos(math.radians((city_config.SOUTH + city_config.NORTH) / 2)))
+    esperada = (
+        city_config.SOUTH,
+        city_config.WEST,
+        city_config.SOUTH + math.ceil((city_config.NORTH - city_config.SOUTH) / dlat) * dlat,
+        city_config.WEST + math.ceil((city_config.EAST - city_config.WEST) / dlon) * dlon,
+    )
+    for tema in dl.TEMAS:
+        cajas = [
+            tuple(float(v) for v in texto.split(","))
+            for _, _, consulta in dl.consultas([tema])
+            for texto in re.findall(r"\((-?[\d.]+(?:,-?[\d.]+){3})\)", consulta)
+        ]
+        sures, oestes, nortes, estes = zip(*cajas)
+        assert (min(sures), min(oestes), max(nortes), max(estes)) == pytest.approx(esperada, abs=1e-6), tema
 
 
 def test_la_consulta_lleva_el_bbox_el_timeout_del_servidor_y_pide_centro_y_etiquetas():
@@ -508,6 +534,64 @@ def test_si_todos_los_espejos_fallan_lanza_runtimeerror():
     """Si todos los espejos fallan, se lanza `RuntimeError`."""
     with pytest.raises(RuntimeError, match="Todos los espejos"):
         dl.pedir(ClienteFalso(lambda url, q: Respuesta(error=True)), "q")
+
+
+def test_un_trozo_a_medias_no_se_guarda(tmp_path):
+    """Con `remark` Overpass entrega un trozo incompleto con HTTP 200: cuenta como fallo del espejo y, si ninguno lo
+    termina, el trozo se anota como fallido y no deja archivo que parezca una zona sin nada."""
+    medias = {"remark": "runtime error: out of memory", "elements": [nodo(20, 20, tourism="hotel")]}
+    cliente = ClienteFalso(lambda url, q: Respuesta(medias if url == "https://uno" else {"elements": []}))
+    assert dl.pedir(cliente, "q") == {"elements": []}
+
+    cliente = ClienteFalso(lambda url, q: Respuesta(medias))
+    resumen = dl.descargar(cliente, tmp_path, ["alojamiento"], pausa_s=0, log=lambda *_: None)
+    assert resumen["alojamiento"]["trozos_fallidos"] == 1 and not list(tmp_path.iterdir())
+
+    # El rechazo dice qué hacer, con el coste de la salida que lo tiene, aunque el último espejo falle por otra cosa.
+    cliente = ClienteFalso(lambda url, q: Respuesta(medias) if url == "https://uno" else Respuesta(error=True))
+    with pytest.raises(RuntimeError) as error:
+        dl.pedir(cliente, "q")
+    for pieza in ("Reintenta más tarde", "`franjas`", "se cuenta dos veces"):
+        assert pieza in str(error.value), pieza
+
+
+@pytest.mark.parametrize(
+    "remark,esperados",
+    [
+        ("runtime error: Query run out of memory using about 2048 MB of RAM.", {"[maxsize:", "`franjas`"}),
+        ('runtime error: Query timed out in "query" at line 3.', {"TIMEOUT_SERVIDOR_S", "`franjas`"}),
+        ("runtime error: otra cosa", set()),
+    ],
+    ids=["memoria", "tiempo", "otro"],
+)
+def test_el_rechazo_del_contexto_dice_que_dijo_overpass_y_lo_que_sirve(remark, esperados):
+    """El mensaje conserva el `remark` y aconseja el ajuste que corresponde: `maxsize` para la memoria, `timeout` para
+    el tiempo. Sin lo primero no se sabe cuál de las dos fue."""
+    cliente = ClienteFalso(lambda url, q: Respuesta({"remark": remark, "elements": []}))
+    with pytest.raises(RuntimeError) as error:
+        dl.pedir(cliente, "q")
+    mensaje = str(error.value)
+    assert remark in mensaje and "Reintenta más tarde" in mensaje
+    assert {pieza for pieza in ("[maxsize:", "TIMEOUT_SERVIDOR_S", "`franjas`") if pieza in mensaje} == esperados
+
+
+@pytest.mark.parametrize("memoria_primero", [True, False], ids=["memoria-tiempo", "tiempo-memoria"])
+def test_el_consejo_del_contexto_reune_los_motivos_de_todos_los_espejos(memoria_primero):
+    """Regresión de QA: ni aconsejar solo por el último espejo ni perder lo que dijo el anterior tumbaba ningún test."""
+    memoria, tiempo = "runtime error: Query run out of memory using about 2048 MB of RAM.", "runtime error: timed out"
+    uno, dos = (memoria, tiempo) if memoria_primero else (tiempo, memoria)
+    cliente = ClienteFalso(lambda url, q: Respuesta({"remark": uno if url == "https://uno" else dos, "elements": []}))
+    with pytest.raises(RuntimeError) as error:
+        dl.pedir(cliente, "q")
+    for pieza in ("[maxsize:", "TIMEOUT_SERVIDOR_S", "que el servidor la rechace"):
+        assert pieza in str(error.value), pieza
+
+    cliente = ClienteFalso(
+        lambda url, q: Respuesta({"remark": uno, "elements": []}) if url == "https://uno" else Respuesta(error=True)
+    )
+    with pytest.raises(RuntimeError) as error:
+        dl.pedir(cliente, "q")
+    assert uno in str(error.value) and "HTTP 504" in str(error.value)
 
 
 def test_un_trozo_fallido_se_anota_y_el_resto_se_descarga(tmp_path):

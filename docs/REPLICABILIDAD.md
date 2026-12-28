@@ -515,16 +515,66 @@ se regeneró con ellos: 54 de aquellas 235 celdas tienen ya algún POI del recol
 una observación. Lo que aporta el código es que las recolecciones siguientes no dependan de que alguien pase ese
 margen.
 
-**Deuda del mismo tipo, sin corregir.** Cuatro caminos siguen tomando como límite la caja configurada (`NORTH`
-y `EAST`) y no el borde real de la rejilla, que la sobrepasa:
+**Deuda del mismo tipo, corregida a medias.** Cuatro caminos tomaban como límite la caja configurada (`NORTH`
+y `EAST`) y no el borde real de la rejilla, que en Malta la sobrepasa unos 118 m al norte y 124 m al este. Dos ya
+piden hasta el borde real:
 
-- `tools/download_osm_context.py` (`bbox_franjas`): la franja no se pide como contexto de OSM.
-- `tools/download_osm_history.py` (`bbox_franjas` y `area_configurada`): tampoco en el histórico del estudio de
-  riesgo de cierre.
-- `tools/build_cell_places.py` (`_bbox`): los límites de localidades y las calles con nombre se piden solo hasta
-  ahí.
-- `src/ml/closure_labels.py` (`distancia_al_borde_m`): mide la distancia al borde contra la caja configurada. Es
-  coherente con lo que descarga el histórico, así que esos dos habría que cambiarlos a la vez.
+- `tools/download_osm_context.py` (`bbox_franjas`): el contexto de OSM.
+- `tools/build_cell_places.py` (`construir_consulta` y `construir_consulta_calles`, con la caja de
+  `places.bbox_consulta`): los límites de localidades y las calles con nombre.
+
+**Corregir el código no rehace lo ya descargado.** El manifiesto de calles y localidades guarda las consultas que
+se enviaron, y `places.verify_places` compara su caja con la que hoy cubre la rejilla. Si no coinciden, la
+aplicación sigue mostrando los rótulos y avisa en pantalla: con la rejilla ya comprobada, cada `cell_id` señala su
+sitio y lo que puede fallar está en el borde. `data/ml/cell_places.csv` sigue siendo el de la caja anterior, así
+que ese aviso sale hasta que se regenere. El contexto de OSM no tiene un control así: un directorio descargado
+antes de este cambio se lee sin ningún aviso.
+
+Tampoco se puede confirmar la caja de unas calles rehechas desde respuestas ya descargadas (`--crudo` y
+`--crudo-calles` de `tools/build_cell_places.py`): no se envía ninguna consulta, el manifiesto lo dice así y el
+aviso sale aunque el volcado fuera bueno. Para quitarlo hay que consultar de nuevo.
+
+Los otros dos **siguen sin corregir**, y habría que cambiarlos a la vez porque uno mide contra lo que descarga el
+otro:
+
+- `tools/download_osm_history.py` (`bbox_franjas` y `area_configurada`): el histórico del estudio de riesgo de
+  cierre.
+- `src/ml/closure_labels.py` (`distancia_al_borde_m`): mide la distancia al borde contra la caja configurada.
+
+**Antes de rebajar el histórico para corregirlos:** solo cuatro de sus siete archivos se pidieron con `[date:]`
+(`2022-01-01_0`, `2022-01-01_1`, `2024-01-01_0` y `2024-01-01_1`). `hoy_0`, `hoy_1` y `ciclo_de_vida_0` son el
+estado del día de la descarga, el 13 de noviembre de 2026 (`docs/HUELLA_OSM_HISTORY.json`), así que volver a
+bajarlos devuelve el del día en que se haga. Con ellos pueden cambiar las etiquetas de cierre y el resultado
+publicado.
+
+**Una respuesta a medias de Overpass.** Sin tiempo o sin memoria responde 200 con un `remark` y los elementos
+incompletos, y la caja de la consulta no lo delata. `download_osm_history` ya lo rechazaba
+(`respuesta_valida`), y ahora también `download_osm_context.pedir` y `build_cell_places.pedir`. Siguen sin
+mirarlo `tools/build_coastline.py` (`pedir`) y el recolector de POIs (`OverpassClient.fetch_pois`).
+
+**Partir el contexto en franjas duplica lo que cruza un corte.** `osm_context.load_context` junta los archivos sin
+mirar el id de OSM, y el edificado ya se pide en tres franjas. Cuántos elementos de Malta se cuentan dos veces no se
+ha medido. Es anterior a este cambio.
+
+**Cuatro avisos proponen regenerar sin decir dónde**, y el destino por defecto es el `data/ml` de Malta. Tres
+tienen riesgo al replicar otra ciudad, donde hay que añadir el destino a mano:
+
+- artefacto de otra rejilla (`grid.problema_de_rejilla`), para el panorama (`--out-dir`, y también `--db`), las
+  calles y la costa (`--data-dir`);
+- costa abierta (`AVISO_COSTA_ABIERTA`, en `panorama_section.py`), que además manda borrar
+  `data/ml/cell_coast.csv`;
+- panorama no disponible (en `panorama_section.py`), cuya herramienta necesita también `--db`.
+
+El cuarto, el del coste por zona (`src/coste_zona.py`, `--out`), no tiene ese riesgo: su dato es de la NSO de
+Malta.
+
+**Un cambio de `NIVEL_LOCALIDAD` no lo detectan ni el lector ni la pantalla.** La huella de rejilla no lo incluye y
+`verify_places` compara solo la caja de las consultas, así que siguen dando por buenas las localidades del nivel
+anterior. Para el CSV versionado lo avisa la suite (`tests/test_ml_places.py` compara su `nivel_admin` con el
+configurado); un CSV generado en otra carpeta no tiene ese control. Hay que regenerarlo a mano.
+
+**Un manifiesto cuya raíz no sea un objeto** (`[]`, `1`, `"x"` o `null`) hace que `places.verify_places` y
+`places.verify_coast` lancen `AttributeError`, y con ellas la pantalla. Es anterior a este cambio.
 
 ### 9.5 Lo que hubo que investigar a mano
 

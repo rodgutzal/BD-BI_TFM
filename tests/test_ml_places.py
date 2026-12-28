@@ -2,6 +2,8 @@
 de Overpass, punto en polígono con huecos, asignación por cercanía en la costa y archivos con manifiesto. Sin red."""
 
 import json
+import math
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -177,8 +179,283 @@ def test_un_csv_alterado_o_ausente_no_se_lee(tmp_path):
     assert "falta" in places.verify_places(tmp_path)[0]
 
 
-def test_la_tabla_publicada_esta_integra_y_cubre_todas_las_celdas_del_panorama():
+def procedencia_al_dia() -> dict:
+    """Las dos consultas tal como las graba la herramienta."""
+    return {"consulta": tool.construir_consulta(), "consulta_calles": tool.construir_consulta_calles()}
+
+
+CAJA_CONFIGURADA = f"({places.bbox_consulta()})"
+CAJA_ANTERIOR = "(35.840000,14.440000,35.940000,14.580000)"  # la de Malta cuando se pedía hasta NORTH y EAST
+
+
+@pytest.mark.parametrize(
+    "cambios",
+    [
+        {clave: CAJA_ANTERIOR for clave in places.CLAVES_CONSULTA},
+        {"consulta": CAJA_ANTERIOR},
+        {"consulta_calles": CAJA_ANTERIOR},
+        {"consulta_calles": None},
+    ],
+    ids=["las-dos", "limites", "calles", "calles-ausente"],
+)
+def test_una_consulta_de_otra_caja_se_detecta_y_se_avisa_sin_perder_los_rotulos(tmp_path, cambios):
+    """La huella de rejilla no ve la caja consultada, así que cambiarla dejaba el CSV rancio sin que nada lo notase. El
+    lector compara la de CADA consulta guardada (o su falta) y dice con qué regenerar; no descarta, porque los cell_id
+    siguen señalando su sitio y solo puede fallar el borde."""
+    places.write_places(tmp_path, tabla_ejemplo(), procedencia_al_dia())
+    assert places.verify_places(tmp_path) == []
+
+    ruta = tmp_path / places.ARCHIVOS["manifest"]
+    manifiesto = json.loads(ruta.read_text(encoding="utf-8"))
+    for clave, caja in cambios.items():
+        if caja is None:
+            del manifiesto[clave]
+        else:
+            manifiesto[clave] = manifiesto[clave].replace(CAJA_CONFIGURADA, caja)
+    ruta.write_text(json.dumps(manifiesto), encoding="utf-8")
+
+    (problema,) = places.verify_places(tmp_path)
+    assert problema.startswith(places.CAJA_SIN_CONFIRMAR) and "tools/build_cell_places.py" in problema
+    # Nombra la consulta que falla y solo esa: con una buena y otra rancia se presentaban las dos
+    # cajas como registradas.
+    assert {clave for clave in places.CLAVES_CONSULTA if f"`{clave}`" in problema} == set(cambios)
+    assert places.read_places(tmp_path).loc["r02c03", "calle"] == "Triq il-Kbira"
+
+
+@pytest.mark.parametrize("valor", [None, 7, ["x"], {"a": 1}, True])
+def test_una_consulta_que_no_es_texto_avisa_en_vez_de_reventar(tmp_path, valor):
+    """Regresión de code-review: con `"consulta": null` el lector lanzaba `TypeError` y tumbaba la sección del
+    panorama."""
+    places.write_places(tmp_path, tabla_ejemplo(), {"consulta": valor, "consulta_calles": valor})
+    (problema,) = places.verify_places(tmp_path)
+    assert problema.startswith(places.CAJA_SIN_CONFIRMAR)
+    assert places.read_places(tmp_path) is not None
+
+
+@pytest.mark.parametrize(
+    "volcadas",
+    [("consulta",), ("consulta_calles",), ("consulta", "consulta_calles")],
+    ids=["limites", "calles", "las-dos"],
+)
+def test_lo_hecho_desde_un_volcado_no_se_presenta_como_consultado_hoy(tmp_path, monkeypatch, capsys, volcadas):
+    """Regresión de code-review: la herramienta anotaba la consulta construida al ejecutar, así que rehacer el CSV con
+    respuestas viejas declaraba la caja nueva y borraba el aviso sin haber descargado nada. Lo leído de un volcado queda
+    dicho como tal; lo que sí se pidió conserva su consulta."""
+    destino = _destino_sin_lugares(tmp_path)
+    celda = panorama.read_panorama(destino).iloc[0]
+    lat, lon = celda["lat"], celda["lon"]
+    cuadro = via(
+        (lat - 0.01, lon - 0.01),
+        (lat - 0.01, lon + 0.01),
+        (lat + 0.01, lon + 0.01),
+        (lat + 0.01, lon - 0.01),
+        (lat - 0.01, lon - 0.01),
+    )
+    respuestas = {
+        "consulta": {"elements": [relacion(5, "Prueba", [cuadro])]},
+        "consulta_calles": {"elements": [calle("Triq tal-Prova", (lat, lon), (lat, lon + 0.001))]},
+    }
+    argv = ["--data-dir", str(destino)]
+    for clave, opcion in (("consulta", "--crudo"), ("consulta_calles", "--crudo-calles")):
+        if clave in volcadas:
+            volcado = tmp_path / f"{clave}.json"
+            volcado.write_text(json.dumps(respuestas[clave]), encoding="utf-8")
+            argv += [opcion, str(volcado)]
+    monkeypatch.setattr(tool, "PAUSA_S", 0)
+    monkeypatch.setattr(
+        tool,
+        "pedir",
+        lambda _, q: (respuestas["consulta_calles" if "highway" in q else "consulta"], "https://espejo"),
+    )
+
+    assert tool.main(argv) == 0
+
+    manifiesto = json.loads((destino / places.ARCHIVOS["manifest"]).read_text(encoding="utf-8"))
+    enviada = procedencia_al_dia()
+    for clave in places.CLAVES_CONSULTA:
+        assert manifiesto[clave] == (places.SIN_CONSULTA if clave in volcadas else enviada[clave]), clave
+    (problema,) = places.verify_places(destino)
+    assert {clave for clave in places.CLAVES_CONSULTA if f"`{clave}`" in problema} == set(volcadas)
+    assert (
+        "volcado" in problema and "--crudo" in problema and "AVISO: hecho desde un volcado" in capsys.readouterr().out
+    )
+
+
+def test_lo_consultado_de_verdad_nace_sin_aviso(tmp_path, monkeypatch, capsys):
+    """El otro lado del anterior: si las dos consultas se envían, el manifiesto anota cada una en su clave, tal como
+    salió, y no se avisa de nada. El aviso de caja no distinguiría una consulta grabada en el sitio de la otra, porque
+    las dos llevan la misma caja: aquí se comprueba qué se preguntó por los límites y qué por las calles."""
+    destino = _destino_sin_lugares(tmp_path)
+    celda = panorama.read_panorama(destino).iloc[0]
+    lat, lon = celda["lat"], celda["lon"]
+    cuadro = via((lat - 0.01, lon - 0.01), (lat - 0.01, lon + 0.01), (lat + 0.01, lon), (lat - 0.01, lon - 0.01))
+    elementos = [relacion(5, "Prueba", [cuadro]), calle("Triq tal-Prova", (lat, lon), (lat, lon + 0.001))]
+    monkeypatch.setattr(tool, "PAUSA_S", 0)
+    enviadas = []
+    monkeypatch.setattr(tool, "pedir", lambda _, q: enviadas.append(q) or ({"elements": elementos}, "https://espejo"))
+
+    assert tool.main(["--data-dir", str(destino)]) == 0
+
+    manifiesto = json.loads((destino / places.ARCHIVOS["manifest"]).read_text(encoding="utf-8"))
+    assert [manifiesto["consulta"], manifiesto["consulta_calles"]] == enviadas
+    assert "relation[" in manifiesto["consulta"] and 'way["highway"]["name"]' in manifiesto["consulta_calles"]
+    assert places.verify_places(destino) == []
+    assert "volcado" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("en_el_repositorio", [False, True], ids=["otra-carpeta", "data-ml"])
+def test_el_comando_del_aviso_regenera_la_carpeta_leida_y_no_otra(tmp_path, en_el_repositorio):
+    """Regresión de QA: el aviso proponía la herramienta sin `--data-dir`, que por defecto escribe en `data/ml`, así que
+    copiarlo al replicar otra ciudad pisaba los datos de Malta."""
+    if en_el_repositorio:
+        directorio, esperado = DATA_ML, "data/ml"
+    else:
+        places.write_places(tmp_path, tabla_ejemplo(), {})
+        directorio, esperado = tmp_path, tmp_path.resolve().as_posix()
+
+    problemas = places.verify_places(directorio)
+
+    if not problemas:  # la publicada, ya regenerada: no hay aviso que copiar
+        assert en_el_repositorio
+        return
+    assert f'`python tools/build_cell_places.py --data-dir "{esperado}"`' in problemas[0]
+
+
+class _Respuesta:
+    def __init__(self, datos):
+        self.datos = datos
+
+    def raise_for_status(self):
+        if self.datos is None:
+            raise RuntimeError("HTTP 504")
+
+    def json(self):
+        return self.datos
+
+
+class _Cliente:
+    """Un espejo por argumento, que contesta lo que se le diga (None: error HTTP)."""
+
+    def __init__(self, **respuestas):
+        self.endpoints = list(respuestas)
+        self.session = self
+        self.respuestas = respuestas
+
+    def post(self, url, data=None, timeout=None):
+        return _Respuesta(self.respuestas[url])
+
+
+A_MEDIAS = {"remark": 'runtime error: Query timed out in "query"', "elements": [{"type": "way"}]}
+
+
+def test_una_respuesta_a_medias_no_se_da_por_buena():
+    """Overpass sin tiempo responde 200 con `remark` y datos parciales: se prueba otro espejo, y si ninguno termina se
+    falla diciendo qué hacer. Aceptarla escribía un manifiesto con la caja de hoy y sin aviso."""
+    entera = {"elements": []}
+    assert tool.pedir(_Cliente(uno=A_MEDIAS, dos=entera), "q") == (entera, "dos")
+    for segundo in (A_MEDIAS, None):  # también si el último espejo falla por otra cosa
+        with pytest.raises(RuntimeError) as error:
+            tool.pedir(_Cliente(uno=A_MEDIAS, dos=segundo), "q")
+        assert "Reintenta más tarde" in str(error.value) and "TIMEOUT_SERVIDOR_S" in str(error.value)
+        assert "Query timed out" in str(error.value)  # qué dijo Overpass
+    with pytest.raises(RuntimeError) as error:
+        tool.pedir(_Cliente(uno=None), "q")
+    assert "Reintenta" not in str(error.value)  # sin respuesta a medias no se aconseja sobre el tamaño
+
+
+MOTIVOS = {
+    "memoria": ("runtime error: Query run out of memory using about 2048 MB of RAM.", {"[maxsize:"}),
+    "tiempo": ('runtime error: Query timed out in "query" at line 3 after 151 seconds.', {"TIMEOUT_SERVIDOR_S"}),
+    "otro": ("runtime error: otra cosa", set()),
+}
+
+
+@pytest.mark.parametrize("motivo", MOTIVOS)
+def test_el_consejo_corresponde_a_lo_que_dijo_overpass(motivo):
+    """Regresión de QA: se aconsejaba subir el tiempo también ante un fallo de memoria, que se ajusta con `maxsize`."""
+    remark, esperados = MOTIVOS[motivo]
+    with pytest.raises(RuntimeError) as error:
+        tool.pedir(_Cliente(uno={"remark": remark, "elements": []}), "q")
+    mensaje = str(error.value)
+    assert remark in mensaje and "Reintenta más tarde" in mensaje
+    assert {pieza for pieza in ("[maxsize:", "TIMEOUT_SERVIDOR_S") if pieza in mensaje} == esperados
+    assert "franjas" not in mensaje  # esta herramienta no tiene
+
+
+@pytest.mark.parametrize("orden", [("memoria", "tiempo"), ("tiempo", "memoria")], ids="-".join)
+def test_el_consejo_reune_los_motivos_de_todos_los_espejos(orden):
+    """Regresión de QA: aconsejar solo por el último espejo no tumbaba ningún test. Si uno se quedó sin memoria y otro
+    sin tiempo, hacen falta los dos ajustes, falle el que falle al final."""
+    primero, segundo = ({"remark": MOTIVOS[m][0], "elements": []} for m in orden)
+    with pytest.raises(RuntimeError) as error:
+        tool.pedir(_Cliente(uno=primero, dos=segundo), "q")
+    for pieza in ("[maxsize:", "TIMEOUT_SERVIDOR_S", "que el servidor la rechace"):
+        assert pieza in str(error.value), pieza
+
+
+@pytest.mark.parametrize("a_medias", ["--crudo", "--crudo-calles"])
+def test_cada_volcado_a_medias_se_rechaza_por_su_cuenta(tmp_path, a_medias):
+    """Regresión de QA: con el mismo archivo a medias en las dos opciones, saltaba la comprobación de los límites y la
+    de las calles no se ejercía nunca. Aquí solo uno está a medias y el otro serviría
+    para escribir. El error dice cuál.
+    """
+    destino = _destino_sin_lugares(tmp_path)
+    celda = panorama.read_panorama(destino).iloc[0]
+    lat, lon = celda["lat"], celda["lon"]
+    cuadro = via((lat - 0.01, lon - 0.01), (lat - 0.01, lon + 0.01), (lat + 0.01, lon), (lat - 0.01, lon - 0.01))
+    elementos = {
+        "--crudo": [relacion(5, "Prueba", [cuadro])],
+        "--crudo-calles": [calle("Triq tal-Prova", (lat, lon), (lat, lon + 0.001))],
+    }
+    argv, volcados = ["--data-dir", str(destino)], {}
+    for opcion, lista in elementos.items():
+        volcados[opcion] = tmp_path / f"volcado{opcion}.json"
+        datos = {"elements": lista, **({"remark": A_MEDIAS["remark"]} if opcion == a_medias else {})}
+        volcados[opcion].write_text(json.dumps(datos), encoding="utf-8")
+        argv += [opcion, str(volcados[opcion])]
+
+    with pytest.raises(ValueError) as error:
+        tool.main(argv)
+
+    assert str(volcados[a_medias]) in str(error.value) and "Descárgalo de nuevo" in str(error.value)
+    assert "Query timed out" in str(error.value)  # qué dijo Overpass, no solo que está a medias
+    assert not any((destino / nombre).exists() for nombre in places.ARCHIVOS.values())
+
+
+def test_el_aviso_de_caja_no_tapa_un_archivo_que_si_hay_que_descartar(tmp_path):
+    """Que la caja solo se avise no puede abrir la puerta a un CSV alterado que además la tenga vieja."""
+    places.write_places(tmp_path, tabla_ejemplo(), {})
+    ruta = tmp_path / places.ARCHIVOS["places"]
+    ruta.write_text(ruta.read_text(encoding="utf-8").replace("Qormi", "Luqa"), encoding="utf-8")
+    assert places.read_places(tmp_path) is None and "hash" in places.verify_places(tmp_path)[0]
+
+
+def test_las_dos_consultas_llegan_al_borde_real_de_la_rejilla_y_no_mas_alla():
+    """Regresión: límites y calles se pedían hasta la caja configurada, que la rejilla sobrepasa. Los cuatro lados se
+    acotan por arriba y por abajo, y el borde se recalcula desde la configuración, no con lo que usa el código."""
+    dlat = 250 / 111_320
+    dlon = 250 / (111_320 * math.cos(math.radians((city_config.SOUTH + city_config.NORTH) / 2)))
+    esperada = (
+        city_config.SOUTH,
+        city_config.WEST,
+        city_config.SOUTH + math.ceil((city_config.NORTH - city_config.SOUTH) / dlat) * dlat,
+        city_config.WEST + math.ceil((city_config.EAST - city_config.WEST) / dlon) * dlon,
+    )
+    for consulta in (tool.construir_consulta(), tool.construir_consulta_calles()):
+        (caja,) = re.findall(r"\((-?[\d.]+(?:,-?[\d.]+){3})\)", consulta)
+        assert tuple(float(v) for v in caja.split(",")) == pytest.approx(esperada, abs=1e-6)
+
+
+@pytest.mark.xfail(
+    strict=True, reason="data/ml/cell_places.csv se consultó con la caja anterior; quitar la marca al regenerarlo"
+)
+def test_la_tabla_publicada_se_consulto_con_la_caja_de_hoy():
+    """Estricto a propósito: en cuanto se regenere el CSV este test pasa, falla como XPASS y obliga a quitar
+    la marca."""
     assert places.verify_places(DATA_ML) == []
+
+
+def test_la_tabla_publicada_esta_integra_y_cubre_todas_las_celdas_del_panorama():
     lugares = places.read_places(DATA_ML)
     celdas = set(panorama.read_panorama(DATA_ML)["cell_id"])
     assert set(lugares.index) == celdas
@@ -239,8 +516,11 @@ def test_la_herramienta_asigna_desde_una_respuesta_guardada(tmp_path, monkeypatc
     assert len(lugares) == panorama.read_panorama(destino)["cell_id"].nunique()
     manifiesto = json.loads((destino / places.ARCHIVOS["manifest"]).read_text(encoding="utf-8"))
     assert manifiesto["base_osm"] == "2026-11-15T00:00:00Z" and manifiesto["localidades"] == 1
-    assert manifiesto["calles"] == 1 and "highway" in manifiesto["consulta_calles"]
+    assert manifiesto["calles"] == 1
     assert manifiesto["nivel_admin"] == 9
+    # Las dos respuestas venían de archivo: no consta ninguna consulta y se avisa.
+    assert manifiesto["consulta"] == manifiesto["consulta_calles"] == places.SIN_CONSULTA
+    assert places.verify_places(destino)[0].startswith(places.CAJA_SIN_CONFIRMAR)
     assert (destino / "panorama.csv").read_bytes() == antes  # el panorama no cambia
 
 

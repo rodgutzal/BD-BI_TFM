@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**75 archivos · 1748 funciones de test · 2138 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**75 archivos · 1766 funciones de test · 2168 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -20,7 +20,7 @@
 | [`tests/test_causal_analysis.py`](#teststest_causal_analysispy) | 49 | 59 |
 | [`tests/test_celdas_coropleticas.py`](#teststest_celdas_coropleticaspy) | 13 | 14 |
 | [`tests/test_check_collection_gaps.py`](#teststest_check_collection_gapspy) | 10 | 10 |
-| [`tests/test_city_config.py`](#teststest_city_configpy) | 15 | 25+ |
+| [`tests/test_city_config.py`](#teststest_city_configpy) | 17 | 27+ |
 | [`tests/test_closure_features.py`](#teststest_closure_featurespy) | 22 | 23+ |
 | [`tests/test_closure_labels.py`](#teststest_closure_labelspy) | 93 | 175+ |
 | [`tests/test_closure_validation.py`](#teststest_closure_validationpy) | 32 | 37+ |
@@ -52,13 +52,13 @@
 | [`tests/test_migrations.py`](#teststest_migrationspy) | 18 | 18 |
 | [`tests/test_ml_arbol.py`](#teststest_ml_arbolpy) | 30 | 43+ |
 | [`tests/test_ml_coast.py`](#teststest_ml_coastpy) | 21 | 25+ |
-| [`tests/test_ml_context.py`](#teststest_ml_contextpy) | 37 | 39+ |
+| [`tests/test_ml_context.py`](#teststest_ml_contextpy) | 41 | 46+ |
 | [`tests/test_ml_grid.py`](#teststest_ml_gridpy) | 19 | 22 |
 | [`tests/test_ml_inputs_bundle.py`](#teststest_ml_inputs_bundlepy) | 36 | 36 |
 | [`tests/test_ml_lenses.py`](#teststest_ml_lensespy) | 38 | 38+ |
 | [`tests/test_ml_panorama.py`](#teststest_ml_panoramapy) | 36 | 36 |
 | [`tests/test_ml_panorama_view.py`](#teststest_ml_panorama_viewpy) | 50 | 58 |
-| [`tests/test_ml_places.py`](#teststest_ml_placespy) | 31 | 31 |
+| [`tests/test_ml_places.py`](#teststest_ml_placespy) | 43 | 52+ |
 | [`tests/test_ml_text_classifier.py`](#teststest_ml_text_classifierpy) | 44 | 57 |
 | [`tests/test_ml_validation.py`](#teststest_ml_validationpy) | 31 | 33+ |
 | [`tests/test_model_manifest.py`](#teststest_model_manifestpy) | 57 | 70+ |
@@ -338,6 +338,8 @@
 
 - `test_la_configuracion_llega_a_quien_la_usa` — Cambiar city_config cambia localidades, rutas, rejilla, nivel administrativo, idioma de los nombres, costa y canario. Importa porque una clave que nadie lee haría creer que se replicó la ciudad mientras todo sigue en Malta.
 - `test_la_consulta_de_pois_cubre_la_rejilla_de_otra_ciudad_sin_tocar_margenes` — Santander (docs/REPLICABILIDAD.md §9.1): otra latitud, así que otro coseno, y 46 × 50 celdas. Con la caja sacada de las localidades la rejilla se salía unos 213 m al este; aquí no se pasa ningún margen.
+- `test_el_contexto_y_las_calles_llegan_al_borde_real_de_la_rejilla_de_otra_ciudad` — Gemelo con Santander de los de Malta: la propiedad es de la fórmula. Se compara por los dos lados el contexto y las dos consultas de calles y localidades con el borde de sus 46 × 50 celdas.
+- `test_la_pantalla_avisa_si_las_calles_se_pidieron_con_otra_caja` — Una marca que nadie lee no es una garantía: quien mira la pantalla tiene que ver el aviso, y con la consulta al día no debe verlo.
 - `test_nivel_e_idioma_de_la_localidad_se_leen_al_mismo_tiempo` — Regresión de la revisión: el nivel administrativo se enlazaba al importar y el idioma al llamar, así que cambiar los dos en caliente aplicaba el idioma e ignoraba el nivel en silencio. Ambos se leen al llamar, también en la consulta.
 - `test_el_pais_de_data_commons_sale_de_la_configuracion` — El país decide la tasa de crecimiento de la población: un `--country` fijado a Malta escalaría otra ciudad con el crecimiento maltés (docs/REPLICABILIDAD.md).
 - `test_la_rejilla_configurada_es_la_de_los_artefactos_versionados` — Los artefactos de data/ml/ son de la rejilla histórica, la graben (los escritos desde que existe la clave) o no (a los anteriores se les atribuye): con la configuración de Malta deben seguir valiendo. Si alguien mueve la rejilla, este test dice que hay que regenerarlos.
@@ -1354,12 +1356,16 @@
 - `test_validate_location_model_con_un_directorio_de_contexto_vacio_valida_sin_contexto` — Con un directorio de contexto vacío, el script valida sin contexto y lo avisa.
 - `test_measure_lens_variance_con_contexto_da_datos_a_residentes` — El script de varianza de lentes, con contexto, da datos a la lente de residentes.
 - `test_las_franjas_cubren_toda_el_area_sin_huecos_ni_solapes` — Las franjas de descarga cubren toda el área sin huecos ni solapes, y pedir 0 franjas lanza `ValueError`.
+- `test_el_contexto_se_pide_hasta_el_borde_real_de_la_rejilla_y_no_mas_alla` — Regresión: las franjas paraban en la caja configurada y la rejilla, que redondea filas y columnas hacia arriba, la sobrepasa. Se mira la consulta que de verdad se enviaría, en todos los temas y por los cuatro lados, acotando por arriba y por abajo: pedir de menos deja celdas sin medir y pedir de más carga un servicio público. El borde se recalcula desde la configuración, no con las constantes que usa el código.
 - `test_la_consulta_lleva_el_bbox_el_timeout_del_servidor_y_pide_centro_y_etiquetas` — La consulta lleva el rectángulo, el timeout del servidor y pide el centro y las etiquetas.
 - `test_el_plan_pide_siete_trozos_y_el_edificado_va_en_franjas` — El plan de descarga pide siete trozos y el edificado va dividido en tres franjas.
 - `test_descargar_guarda_un_archivo_por_trozo_y_resume` — La descarga guarda un archivo por trozo y devuelve el resumen de elementos y trozos por tema.
 - `test_se_espera_entre_peticiones_pero_no_despues_de_la_ultima` — Cortesía con el servicio público: pausa entre peticiones, y ninguna espera inútil al terminar.
 - `test_si_un_espejo_falla_se_prueba_el_siguiente` — Si un espejo de Overpass falla, se prueba el siguiente.
 - `test_si_todos_los_espejos_fallan_lanza_runtimeerror` — Si todos los espejos fallan, se lanza `RuntimeError`.
+- `test_un_trozo_a_medias_no_se_guarda` — Con `remark` Overpass entrega un trozo incompleto con HTTP 200: cuenta como fallo del espejo y, si ninguno lo termina, el trozo se anota como fallido y no deja archivo que parezca una zona sin nada.
+- `test_el_rechazo_del_contexto_dice_que_dijo_overpass_y_lo_que_sirve` ×3 — El mensaje conserva el `remark` y aconseja el ajuste que corresponde: `maxsize` para la memoria, `timeout` para el tiempo. Sin lo primero no se sabe cuál de las dos fue.
+- `test_el_consejo_del_contexto_reune_los_motivos_de_todos_los_espejos` ×2 — Regresión de QA: ni aconsejar solo por el último espejo ni perder lo que dijo el anterior tumbaba ningún test.
 - `test_un_trozo_fallido_se_anota_y_el_resto_se_descarga` — Un trozo fallido se anota en el resumen y el resto se descarga.
 - `test_dry_run_no_hace_llamadas_de_red_ni_crea_la_carpeta` — Con `--dry-run` no se crea el cliente, no hay llamadas de red y no se crea la carpeta de salida.
 - `test_main_descarga_con_un_cliente_falso_y_devuelve_el_codigo_segun_los_fallos` — `main` devuelve 0 si la descarga va bien y 1 si algún trozo falla.
@@ -1590,6 +1596,18 @@
 - `test_en_un_solape_gana_la_localidad_de_menor_id`
 - `test_escribir_y_leer_devuelve_la_calle_y_la_localidad_por_celda`
 - `test_un_csv_alterado_o_ausente_no_se_lee`
+- `test_una_consulta_de_otra_caja_se_detecta_y_se_avisa_sin_perder_los_rotulos` — La huella de rejilla no ve la caja consultada, así que cambiarla dejaba el CSV rancio sin que nada lo notase. El lector compara la de CADA consulta guardada (o su falta) y dice con qué regenerar; no descarta, porque los cell_id siguen señalando su sitio y solo puede fallar el borde.
+- `test_una_consulta_que_no_es_texto_avisa_en_vez_de_reventar` ×5 — Regresión de code-review: con `"consulta": null` el lector lanzaba `TypeError` y tumbaba la sección del panorama.
+- `test_lo_hecho_desde_un_volcado_no_se_presenta_como_consultado_hoy` ×3 — Regresión de code-review: la herramienta anotaba la consulta construida al ejecutar, así que rehacer el CSV con respuestas viejas declaraba la caja nueva y borraba el aviso sin haber descargado nada. Lo leído de un volcado queda dicho como tal; lo que sí se pidió conserva su consulta.
+- `test_lo_consultado_de_verdad_nace_sin_aviso` — El otro lado del anterior: si las dos consultas se envían, el manifiesto anota cada una en su clave, tal como salió, y no se avisa de nada. El aviso de caja no distinguiría una consulta grabada en el sitio de la otra, porque las dos llevan la misma caja: aquí se comprueba qué se preguntó por los límites y qué por las calles.
+- `test_el_comando_del_aviso_regenera_la_carpeta_leida_y_no_otra` ×2 — Regresión de QA: el aviso proponía la herramienta sin `--data-dir`, que por defecto escribe en `data/ml`, así que copiarlo al replicar otra ciudad pisaba los datos de Malta.
+- `test_una_respuesta_a_medias_no_se_da_por_buena` — Overpass sin tiempo responde 200 con `remark` y datos parciales: se prueba otro espejo, y si ninguno termina se falla diciendo qué hacer. Aceptarla escribía un manifiesto con la caja de hoy y sin aviso.
+- `test_el_consejo_corresponde_a_lo_que_dijo_overpass` — Regresión de QA: se aconsejaba subir el tiempo también ante un fallo de memoria, que se ajusta con `maxsize`.
+- `test_el_consejo_reune_los_motivos_de_todos_los_espejos` ×2 — Regresión de QA: aconsejar solo por el último espejo no tumbaba ningún test. Si uno se quedó sin memoria y otro sin tiempo, hacen falta los dos ajustes, falle el que falle al final.
+- `test_cada_volcado_a_medias_se_rechaza_por_su_cuenta` ×2 — Regresión de QA: con el mismo archivo a medias en las dos opciones, saltaba la comprobación de los límites y la de las calles no se ejercía nunca. Aquí solo uno está a medias y el otro serviría para escribir. El error dice cuál.
+- `test_el_aviso_de_caja_no_tapa_un_archivo_que_si_hay_que_descartar` — Que la caja solo se avise no puede abrir la puerta a un CSV alterado que además la tenga vieja.
+- `test_las_dos_consultas_llegan_al_borde_real_de_la_rejilla_y_no_mas_alla` — Regresión: límites y calles se pedían hasta la caja configurada, que la rejilla sobrepasa. Los cuatro lados se acotan por arriba y por abajo, y el borde se recalcula desde la configuración, no con lo que usa el código.
+- `test_la_tabla_publicada_se_consulto_con_la_caja_de_hoy` — Estricto a propósito: en cuanto se regenere el CSV este test pasa, falla como XPASS y obliga a quitar la marca.
 - `test_la_tabla_publicada_esta_integra_y_cubre_todas_las_celdas_del_panorama`
 - `test_la_consulta_es_una_sola_y_cubre_la_rejilla`
 - `test_el_dry_run_no_llama_a_la_red`
