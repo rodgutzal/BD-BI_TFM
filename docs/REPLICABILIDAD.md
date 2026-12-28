@@ -561,12 +561,27 @@ franja: la población excluye lo que está a 500 m o menos del borde, así que l
 norte y 124 m por el este— cae dentro de esa exclusión, y el re-mapeo solo mira a 60 m.
 
 Medido sobre los datos de 2022: el local de la población más al norte está a **916,0 m** de donde empieza la franja
-y el más al este a **679,5 m**. Como `closure_features.RADIOS_M` llega a 500 m, los elementos de la franja **no
-pueden** entrar en ningún recuento de densidad. Lo que sí pueden mover son dos variables, y eso **no se ha medido**:
-`dist_misma_m`, que se corta a `DISTANCIA_MAXIMA_M = 1000 m` y por tanto alcanza a la franja desde los dos lados, y
-la marca de cadena, que cuenta nombres repetidos en `closure_features.universo()` **sin mirar distancia** y por eso
-es alcanzable desde cualquier punto de la franja: `universo()` no aplica el filtro de borde, a diferencia de
-`closure_labels.poblacion_2022`. El estudio no se repite.
+y el más al este a **679,5 m**. Como `closure_features.RADIOS_M` llega a 500 m, los elementos de la franja no pueden
+entrar en ningún recuento de densidad. Sí llegarían a dos variables: `dist_misma_m`, que se corta a
+`DISTANCIA_MAXIMA_M = 1000 m` y alcanza a la franja desde los dos lados, y la marca de cadena, que cuenta nombres
+repetidos en `closure_features.universo()` **sin mirar distancia** —`universo()` no aplica el filtro de borde, a
+diferencia de `closure_labels.poblacion_2022`— y por eso es alcanzable desde cualquier punto de la franja.
+
+**Pero la franja está vacía, y eso ya está medido.** La descarga con la caja del borde real se hizo el 28 de
+diciembre de 2026 y, comparada con la publicada sobre los conjuntos deduplicados por `(tipo, id)`, no hay **ningún**
+elemento de más, de menos ni con datos distintos en las cuatro fotos: 2111 en 2022, 2312 en 2024, 4002 en «hoy» y
+107 en el ciclo de vida, las mismas en las dos. Los 118 m del norte y los 124 m del este no contienen un solo
+elemento de las siete categorías del protocolo. Con los datos nuevos, la población sigue siendo 1.772 con los mismos
+99 excluidos, los niveles salen iguales (1228 supervivientes, 341 dudosos, 165 probables y 38 fuertes), la puerta da
+los mismos 203 cierres principales en 45 bloques, y las dos variables en riesgo tampoco se mueven: `dist_misma_m`
+promedia 110,104 en ambos casos y la marca de cadena señala 114 locales en ambos.
+
+Lo que sí cambia son los recuentos **por archivo**, y no porque haya datos distintos: al subir el borde norte sube
+también la línea que parte las dos franjas de latitud, así que elementos que caían en la franja 1 pasan a la 0. En
+2022 los archivos van de 743 + 1370 a 764 + 1350, en 2024 de 810 + 1504 a 832 + 1483 y en «hoy» de 1314 + 2693 a
+1345 + 2662; la suma cruda se mueve como mucho en 1 porque el solape del corte, que `_unicos` deduplica, no cae
+siempre en los mismos elementos. Por eso los siete sha256 de la huella cambian aunque el contenido deduplicado sea
+idéntico.
 
 **La fecha de «hoy» queda fijada.** De los siete archivos del histórico, `hoy_0`, `hoy_1` y `ciclo_de_vida_0` se
 pidieron sin `[date:]` y son el estado del 13 de noviembre de 2026, así que volver a bajarlos habría devuelto el
