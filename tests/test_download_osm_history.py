@@ -1595,6 +1595,45 @@ def test_datos_descargados_para_otra_caja_no_se_analizan(tmp_path, monkeypatch, 
             dh.exigir_datos_verificados(tmp_path, ancla)
 
 
+def _movida(lado, hasta):
+    """La caja de hoy con un lado cambiado: `hasta` recibe su valor y devuelve el que se graba."""
+    area = dict(dh.area_configurada())
+    area[lado] = hasta(area[lado])
+    assert area != dh.area_configurada()  # si no cambiara, el test no probaría nada
+    return area
+
+
+@pytest.mark.parametrize("sentido", [math.inf, -math.inf])
+@pytest.mark.parametrize("lado", ["sur", "norte", "oeste", "este"])
+def test_la_ultima_cifra_de_un_float_no_hace_rechazar_unos_datos(lado, sentido):
+    """El borde real sale de un coseno y otra plataforma puede dar el float contiguo. Con una comparación exacta se
+    rechazaban los siete archivos anclados, y se ignoraba su huella, sin que la caja pedida hubiera cambiado."""
+    otra_maquina = _movida(lado, lambda v: math.nextafter(v, sentido))
+    assert dh.problema_de_area(otra_maquina, "x") is None
+    huella = {"area": otra_maquina}
+    assert dh.huella_aplicable(huella, dh.area_configurada(), log=lambda *_: None) is huella
+
+
+@pytest.mark.parametrize("paso", [2e-9, -2e-9])
+@pytest.mark.parametrize("lado", ["sur", "norte", "oeste", "este"])
+def test_una_diferencia_por_encima_del_redondeo_si_es_otra_caja(lado, paso):
+    """La otra cara: nueve decimales absorben ruido, no cambios. 2e-9 grados (~0,2 mm) en cualquier lado ya son otra
+    caja."""
+    otra = _movida(lado, lambda v: v + paso)
+    assert "registra otra área" in dh.problema_de_area(otra, "x")
+    assert dh.huella_aplicable({"area": otra}, dh.area_configurada(), log=lambda *_: None) is None
+
+
+@pytest.mark.parametrize("sentido", [math.inf, -math.inf])
+@pytest.mark.parametrize("lado", ["sur", "norte", "oeste", "este"])
+def test_una_carpeta_escrita_en_otra_maquina_sigue_siendo_la_de_la_caja_configurada(lado, sentido):
+    """El manifiesto también puede venir de otra plataforma. Si por la última cifra no se reconociera como la caja de
+    hoy, se le aplicaría la huella de OTRA caja y sus archivos sanos saldrían por MODIFICADOS."""
+    carpeta = _movida(lado, lambda v: math.nextafter(v, sentido))
+    ajena = {"area": _movida(lado, lambda v: v + 0.01)}
+    assert dh.huella_aplicable(ajena, carpeta, log=lambda *_: None) is None
+
+
 @pytest.mark.parametrize("herramienta", ["build_closure_labels", "validate_closure_risk"])
 def test_las_herramientas_de_cierre_se_detienen_si_la_caja_cambio(tmp_path, monkeypatch, capsys, herramienta):
     """Las dos vías por las que el histórico llega a las celdas: salen con 1 y dicen qué pasa y qué hacer."""

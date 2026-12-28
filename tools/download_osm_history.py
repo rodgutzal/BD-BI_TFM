@@ -150,6 +150,22 @@ def area_configurada() -> Dict[str, float]:
     }
 
 
+def misma_caja(una, otra) -> bool:
+    """¿Son la misma caja dos áreas grabadas? Se comparan las dos redondeadas a nueve decimales de grado (~0,1 mm), el
+    mismo criterio que `grid.huella_rejilla`: el borde real sale de un coseno, cuya última cifra puede variar entre
+    plataformas, y con `==` a secas unos datos anclados en una máquina se rechazarían en otra sin que nada hubiera
+    cambiado. No afloja lo que se pide: la consulta escribe el bbox con seis decimales, mil veces más gruesos.
+
+    Algo que no sea un objeto (un manifiesto o una huella sin `area`) solo es igual a sí mismo."""
+
+    def redondeada(area):
+        if not isinstance(area, dict):
+            return area
+        return {lado: round(v, 9) if isinstance(v, float) else v for lado, v in area.items()}
+
+    return redondeada(una) == redondeada(otra)
+
+
 def problema_de_area(registrada, donde: str) -> Optional[str]:
     """None si los datos se pidieron para la caja que hoy se pediría (`area_configurada`, hasta el borde real de la
     rejilla); si no, por qué no se usan y qué hacer.
@@ -158,8 +174,10 @@ def problema_de_area(registrada, donde: str) -> Optional[str]:
     calculan al analizarlos. Lo que puede quedar mal es la cobertura de la descarga y la distancia al borde, que dependen de
     los cuatro lados de la caja pedida, o sea del borde real y no de `NORTH` ni `EAST`: moverlos sin cambiar de fila o
     de columna no cambia lo que se pide. Sin `area` no se sabe para qué caja son y se rechazan: la herramienta la ha
-    escrito siempre."""
-    if registrada == area_configurada():
+    escrito siempre.
+
+    La comparación es la de `misma_caja`, con nueve decimales; lo que se graba no se redondea."""
+    if misma_caja(registrada, area_configurada()):
         return None
     return (
         f"{donde} registra otra área que la que hoy sale de src/city_config.py (registrada: {registrada}; la de hoy: "
@@ -172,13 +190,17 @@ def huella_aplicable(huella: Optional[dict], area_de_la_carpeta, log=print) -> O
     """La `huella` versionada, o None si no habla de esta carpeta. La deciden igual la descarga y `--verificar`: cuando
     cada uno lo hacía por su cuenta, `--verificar` daba por MODIFICADOS los archivos sanos de una caja nueva.
 
+    Las cajas se comparan con `misma_caja`: con `==`, una huella de otra plataforma se tomaría por la de otra caja y se
+    ignoraría, dejando los datos sin ancla externa.
+
     La huella reconoce lo anclado por NOMBRE, y los nombres son iguales en cualquier caja. Por eso, solo si es de otra área
-    y además el manifiesto de la carpeta ya declara la que hoy se pediría, se ignora entera. `not in (None, ...)`: una
+    y además el manifiesto de la carpeta ya declara la que hoy se pediría, se ignora entera. `is not None`: una
     huella sin `area` no demuestra ser de otra caja, así que sigue valiendo."""
     if (
         huella is not None
-        and area_de_la_carpeta == area_configurada()
-        and huella.get("area") not in (None, area_de_la_carpeta)
+        and misma_caja(area_de_la_carpeta, area_configurada())
+        and huella.get("area") is not None
+        and not misma_caja(huella["area"], area_de_la_carpeta)
     ):
         log(
             "   La huella versionada es de otra área y esta carpeta ya declara la que hoy se pediría: no se le aplica, "

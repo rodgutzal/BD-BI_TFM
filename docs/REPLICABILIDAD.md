@@ -624,20 +624,27 @@ Ahora `test_la_huella_versionada_es_de_la_caja_que_hoy_se_pediria` exige
 `problema_de_area(huella["area"], ...) is None` sobre `docs/HUELLA_OSM_HISTORY.json`, que está versionado y corre en
 CI. Con la caja del borde real las dos filas que daban 0 quedan así:
 
-- `NORTH` a 35.94001, o cualquier otro movimiento de `NORTH` dentro de la franja: el borde norte no cambia, pero el
-  este se desplaza en la novena cifra decimal (vía `DLON`), la igualdad es exacta y el test se pone rojo.
+- `NORTH` a 35.94001, o cualquier movimiento de `NORTH` de más de unos 12 cm dentro de la franja: el borde norte no
+  cambia, pero el este se desplaza en la novena cifra decimal (vía `DLON`), por encima del redondeo de la
+  comparación, y el test se pone rojo.
 - `EAST` a 14.5810: con las mismas 51 columnas la caja que se pide es **idéntica**, así que `problema_de_area` ya
   no lo rechaza y el test de la huella sigue en verde: no queda nada rancio en la descarga ni en la distancia al
   borde. Sí cae `test_la_caja_configurada_queda_dentro_del_borde_real`, que fija los 124,1 m que hay en Malta entre
   `EAST` y el borde real.
 
-**El precio de cerrar esa franja.** `problema_de_area` compara floats con `==`, a la resolución del último bit
-(unos 1,8e-15 grados cerca de 14,58), casi nueve órdenes de magnitud más fina que el sexto decimal con el que se
-escribe la consulta. Mover `city_config.NORTH` 1,11 m desplaza el este grabado 0,0008 m, invalida el histórico
-entero y obliga a restaurar la configuración o a rebajar las siete consultas de un servicio público gratuito, aunque
-el texto de las siete sea byte a byte idéntico (comprobado). Es una consecuencia aceptada. La igualdad entre máquinas
-está comprobada en Windows con CPython 3.13 y en Linux con 3.11 y 3.12: las tres dan `35.94106000718649` y
-`14.581375704984325`, bit a bit.
+**El precio de cerrar esa franja.** `problema_de_area` compara las dos cajas redondeadas a nueve decimales de grado
+(~0,1 mm), tres órdenes de magnitud más finos que los seis con los que se escribe la consulta. Mover
+`city_config.NORTH` 1,11 m desplaza el este grabado 0,0008 m, invalida el histórico entero y obliga a restaurar la
+configuración o a rebajar las siete consultas de un servicio público gratuito, aunque el texto de las siete sea byte a
+byte idéntico (comprobado). Es una consecuencia aceptada.
+
+**Lo que protege entre máquinas es ese redondeo**, el mismo criterio de `grid.huella_rejilla`: el borde real sale de
+un coseno cuya última cifra puede variar entre plataformas, y con la igualdad exacta otra máquina habría rechazado el
+histórico anclado, o ignorado su huella, sin que nada cambiara. No afloja nada de lo que se pide, porque un cambio
+visible en la consulta (sexto decimal, ~11 cm) es mil veces mayor. Sí deja de rechazar lo que quede por debajo de
+~0,1 mm: como el este se mueve unos 8e-9 grados por cada metro de `NORTH`, solo está garantizado el rechazo de
+movimientos de `NORTH` de más de unos 12 cm. Los floats salen bit a bit iguales en Windows con CPython 3.13 y en Linux
+con 3.11 y 3.12; macOS/ARM y musl siguen sin comprobarse.
 
 **Los resultados publicados tienen que salir de los archivos anclados.**
 `test_los_resultados_publicados_salen_de_los_archivos_anclados_en_la_huella` compara los `entradas_sha256` de

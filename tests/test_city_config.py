@@ -151,6 +151,20 @@ def test_el_contexto_y_las_calles_llegan_al_borde_real_de_la_rejilla_de_otra_ciu
         assert [float(v) for v in caja.split(",")] == pytest.approx(esperada, abs=1e-6)
 
 
+@pytest.mark.parametrize("norte", [35.94001, 35.93999])
+def test_mover_el_norte_un_metro_sigue_invalidando_el_historico_anclado(norte):
+    """Ni el número de filas ni el borde norte cambian: solo el este, 0,8 mm, a través del coseno. Es el caso más fino
+    que se vigila, y el redondeo con el que se comparan las cajas no puede tragárselo."""
+    salida = con_otra_configuracion(
+        f"city_config.NORTH = {norte}",
+        "import json\n"
+        "from tools import download_osm_history as dh\n"
+        "huella = json.loads(dh.HUELLA_POR_DEFECTO.read_text(encoding='utf-8'))\n"
+        "print(dh.problema_de_area(huella['area'], 'la huella'))",
+    )
+    assert "registra otra área" in salida
+
+
 def test_la_pantalla_avisa_si_las_calles_se_pidieron_con_otra_caja(copia_ml):
     """Una marca que nadie lee no es una garantía: quien mira la pantalla tiene que ver el aviso, y con la consulta al
     día no debe verlo."""

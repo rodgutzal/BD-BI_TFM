@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**75 archivos · 1776 funciones de test · 2185 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**75 archivos · 1780 funciones de test · 2197 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -20,7 +20,7 @@
 | [`tests/test_causal_analysis.py`](#teststest_causal_analysispy) | 49 | 59 |
 | [`tests/test_celdas_coropleticas.py`](#teststest_celdas_coropleticaspy) | 13 | 14 |
 | [`tests/test_check_collection_gaps.py`](#teststest_check_collection_gapspy) | 10 | 10 |
-| [`tests/test_city_config.py`](#teststest_city_configpy) | 17 | 27+ |
+| [`tests/test_city_config.py`](#teststest_city_configpy) | 18 | 29+ |
 | [`tests/test_closure_features.py`](#teststest_closure_featurespy) | 22 | 23+ |
 | [`tests/test_closure_labels.py`](#teststest_closure_labelspy) | 96 | 181+ |
 | [`tests/test_closure_validation.py`](#teststest_closure_validationpy) | 32 | 37+ |
@@ -34,7 +34,7 @@
 | [`tests/test_database.py`](#teststest_databasepy) | 11 | 13+ |
 | [`tests/test_database_windows.py`](#teststest_database_windowspy) | 12 | 12 |
 | [`tests/test_demographics.py`](#teststest_demographicspy) | 15 | 15 |
-| [`tests/test_download_osm_history.py`](#teststest_download_osm_historypy) | 148 | 206+ |
+| [`tests/test_download_osm_history.py`](#teststest_download_osm_historypy) | 151 | 216+ |
 | [`tests/test_ensemble_predictor.py`](#teststest_ensemble_predictorpy) | 17 | 17 |
 | [`tests/test_forecasting.py`](#teststest_forecastingpy) | 9 | 9 |
 | [`tests/test_formatter_pins.py`](#teststest_formatter_pinspy) | 4 | 4 |
@@ -339,6 +339,7 @@
 - `test_la_configuracion_llega_a_quien_la_usa` — Cambiar city_config cambia localidades, rutas, rejilla, nivel administrativo, idioma de los nombres, costa y canario. Importa porque una clave que nadie lee haría creer que se replicó la ciudad mientras todo sigue en Malta.
 - `test_la_consulta_de_pois_cubre_la_rejilla_de_otra_ciudad_sin_tocar_margenes` — Santander (docs/REPLICABILIDAD.md §9.1): otra latitud, así que otro coseno, y 46 × 50 celdas. Con la caja sacada de las localidades la rejilla se salía unos 213 m al este; aquí no se pasa ningún margen.
 - `test_el_contexto_y_las_calles_llegan_al_borde_real_de_la_rejilla_de_otra_ciudad` — Gemelo con Santander de los de Malta: la propiedad es de la fórmula. Se compara por los dos lados el contexto y las dos consultas de calles y localidades con el borde de sus 46 × 50 celdas.
+- `test_mover_el_norte_un_metro_sigue_invalidando_el_historico_anclado` ×2 — Ni el número de filas ni el borde norte cambian: solo el este, 0,8 mm, a través del coseno. Es el caso más fino que se vigila, y el redondeo con el que se comparan las cajas no puede tragárselo.
 - `test_la_pantalla_avisa_si_las_calles_se_pidieron_con_otra_caja` — Una marca que nadie lee no es una garantía: quien mira la pantalla tiene que ver el aviso, y con la consulta al día no debe verlo.
 - `test_nivel_e_idioma_de_la_localidad_se_leen_al_mismo_tiempo` — Regresión de la revisión: el nivel administrativo se enlazaba al importar y el idioma al llamar, así que cambiar los dos en caliente aplicaba el idioma e ignoraba el nivel en silencio. Ambos se leen al llamar, también en la consulta.
 - `test_el_pais_de_data_commons_sale_de_la_configuracion` — El país decide la tasa de crecimiento de la población: un `--country` fijado a Malta escalaría otra ciudad con el crecimiento maltés (docs/REPLICABILIDAD.md).
@@ -938,6 +939,9 @@
 - `test_exigir_datos_verificados_se_niega_si_el_archivo_en_disco_ya_no_es_el_verificado` — Una descarga interrumpida (archivo nuevo junto a un manifiesto antiguo «completo») no pasa: se compara el sha256 del archivo EN DISCO con el verificado.
 - `test_exigir_datos_verificados_lista_todos_los_problemas_y_sin_manifiesto_falla` — Sin descargar nada: error claro. Con varios problemas: se listan todos, no solo el primero.
 - `test_datos_descargados_para_otra_caja_no_se_analizan` ×4 — Regresión de la revisión: mover la extensión en city_config dejaba analizar con la rejilla nueva lo descargado para la caja vieja. Basta con que se mueva un lado de la caja pedida, aunque sea unos metros.
+- `test_la_ultima_cifra_de_un_float_no_hace_rechazar_unos_datos` — El borde real sale de un coseno y otra plataforma puede dar el float contiguo. Con una comparación exacta se rechazaban los siete archivos anclados, y se ignoraba su huella, sin que la caja pedida hubiera cambiado.
+- `test_una_diferencia_por_encima_del_redondeo_si_es_otra_caja` ×8 — La otra cara: nueve decimales absorben ruido, no cambios. 2e-9 grados (~0,2 mm) en cualquier lado ya son otra caja.
+- `test_una_carpeta_escrita_en_otra_maquina_sigue_siendo_la_de_la_caja_configurada` — El manifiesto también puede venir de otra plataforma. Si por la última cifra no se reconociera como la caja de hoy, se le aplicaría la huella de OTRA caja y sus archivos sanos saldrían por MODIFICADOS.
 - `test_las_herramientas_de_cierre_se_detienen_si_la_caja_cambio` ×2 — Las dos vías por las que el histórico llega a las celdas: salen con 1 y dicen qué pasa y qué hacer.
 - `test_la_huella_y_el_manifiesto_se_comparan_por_separado` ×2 — Cualquiera de los dos que declare otra caja basta: el manifiesto vive junto a los datos y se puede reescribir, y una huella sin `area` no dice para qué caja se ancló.
 - `test_no_se_descarga_otra_caja_sobre_la_misma_carpeta` ×3 — El agravante: al volver a descargar tras el cambio, los archivos conservados (anclados o de otros instantes) seguían en la carpeta mientras `area` pasaba a la caja nueva. Ahora no se pide ni se escribe nada.
