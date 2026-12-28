@@ -326,14 +326,15 @@ class _Respuesta:
         self.datos = datos
 
     def raise_for_status(self):
-        pass
+        if self.datos is None:
+            raise RuntimeError("HTTP 504")
 
     def json(self):
         return self.datos
 
 
 class _Cliente:
-    """Dos espejos: cada uno contesta lo que se le diga."""
+    """Un espejo por argumento, que contesta lo que se le diga (None: error HTTP)."""
 
     def __init__(self, **respuestas):
         self.endpoints = list(respuestas)
@@ -349,20 +350,43 @@ A_MEDIAS = {"remark": 'runtime error: Query timed out in "query"', "elements": [
 
 def test_una_respuesta_a_medias_no_se_da_por_buena():
     """Overpass sin tiempo responde 200 con `remark` y datos parciales: se prueba otro espejo, y si ninguno termina se
-    falla. Aceptarla escribía un manifiesto con la caja de hoy y sin aviso."""
+    falla diciendo qué hacer. Aceptarla escribía un manifiesto con la caja de hoy y sin aviso."""
     entera = {"elements": []}
     assert tool.pedir(_Cliente(uno=A_MEDIAS, dos=entera), "q") == (entera, "dos")
-    with pytest.raises(RuntimeError, match="Query timed out"):
-        tool.pedir(_Cliente(uno=A_MEDIAS, dos=A_MEDIAS), "q")
+    for segundo in (A_MEDIAS, None):  # también si el último espejo falla por otra cosa
+        with pytest.raises(RuntimeError) as error:
+            tool.pedir(_Cliente(uno=A_MEDIAS, dos=segundo), "q")
+        assert "Reintenta más tarde" in str(error.value) and "TIMEOUT_SERVIDOR_S" in str(error.value)
+    with pytest.raises(RuntimeError) as error:
+        tool.pedir(_Cliente(uno=None), "q")
+    assert "Reintenta" not in str(error.value)  # sin respuesta a medias no se aconseja sobre el tamaño
 
 
-def test_un_volcado_a_medias_no_se_escribe(tmp_path):
-    """La misma respuesta guardada en un archivo tampoco sirve: no deja ni CSV ni manifiesto."""
+@pytest.mark.parametrize("a_medias", ["--crudo", "--crudo-calles"])
+def test_cada_volcado_a_medias_se_rechaza_por_su_cuenta(tmp_path, a_medias):
+    """Regresión de QA: con el mismo archivo a medias en las dos opciones, saltaba la comprobación de los límites y la
+    de las calles no se ejercía nunca. Aquí solo uno está a medias y el otro serviría
+    para escribir. El error dice cuál.
+    """
     destino = _destino_sin_lugares(tmp_path)
-    volcado = tmp_path / "medias.json"
-    volcado.write_text(json.dumps(A_MEDIAS), encoding="utf-8")
-    with pytest.raises(ValueError, match="Query timed out"):
-        tool.main(["--data-dir", str(destino), "--crudo", str(volcado), "--crudo-calles", str(volcado)])
+    celda = panorama.read_panorama(destino).iloc[0]
+    lat, lon = celda["lat"], celda["lon"]
+    cuadro = via((lat - 0.01, lon - 0.01), (lat - 0.01, lon + 0.01), (lat + 0.01, lon), (lat - 0.01, lon - 0.01))
+    elementos = {
+        "--crudo": [relacion(5, "Prueba", [cuadro])],
+        "--crudo-calles": [calle("Triq tal-Prova", (lat, lon), (lat, lon + 0.001))],
+    }
+    argv, volcados = ["--data-dir", str(destino)], {}
+    for opcion, lista in elementos.items():
+        volcados[opcion] = tmp_path / f"volcado{opcion}.json"
+        datos = {"elements": lista, **({"remark": A_MEDIAS["remark"]} if opcion == a_medias else {})}
+        volcados[opcion].write_text(json.dumps(datos), encoding="utf-8")
+        argv += [opcion, str(volcados[opcion])]
+
+    with pytest.raises(ValueError) as error:
+        tool.main(argv)
+
+    assert str(volcados[a_medias]) in str(error.value) and "Descárgalo de nuevo" in str(error.value)
     assert not any((destino / nombre).exists() for nombre in places.ARCHIVOS.values())
 
 

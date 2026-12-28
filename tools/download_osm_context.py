@@ -32,6 +32,18 @@ PAUSA_S = 12
 TIMEOUT_SERVIDOR_S = 150
 TIMEOUT_HTTP_S = 190
 FRANJAS_EDIFICIOS = 3
+# Qué hacer ante una respuesta a medias. Partir más tiene un coste que hay que decir: `osm_context.load_context` junta
+# los archivos sin mirar el id, y lo que cruce un corte sale en las dos franjas.
+QUE_HACER_A_MEDIAS = (
+    "Reintenta más tarde. Si se repite, la consulta es demasiado grande para el servidor: sube TIMEOUT_SERVIDOR_S (y "
+    "TIMEOUT_HTTP_S por encima) o las `franjas` del tema en TEMAS, en tools/download_osm_context.py; con más "
+    "franjas, lo que cruce un corte se cuenta dos veces."
+)
+
+
+class RespuestaIncompleta(ValueError):
+    """Overpass contestó, pero avisa de que no terminó la consulta."""
+
 
 # Los mismos valores que `CATEGORY_TAGS["alojamiento"]`, leídos de allí y no copiados: desde la fase 2 el alojamiento
 # también lo recolecta el cliente de POIs, y si las dos listas se desalinearan la subcategoría dejaría de ser la misma
@@ -104,18 +116,20 @@ def pedir(cliente, consulta: str) -> dict:
 
     Un `remark` cuenta como fallo: Overpass responde 200 con los elementos a medias cuando se queda sin tiempo o sin
     memoria, y guardarlos haría pasar por vacía la parte que no llegó a recorrer."""
-    ultimo = None
+    ultimo, a_medias = None, False
     for endpoint in cliente.endpoints:
         try:
             r = cliente.session.post(endpoint, data={"data": consulta}, timeout=TIMEOUT_HTTP_S)
             r.raise_for_status()
             datos = r.json()
             if datos.get("remark"):
-                raise ValueError(f"respuesta incompleta de Overpass: {str(datos['remark'])[:140]}")
+                raise RespuestaIncompleta(f"respuesta incompleta de Overpass: {str(datos['remark'])[:140]}")
             return datos
         except Exception as e:  # red, HTTP o JSON inválido: se prueba el siguiente espejo
             ultimo = e
-    raise RuntimeError(f"Todos los espejos de Overpass fallaron. Último error: {ultimo}")
+            a_medias = a_medias or isinstance(e, RespuestaIncompleta)
+    consejo = f" {QUE_HACER_A_MEDIAS}" if a_medias else ""
+    raise RuntimeError(f"Todos los espejos de Overpass fallaron. Último error: {ultimo}.{consejo}")
 
 
 def descargar(cliente, out_dir: Path, temas: List[str], pausa_s: float = PAUSA_S, log=print) -> Dict[str, dict]:

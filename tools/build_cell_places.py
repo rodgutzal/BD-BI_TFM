@@ -37,6 +37,15 @@ from src.poi_client import OverpassClient  # noqa: E402
 TIMEOUT_SERVIDOR_S = 150
 TIMEOUT_HTTP_S = 240
 PAUSA_S = 12  # entre las dos consultas, para no cargar el servicio público
+# Qué hacer ante una respuesta a medias. Esta herramienta no parte la caja en franjas, así que no se propone.
+QUE_HACER_A_MEDIAS = (
+    "Reintenta más tarde. Si se repite, la consulta es demasiado grande para el servidor: sube TIMEOUT_SERVIDOR_S (y "
+    "TIMEOUT_HTTP_S por encima) en tools/build_cell_places.py."
+)
+
+
+class RespuestaIncompleta(ValueError):
+    """Overpass contestó, pero avisa de que no terminó la consulta."""
 
 
 def construir_consulta() -> str:
@@ -55,17 +64,18 @@ def construir_consulta_calles() -> str:
 
 
 def _completa(datos: dict) -> dict:
-    """Los mismos datos, o ValueError si Overpass avisa de que la consulta no terminó. Sin tiempo o sin memoria responde
-    200 con `remark` y los elementos a medias: el manifiesto declararía la caja de hoy sobre una zona sin cubrir."""
+    """Los mismos datos, o RespuestaIncompleta si Overpass avisa de que la consulta no terminó. Sin tiempo o sin
+    memoria responde 200 con `remark` y los elementos a medias: el manifiesto declararía la caja de hoy sobre una
+    zona sin cubrir."""
     if datos.get("remark"):
-        raise ValueError(f"respuesta incompleta de Overpass: {str(datos['remark'])[:140]}")
+        raise RespuestaIncompleta(f"respuesta incompleta de Overpass: {str(datos['remark'])[:140]}")
     return datos
 
 
 def pedir(cliente, consulta: str):
     """Prueba cada espejo en orden; devuelve (JSON, espejo) o lanza RuntimeError si todos fallan. Una respuesta a medias
     cuenta como fallo del espejo."""
-    ultimo = None
+    ultimo, a_medias = None, False
     for endpoint in cliente.endpoints:
         try:
             r = cliente.session.post(endpoint, data={"data": consulta}, timeout=TIMEOUT_HTTP_S)
@@ -73,7 +83,10 @@ def pedir(cliente, consulta: str):
             return _completa(r.json()), endpoint
         except Exception as e:  # red, HTTP o JSON inválido: se prueba el siguiente espejo
             ultimo = e
-    raise RuntimeError(f"Todos los espejos de Overpass fallaron. Último error: {ultimo}")
+            a_medias = a_medias or isinstance(e, RespuestaIncompleta)
+    # El consejo sale aunque el último en fallar lo hiciera por otra cosa: basta con que uno no terminara la consulta.
+    consejo = f" {QUE_HACER_A_MEDIAS}" if a_medias else ""
+    raise RuntimeError(f"Todos los espejos de Overpass fallaron. Último error: {ultimo}.{consejo}")
 
 
 def celdas_del_panorama(data_dir: Path) -> pd.DataFrame:
@@ -98,13 +111,20 @@ def main(argv: Optional[list] = None) -> int:
     celdas = celdas_del_panorama(data_dir)
     cliente = None if (args.crudo and args.crudo_calles) else OverpassClient(timeout=TIMEOUT_HTTP_S, max_retries=1)
 
-    def traer(archivo, q):
+    def traer(archivo, q, opcion):
         if archivo:
             datos = json.loads(Path(archivo).read_text(encoding="utf-8"))
-            return _completa(datos), "respuesta guardada en un archivo local"
+            try:
+                _completa(datos)
+            except RespuestaIncompleta as e:
+                raise RespuestaIncompleta(
+                    f"el volcado de {opcion}, {archivo}, está a medias ({e}). Descárgalo de nuevo, o quita {opcion} "
+                    "para que la herramienta consulte."
+                ) from e
+            return datos, "respuesta guardada en un archivo local"
         return pedir(cliente, q)
 
-    datos, espejo = traer(args.crudo, consulta)
+    datos, espejo = traer(args.crudo, consulta, "--crudo")
     localidades = places.parse_boundaries(datos.get("elements", []))
     if not localidades:
         print("Overpass no devolvió ninguna localidad: no se escribe nada.")
@@ -115,7 +135,7 @@ def main(argv: Optional[list] = None) -> int:
 
     if not args.crudo_calles and not args.crudo:
         time.sleep(PAUSA_S)  # dos consultas seguidas al servicio público: se espera entre ellas
-    datos_calles, _ = traer(args.crudo_calles, consulta_calles)
+    datos_calles, _ = traer(args.crudo_calles, consulta_calles, "--crudo-calles")
     calles = places.parse_streets(datos_calles.get("elements", []))
     if not len(calles):
         print("Overpass no devolvió ninguna calle con nombre: no se escribe nada.")

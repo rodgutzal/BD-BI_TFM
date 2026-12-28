@@ -534,20 +534,33 @@ Tampoco se puede confirmar la caja de unas calles rehechas desde respuestas ya d
 `--crudo-calles` de `tools/build_cell_places.py`): no se envía ninguna consulta, el manifiesto lo dice así y el
 aviso sale aunque el volcado fuera bueno. Para quitarlo hay que consultar de nuevo.
 
-**Una respuesta a medias de Overpass.** Sin tiempo o sin memoria responde 200 con un `remark` y los elementos
-incompletos, y la caja de la consulta no lo delata. `download_osm_history` ya lo rechazaba
-(`respuesta_valida`), y ahora también `download_osm_context.pedir` y `build_cell_places.pedir`. Siguen sin
-mirarlo `tools/build_coastline.py` (`pedir`) y el recolector de POIs (`OverpassClient.fetch_pois`).
-
-**Un manifiesto cuya raíz no sea un objeto** (`[]`, `1`, `"x"` o `null`) hace que `places.verify_places` y
-`places.verify_coast` lancen `AttributeError`, y con ellas la pantalla. Es anterior a este cambio.
-
 Los otros dos **siguen sin corregir**, y habría que cambiarlos a la vez porque uno mide contra lo que descarga el
 otro:
 
 - `tools/download_osm_history.py` (`bbox_franjas` y `area_configurada`): el histórico del estudio de riesgo de
   cierre.
 - `src/ml/closure_labels.py` (`distancia_al_borde_m`): mide la distancia al borde contra la caja configurada.
+
+**Una respuesta a medias de Overpass.** Sin tiempo o sin memoria responde 200 con un `remark` y los elementos
+incompletos, y la caja de la consulta no lo delata. `download_osm_history` ya lo rechazaba
+(`respuesta_valida`), y ahora también `download_osm_context.pedir` y `build_cell_places.pedir`. Siguen sin
+mirarlo `tools/build_coastline.py` (`pedir`) y el recolector de POIs (`OverpassClient.fetch_pois`).
+
+**Partir el contexto en franjas duplica lo que cruza un corte.** `osm_context.load_context` junta los archivos sin
+mirar el id de OSM, y el edificado ya se pide en tres franjas. Cuántos elementos de Malta se cuentan dos veces no se
+ha medido. Es anterior a este cambio.
+
+**Tres avisos proponen regenerar sin decir dónde**, y el destino por defecto es el `data/ml` de Malta. Al replicar
+otra ciudad, añade el destino a mano:
+
+- artefacto de otra rejilla (`grid.problema_de_rejilla`), para el panorama (`--out-dir`, y también `--db`), las
+  calles y la costa (`--data-dir`);
+- costa abierta (`AVISO_COSTA_ABIERTA`, en `panorama_section.py`), que además manda borrar
+  `data/ml/cell_coast.csv`;
+- panorama no disponible (en `panorama_section.py`), cuya herramienta necesita también `--db`.
+
+**Un manifiesto cuya raíz no sea un objeto** (`[]`, `1`, `"x"` o `null`) hace que `places.verify_places` y
+`places.verify_coast` lancen `AttributeError`, y con ellas la pantalla. Es anterior a este cambio.
 
 ### 9.5 Lo que hubo que investigar a mano
 

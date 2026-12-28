@@ -547,6 +547,13 @@ def test_un_trozo_a_medias_no_se_guarda(tmp_path):
     resumen = dl.descargar(cliente, tmp_path, ["alojamiento"], pausa_s=0, log=lambda *_: None)
     assert resumen["alojamiento"]["trozos_fallidos"] == 1 and not list(tmp_path.iterdir())
 
+    # El rechazo dice qué hacer, con el coste de la salida que lo tiene, aunque el último espejo falle por otra cosa.
+    cliente = ClienteFalso(lambda url, q: Respuesta(medias) if url == "https://uno" else Respuesta(error=True))
+    with pytest.raises(RuntimeError) as error:
+        dl.pedir(cliente, "q")
+    for pieza in ("Reintenta más tarde", "`franjas`", "se cuenta dos veces"):
+        assert pieza in str(error.value), pieza
+
 
 def test_un_trozo_fallido_se_anota_y_el_resto_se_descarga(tmp_path):
     """Un trozo fallido se anota en el resumen y el resto se descarga."""
