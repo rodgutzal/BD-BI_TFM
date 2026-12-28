@@ -130,7 +130,7 @@ def sin_pausas_reales(monkeypatch):
 
 # ---- las consultas ------------------------------------------------------------------------------------------------
 def test_el_plan_pide_tres_instantes_en_dos_franjas_y_el_ciclo_de_vida_solo_para_hoy():
-    """2022, 2024 y hoy, cada uno en 2 franjas (6 consultas), más una de ciclo de vida del estado actual: 7."""
+    """2022, 2024 y «hoy», cada uno en 2 franjas (6 consultas), más una de ciclo de vida en el instante de «hoy»: 7."""
     p = dh.plan()
     assert len(p) == 7
     assert [(n, i) for n, i, _, _ in p] == [
@@ -188,10 +188,22 @@ def test_las_clausulas_de_ciclo_de_vida_cubren_cinco_prefijos_por_cinco_claves()
     assert len(c) == 25 and 'nwr["disused:amenity"]({bbox});' in c and 'nwr["razed:tourism"]({bbox});' in c
 
 
-def test_las_franjas_cubren_toda_el_area_sin_huecos_ni_solapes():
-    """Las franjas de latitud son contiguas: el norte de una es el sur de la siguiente; 0 franjas no vale."""
-    f = dh.bbox_franjas(2)
-    assert f[0][2] == f[1][0]
+@pytest.mark.parametrize("n", [1, 2, 3, 5])
+def test_las_franjas_cubren_toda_el_area_sin_huecos_ni_solapes(n):
+    """De `SOUTH` al borde norte real y de lado a lado, sin nada en medio: cada franja empieza donde acaba la anterior.
+    Se mira franja a franja porque la envolvente de todas sale igual con un hueco interior, que dejaría locales sin
+    pedir."""
+    f = dh.bbox_franjas(n)
+    assert len(f) == n
+    assert f[0][0] == dh.extension.SOUTH and f[-1][2] == dh.extension.BORDE_NORTE
+    for sur, oeste, norte, este in f:
+        assert sur < norte and (oeste, este) == (dh.extension.WEST, dh.extension.BORDE_ESTE)
+    for abajo, arriba in zip(f, f[1:]):
+        assert abajo[2] == arriba[0]
+
+
+def test_pedir_cero_franjas_es_un_error():
+    """Con 0 franjas no se pediría nada y la descarga parecería completa."""
     with pytest.raises(ValueError):
         dh.bbox_franjas(0)
 
@@ -210,8 +222,9 @@ def _caja_hasta_el_borde_real():
 
 def test_el_historico_se_pide_hasta_el_borde_real_de_la_rejilla_y_no_mas_alla():
     """La rejilla redondea filas y columnas hacia arriba y sobrepasa la caja configurada. Se mira la consulta que de
-    verdad se enviaría, por los cuatro lados y por los dos lados de la desigualdad: pedir de menos deja la última fila y
-    columna a medias, y pedir de más carga un servicio público."""
+    verdad se enviaría, por los cuatro lados: pedir de menos deja la última fila y columna a medias, y pedir de más
+    carga un servicio público. Se exige el borde real escrito con los seis decimales de la consulta, sin tolerancia."""
+    esperada = tuple(float(f"{v:.6f}") for v in _caja_hasta_el_borde_real())
     for tema in ("2022-01-01", "2024-01-01", "hoy", "ciclo_de_vida"):
         cajas = [
             tuple(float(v) for v in texto.split(","))
@@ -221,7 +234,7 @@ def test_el_historico_se_pide_hasta_el_borde_real_de_la_rejilla_y_no_mas_alla():
         ]
         sures, oestes, nortes, estes = zip(*cajas)
         pedida = (min(sures), min(oestes), max(nortes), max(estes))
-        assert pedida == pytest.approx(_caja_hasta_el_borde_real(), abs=1e-6), tema
+        assert pedida == esperada, tema
 
 
 def test_el_area_que_se_graba_llega_al_borde_real():
@@ -500,8 +513,9 @@ def test_el_resumen_final_no_falla_con_un_manifiesto_de_la_version_anterior(monk
     assert "2026-11-13T21:00:00Z" in salida and "2026-11-13T21:01:00Z" in salida
 
 
-def test_una_consulta_actual_no_pide_canario():
-    """Sin fecha no hay nada que comprobar: no se gasta una consulta de canario."""
+def test_pedir_sin_fecha_no_gasta_consulta_de_canario():
+    """`plan()` ya fecha todo, así que ninguna herramienta llega hoy aquí; `pedir` conserva la rama sin fecha y, si se
+    usa, no hay nada que un canario pueda comprobar."""
     cliente = ClienteFalso({"https://a": servidor()})
     dh.pedir(cliente, "q", None, espera_s=0)
     assert cliente.canarios() == 0 and cliente.consultas_reales() == 1
@@ -1398,6 +1412,15 @@ def test_la_huella_real_versionada_tiene_la_forma_prometida():
         assert len(entrada["sha256"]) == 64 and int(entrada["sha256"], 16) >= 0 and entrada["elementos"] > 0
     texto = ruta.read_text(encoding="utf-8")
     assert '"elements"' not in texto and '"tags"' not in texto and '"lat"' not in texto
+
+
+@pytest.mark.parametrize("documento", ["PUERTA_RIESGO_CIERRE.json", "RESULTADO_RIESGO_CIERRE.json"])
+def test_los_resultados_publicados_salen_de_los_archivos_anclados_en_la_huella(documento):
+    """Gemelo del de la caja: rehacer la descarga y la huella sin repetir el estudio dejaba la suite en verde con unos
+    resultados publicados que decían salir de otros archivos."""
+    huella = json.loads((ROOT / "docs" / "HUELLA_OSM_HISTORY.json").read_text(encoding="utf-8"))
+    publicado = json.loads((ROOT / "docs" / documento).read_text(encoding="utf-8"))
+    assert publicado["entradas_sha256"] == {a: d["sha256"] for a, d in huella["archivos"].items()}
 
 
 # ---- no perder datos anclados; escritura atómica; manifiesto tras cada trozo ---------------------------------------------

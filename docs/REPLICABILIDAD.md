@@ -191,9 +191,10 @@ se cambia.
 
 La descarga histórica de OpenStreetMap (`data/osm_history/`, del estudio de riesgo de cierre) no lleva celdas
 sino coordenadas, y se protege de otra forma: su manifiesto y su huella graban la **caja** pedida, que tiene que
-ser la configurada (`download_osm_history.problema_de_area`). Si no lo es, ni se analiza ni se descarga encima: la
-caja nueva va en otra carpeta. Si la huella es de otra caja que la carpeta y la configuración, al descargar no se
-aplica, y lo ya verificado solo se reescribe con `--sobrescribir`.
+ser la que hoy se pediría: la rejilla hasta su borde real, no hasta `NORTH` y `EAST`
+(`download_osm_history.problema_de_area`). Si no lo es, ni se analiza ni se descarga encima: la caja nueva va en otra
+carpeta. Si la huella es de otra caja que la carpeta y la configuración, al descargar no se aplica, y lo ya
+verificado solo se reescribe con `--sobrescribir`.
 
 ---
 
@@ -550,7 +551,9 @@ aviso sale aunque el volcado fuera bueno. Para quitarlo hay que consultar de nue
 
 **El histórico descargado antes de este cambio ya no se acepta.** Su manifiesto declara la caja configurada y
 `download_osm_history.problema_de_area` exige la del borde real, así que hay que descargarlo en otra carpeta
-(`--out`), verificarlo y volver a anclar `docs/HUELLA_OSM_HISTORY.json`.
+(`--out`), verificarlo y volver a anclar `docs/HUELLA_OSM_HISTORY.json`. Así se hizo: hoy `data/osm_history/`
+contiene la descarga del 28 de diciembre de 2026, y la del 13 de noviembre se respaldó fuera del repositorio antes de
+sustituirla (`data/` no se versiona).
 
 **Los resultados publicados se rehicieron con la descarga nueva.** `docs/PUERTA_RIESGO_CIERRE.json` y
 `docs/RESULTADO_RIESGO_CIERRE.json` llevan ahora los `entradas_sha256` de los siete archivos del 28 de diciembre de
@@ -595,8 +598,8 @@ La repetición del estudio que esto motiva está declarada en la §3.M de `docs/
 pidieron sin `[date:]` y son el estado del 13 de noviembre de 2026, así que volver a bajarlos habría devuelto el
 del día en que se hiciera, con el riesgo de cambiar las etiquetas de cierre. Ahora se piden con
 `INSTANTE_DEL_ESTUDIO` (`2026-11-13T21:53:44Z`). Medido antes de cambiar la caja: pedidos con esa fecha, los tres
-salen idénticos a lo publicado (1314, 2693 y 107 elementos; ninguno de más, de menos ni con datos distintos, y el
-mismo sha256 de los elementos normalizados). Al ser un instante pasado, `--verificar` los exige exactos, ya sin la
+traen los mismos elementos que lo publicado (1314, 2693 y 107; comparados uno a uno por `(tipo, id)`, ninguno de
+más, de menos ni con datos distintos). Al ser un instante pasado, `--verificar` los exige exactos, ya sin la
 tolerancia del 1 % que tenía el mapa vivo, y cada espejo tiene que pasar el canario de esa fecha.
 
 **El margen en que ningún test se ponía rojo.** La huella de rejilla deja fuera `NORTH` y `EAST` a propósito (ver
@@ -627,6 +630,33 @@ CI. Con la caja del borde real las dos filas que daban 0 quedan así:
   no lo rechaza y el test de la huella sigue en verde: no queda nada rancio en la descarga ni en la distancia al
   borde. Sí cae `test_la_caja_configurada_queda_dentro_del_borde_real`, que fija los 124,1 m que hay en Malta entre
   `EAST` y el borde real.
+
+**El precio de cerrar esa franja.** `problema_de_area` compara floats con `==`, a la resolución del último bit
+(unos 1,8e-15 grados cerca de 14,58), casi nueve órdenes de magnitud más fina que el sexto decimal con el que se
+escribe la consulta. Mover `city_config.NORTH` 1,11 m desplaza el este grabado 0,0008 m, invalida el histórico
+entero y obliga a restaurar la configuración o a rebajar las siete consultas de un servicio público gratuito, aunque
+el texto de las siete sea byte a byte idéntico (comprobado). Es una consecuencia aceptada. La igualdad entre máquinas
+está comprobada en Windows con CPython 3.13 y en Linux con 3.11 y 3.12: las tres dan `35.94106000718649` y
+`14.581375704984325`, bit a bit.
+
+**Los resultados publicados tienen que salir de los archivos anclados.**
+`test_los_resultados_publicados_salen_de_los_archivos_anclados_en_la_huella` compara los `entradas_sha256` de
+`docs/PUERTA_RIESGO_CIERRE.json` y `docs/RESULTADO_RIESGO_CIERRE.json` con la huella versionada.
+
+**Deudas que quedan declaradas, sin corregir:**
+
+- **El canario tiene poca fuerza para el instante anclado.** Para 2022, un espejo que ignore `[date:]` devuelve
+  elementos editados después y se le caza. Para el 13 de noviembre de 2026 hace falta que la zona del canario se haya
+  editado después de ese día, y entre él y la descarga solo hay 45 días: nadie lo ha medido.
+  `CANARIO_VENTANA_DIAS` (730) y `CANARIO_MIN_ELEMENTOS` (20) no se han tocado.
+- **Anclar «hoy» estrecha los espejos.** Sus tres trozos exigen ahora un espejo que respete `[date:]` y pase el
+  canario; antes servía cualquiera de `poi_client.DEFAULT_ENDPOINTS`. No está medido cuáles sirven datos históricos.
+  Una descarga completa pide además tres canarios a cada espejo que use, en vez de dos.
+- **El instante anclado es el de `hoy_0`** (21:53:44 UTC). `hoy_1` se bajó 46 s después y `ciclo_de_vida_0` 10 minutos
+  después, así que a este se le pide ahora un estado 10 minutos anterior al publicado. En los datos comparados no
+  cambia ningún elemento.
+- **Falta el gemelo en otra ciudad** de `test_la_caja_configurada_queda_dentro_del_borde_real`: los 118,0 y 124,1 m
+  son de Malta, y no hay una prueba con Santander de que la propiedad sea de la fórmula.
 
 **Una respuesta a medias de Overpass.** Sin tiempo o sin memoria responde 200 con un `remark` y los elementos
 incompletos, y la caja de la consulta no lo delata. `download_osm_history` ya lo rechazaba

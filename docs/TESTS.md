@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**75 archivos · 1774 funciones de test · 2179 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**75 archivos · 1776 funciones de test · 2185 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -34,7 +34,7 @@
 | [`tests/test_database.py`](#teststest_databasepy) | 11 | 13+ |
 | [`tests/test_database_windows.py`](#teststest_database_windowspy) | 12 | 12 |
 | [`tests/test_demographics.py`](#teststest_demographicspy) | 15 | 15 |
-| [`tests/test_download_osm_history.py`](#teststest_download_osm_historypy) | 146 | 200+ |
+| [`tests/test_download_osm_history.py`](#teststest_download_osm_historypy) | 148 | 206+ |
 | [`tests/test_ensemble_predictor.py`](#teststest_ensemble_predictorpy) | 17 | 17 |
 | [`tests/test_forecasting.py`](#teststest_forecastingpy) | 9 | 9 |
 | [`tests/test_formatter_pins.py`](#teststest_formatter_pinspy) | 4 | 4 |
@@ -821,14 +821,15 @@
 > también en una respuesta con datos de 2022. Por eso la fecha se comprueba con un canario (`out meta`: el `timestamp` de cada
 > elemento) y NO con esa hora base; una prueba de regresión fija que una respuesta histórica con hora base actual se acepta.
 
-- `test_el_plan_pide_tres_instantes_en_dos_franjas_y_el_ciclo_de_vida_solo_para_hoy` — 2022, 2024 y hoy, cada uno en 2 franjas (6 consultas), más una de ciclo de vida del estado actual: 7.
+- `test_el_plan_pide_tres_instantes_en_dos_franjas_y_el_ciclo_de_vida_solo_para_hoy` — 2022, 2024 y «hoy», cada uno en 2 franjas (6 consultas), más una de ciclo de vida en el instante de «hoy»: 7.
 - `test_cada_consulta_lleva_su_fecha` — 2022 y 2024 llevan la suya en `[date:...]`, y ninguna consulta sale sin fecha.
 - `test_hoy_y_el_ciclo_de_vida_quedan_anclados_al_instante_del_estudio` — Sin fecha, una descarga nueva traería el estado de ESE día y movería las etiquetas de cierre del estudio publicado. Los dos trozos de «hoy» y el de ciclo de vida piden el 13-nov-2026, tanto en la fecha del plan (la que decide el canario y la que se graba) como en la consulta que se envía.
 - `test_las_clausulas_de_categorias_son_las_mismas_que_las_del_cliente_de_overpass` — Si CATEGORY_TAGS o el cliente cambian, este archivo no se queda pidiendo otra cosa que el resto del proyecto.
 - `test_las_siete_categorias_estan_en_la_consulta` — Cada etiqueta de cada categoría aparece en la consulta (nada se queda sin pedir).
 - `test_las_clausulas_de_ciclo_de_vida_cubren_cinco_prefijos_por_cinco_claves` — `disused:`, `was:`, `abandoned:`, `demolished:` y `razed:` sobre amenity, shop, office, leisure y tourism.
-- `test_las_franjas_cubren_toda_el_area_sin_huecos_ni_solapes` — Las franjas de latitud son contiguas: el norte de una es el sur de la siguiente; 0 franjas no vale.
-- `test_el_historico_se_pide_hasta_el_borde_real_de_la_rejilla_y_no_mas_alla` — La rejilla redondea filas y columnas hacia arriba y sobrepasa la caja configurada. Se mira la consulta que de verdad se enviaría, por los cuatro lados y por los dos lados de la desigualdad: pedir de menos deja la última fila y columna a medias, y pedir de más carga un servicio público.
+- `test_las_franjas_cubren_toda_el_area_sin_huecos_ni_solapes` ×4 — De `SOUTH` al borde norte real y de lado a lado, sin nada en medio: cada franja empieza donde acaba la anterior. Se mira franja a franja porque la envolvente de todas sale igual con un hueco interior, que dejaría locales sin pedir.
+- `test_pedir_cero_franjas_es_un_error` — Con 0 franjas no se pediría nada y la descarga parecería completa.
+- `test_el_historico_se_pide_hasta_el_borde_real_de_la_rejilla_y_no_mas_alla` — La rejilla redondea filas y columnas hacia arriba y sobrepasa la caja configurada. Se mira la consulta que de verdad se enviaría, por los cuatro lados: pedir de menos deja la última fila y columna a medias, y pedir de más carga un servicio público. Se exige el borde real escrito con los seis decimales de la consulta, sin tolerancia.
 - `test_el_area_que_se_graba_llega_al_borde_real` — `area` es lo que queda en el manifiesto y en la huella, y con lo que se decide si unos datos son utilizables: si declarase la caja configurada, diría menos de lo que se pidió.
 - `test_la_huella_versionada_es_de_la_caja_que_hoy_se_pediria` — Cierra el margen en el que mover `city_config` no ponía nada en rojo: la huella de rejilla omite `NORTH` y `EAST`, y un cambio de un metro al norte no cambia ninguna celda pero sí la caja que se pide. Sin este test los datos versionados dejaban de ser utilizables (`problema_de_area`) y solo se veía al ejecutar el análisis.
 - `test_la_consulta_del_canario_lleva_la_fecha_que_se_va_a_pedir_y_pide_meta` — El canario es una consulta pequeña en LA FECHA PEDIDA con `out center meta` (para ver el `timestamp` de cada elemento); hay uno por fecha, no uno fijo.
@@ -855,7 +856,7 @@
 - `test_hay_un_canario_por_cada_fecha_que_se_pide_y_se_recuerda_por_separado` — Pedir 2022 y 2024 al mismo espejo gasta DOS canarios (uno por fecha), y cada uno se recuerda aparte; con la misma fecha varias veces solo se gasta uno.
 - `test_un_espejo_atrasado_se_rechaza_para_2024_aunque_hubiera_pasado_el_canario_de_2022` — Un espejo con una copia vieja pasa el canario de 2022 pero no el de 2024: no se le piden los datos de 2024.
 - `test_el_resumen_final_no_falla_con_un_manifiesto_de_la_version_anterior` — Un `manifest.json` heredado con la clave antigua `osm_base` (sin `osm_base_servidor`) no hace reventar el resumen.
-- `test_una_consulta_actual_no_pide_canario` — Sin fecha no hay nada que comprobar: no se gasta una consulta de canario.
+- `test_pedir_sin_fecha_no_gasta_consulta_de_canario` — `plan()` ya fecha todo, así que ninguna herramienta llega hoy aquí; `pedir` conserva la rama sin fecha y, si se usa, no hay nada que un canario pueda comprobar.
 - `test_un_error_de_red_en_un_espejo_pasa_al_siguiente` — Un fallo HTTP no detiene la descarga mientras otro espejo responda.
 - `test_descargar_escribe_los_json_y_un_manifiesto_con_hora_del_servidor_y_hash` — Cada trozo queda en su archivo; el manifiesto guarda recuento, sha256 y la hora del servidor solo como informativa.
 - `test_descargar_pide_un_canario_por_espejo_y_por_fecha_en_toda_la_descarga` — Con 2022 y 2024 (4 consultas fechadas) hay 2 canarios (uno por fecha) y 4 consultas reales, no uno por consulta.
@@ -924,6 +925,7 @@
 - `test_main_huella_escribe_la_huella_y_se_niega_si_no_esta_verificado` — `--huella` escribe docs/HUELLA_OSM_HISTORY.json solo con todo verificado; si no, sale con 1 y lo explica.
 - `test_main_verificar_usa_la_huella_si_existe_y_avisa_si_no` — Sin huella versionada, `--verificar` avisa de que se comprueba solo contra el manifiesto; con huella, la usa.
 - `test_la_huella_real_versionada_tiene_la_forma_prometida` — `docs/HUELLA_OSM_HISTORY.json` (la real, en git) cubre exactamente los 7 trozos del plan, solo con los campos permitidos y sin ningún dato de OSM. En el CI no están los datos descargados, así que aquí solo se comprueba la forma; el contenido se contrasta con `--verificar` donde estén los datos.
+- `test_los_resultados_publicados_salen_de_los_archivos_anclados_en_la_huella` ×2 — Gemelo del de la caja: rehacer la descarga y la huella sin repetir el estudio dejaba la suite en verde con unos resultados publicados que decían salir de otros archivos.
 - `test_una_nueva_descarga_no_sobrescribe_los_trozos_anclados_en_la_huella` — Esos datos NO están en git: volver a descargar (`--instantes hoy` o la descarga completa) los pisaría sin remedio y, además, los dejaría «MODIFICADOS» frente a la huella. Con la huella dada, se omiten y se anotan en `omitidos`.
 - `test_con_sobrescribir_si_se_vuelve_a_descargar_lo_anclado` — `sobrescribir=True` (`--sobrescribir`) es la salida explícita para forzar la descarga de lo anclado.
 - `test_un_trozo_que_no_esta_anclado_si_se_descarga_aunque_haya_huella` — Solo se protege lo que figura en la huella y existe en disco: un trozo ausente se descarga normalmente.

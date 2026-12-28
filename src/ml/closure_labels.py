@@ -134,8 +134,8 @@ def distancia_al_borde_m(lat: float, lon: float) -> float:
     El borde es el REAL (`extension.BORDE_NORTE` y `BORDE_ESTE`), no `NORTH` ni `EAST`: filas y columnas se redondean
     hacia arriba. Es el mismo hasta el que pide la herramienta de descarga del histórico: las dos cosas cambian juntas.
     """
-    m_lat = grid._M_PER_DEG_LAT
-    m_lon = grid._M_PER_DEG_LAT * math.cos(math.radians(lat))
+    m_lat = extension.M_PER_DEG_LAT
+    m_lon = extension.M_PER_DEG_LAT * math.cos(math.radians(lat))
     return min(
         (lat - extension.SOUTH) * m_lat,
         (extension.BORDE_NORTE - lat) * m_lat,

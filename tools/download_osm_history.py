@@ -74,8 +74,8 @@ FRANJAS = 2  # el área se parte en franjas de latitud para no cargar el servici
 # El «hoy» del estudio de riesgo de cierre, que se ejecutó una sola vez: `hoy_0`, `hoy_1` y `ciclo_de_vida_0` se
 # pidieron entonces sin `[date:]` y son el estado del 13-nov-2026. Volver a bajarlos sin fecha devolvería el del día de
 # la descarga y movería las etiquetas de cierre y el resultado publicado. Medido: pedidos con este instante y la caja de
-# entonces, los tres salen idénticos a lo publicado (1314, 2693 y 107 elementos; ninguno de más, de menos ni con datos
-# distintos, y el mismo sha256 de los elementos normalizados). Un solo instante basta para los tres aunque se
+# entonces, los tres traen los mismos elementos que lo publicado (1314, 2693 y 107; comparados uno a uno por
+# (tipo, id), ninguno de más, de menos ni con datos distintos). Un solo instante basta para los tres aunque se
 # descargaran en momentos distintos (21:53:44, 21:54:30 y 22:03:51).
 INSTANTE_DEL_ESTUDIO = "2026-11-13T21:53:44Z"
 # Instante -> fecha ISO que se le pide a Overpass.
@@ -137,7 +137,11 @@ def bbox_franjas(n: int) -> List[Tuple[float, float, float, float]]:
 
 
 def area_configurada() -> Dict[str, float]:
-    """La caja que se pide a Overpass, tal como queda grabada en `manifest.json` y en la huella: hasta el borde real."""
+    """La caja de la que se DERIVA la que se pide a Overpass, hasta el borde real; es la que queda grabada en
+    `manifest.json` y en la huella, y a la que este módulo llama «la configurada».
+
+    No es literalmente la de la consulta: `construir_consulta` la escribe con seis decimales, y en Malta pide unos
+    2,7 cm más al este y 0,8 mm menos al norte que lo que se graba aquí."""
     return {
         "sur": extension.SOUTH,
         "norte": extension.BORDE_NORTE,
@@ -147,7 +151,8 @@ def area_configurada() -> Dict[str, float]:
 
 
 def problema_de_area(registrada, donde: str) -> Optional[str]:
-    """None si los datos se pidieron para la caja configurada; si no, por qué no se usan y qué hacer.
+    """None si los datos se pidieron para la caja que hoy se pediría (`area_configurada`, hasta el borde real de la
+    rejilla); si no, por qué no se usan y qué hacer.
 
     Se compara la CAJA y no `grid.huella_rejilla`: estos archivos no traen `cell_id` sino coordenadas, y las celdas se
     calculan al analizarlos. Lo que puede quedar mal es la cobertura de la descarga y la distancia al borde, que dependen de
@@ -157,9 +162,9 @@ def problema_de_area(registrada, donde: str) -> Optional[str]:
     if registrada == area_configurada():
         return None
     return (
-        f"{donde} registra otra área que la de src/city_config.py (registrada: {registrada}; configurada: "
-        f"{area_configurada()}): los datos no cubren la caja configurada. Restaura la extensión, o descarga la nueva en "
-        "otra carpeta (--out) y ánclala de nuevo"
+        f"{donde} registra otra área que la que hoy sale de src/city_config.py (registrada: {registrada}; la de hoy: "
+        f"{area_configurada()}): los datos no son de la caja que hoy se pediría, hasta el borde real de la rejilla. "
+        "Restaura la extensión, o descarga la nueva en otra carpeta (--out) y ánclala de nuevo"
     )
 
 
@@ -168,16 +173,16 @@ def huella_aplicable(huella: Optional[dict], area_de_la_carpeta, log=print) -> O
     cada uno lo hacía por su cuenta, `--verificar` daba por MODIFICADOS los archivos sanos de una caja nueva.
 
     La huella reconoce lo anclado por NOMBRE, y los nombres son iguales en cualquier caja. Por eso, solo si es de otra área
-    y además el manifiesto de la carpeta ya declara la configurada, se ignora entera. `not in (None, ...)`: una huella sin
-    `area` no demuestra ser de otra caja, así que sigue valiendo."""
+    y además el manifiesto de la carpeta ya declara la que hoy se pediría, se ignora entera. `not in (None, ...)`: una
+    huella sin `area` no demuestra ser de otra caja, así que sigue valiendo."""
     if (
         huella is not None
         and area_de_la_carpeta == area_configurada()
         and huella.get("area") not in (None, area_de_la_carpeta)
     ):
         log(
-            "   La huella versionada es de otra área y esta carpeta ya declara la configurada: no se le aplica, así que "
-            "no hay ancla externa para estos datos hasta escribir su huella."
+            "   La huella versionada es de otra área y esta carpeta ya declara la que hoy se pediría: no se le aplica, "
+            "así que no hay ancla externa para estos datos hasta escribir su huella."
         )
         return None
     return huella
