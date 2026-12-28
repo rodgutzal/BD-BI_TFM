@@ -357,9 +357,29 @@ def test_una_respuesta_a_medias_no_se_da_por_buena():
         with pytest.raises(RuntimeError) as error:
             tool.pedir(_Cliente(uno=A_MEDIAS, dos=segundo), "q")
         assert "Reintenta más tarde" in str(error.value) and "TIMEOUT_SERVIDOR_S" in str(error.value)
+        assert "Query timed out" in str(error.value)  # qué dijo Overpass
     with pytest.raises(RuntimeError) as error:
         tool.pedir(_Cliente(uno=None), "q")
     assert "Reintenta" not in str(error.value)  # sin respuesta a medias no se aconseja sobre el tamaño
+
+
+MOTIVOS = {
+    "memoria": ("runtime error: Query run out of memory using about 2048 MB of RAM.", {"[maxsize:"}),
+    "tiempo": ('runtime error: Query timed out in "query" at line 3 after 151 seconds.', {"TIMEOUT_SERVIDOR_S"}),
+    "otro": ("runtime error: otra cosa", set()),
+}
+
+
+@pytest.mark.parametrize("motivo", MOTIVOS)
+def test_el_consejo_corresponde_a_lo_que_dijo_overpass(motivo):
+    """Regresión de QA: se aconsejaba subir el tiempo también ante un fallo de memoria, que se ajusta con `maxsize`."""
+    remark, esperados = MOTIVOS[motivo]
+    with pytest.raises(RuntimeError) as error:
+        tool.pedir(_Cliente(uno={"remark": remark, "elements": []}), "q")
+    mensaje = str(error.value)
+    assert remark in mensaje and "Reintenta más tarde" in mensaje
+    assert {pieza for pieza in ("[maxsize:", "TIMEOUT_SERVIDOR_S") if pieza in mensaje} == esperados
+    assert "franjas" not in mensaje  # esta herramienta no tiene
 
 
 @pytest.mark.parametrize("a_medias", ["--crudo", "--crudo-calles"])
@@ -387,6 +407,7 @@ def test_cada_volcado_a_medias_se_rechaza_por_su_cuenta(tmp_path, a_medias):
         tool.main(argv)
 
     assert str(volcados[a_medias]) in str(error.value) and "Descárgalo de nuevo" in str(error.value)
+    assert "Query timed out" in str(error.value)  # qué dijo Overpass, no solo que está a medias
     assert not any((destino / nombre).exists() for nombre in places.ARCHIVOS.values())
 
 

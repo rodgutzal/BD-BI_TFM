@@ -555,6 +555,26 @@ def test_un_trozo_a_medias_no_se_guarda(tmp_path):
         assert pieza in str(error.value), pieza
 
 
+@pytest.mark.parametrize(
+    "remark,esperados",
+    [
+        ("runtime error: Query run out of memory using about 2048 MB of RAM.", {"[maxsize:", "`franjas`"}),
+        ('runtime error: Query timed out in "query" at line 3.', {"TIMEOUT_SERVIDOR_S", "`franjas`"}),
+        ("runtime error: otra cosa", set()),
+    ],
+    ids=["memoria", "tiempo", "otro"],
+)
+def test_el_rechazo_del_contexto_dice_que_dijo_overpass_y_lo_que_sirve(remark, esperados):
+    """El mensaje conserva el `remark` y aconseja el ajuste que corresponde: `maxsize` para la memoria, `timeout` para
+    el tiempo. Sin lo primero no se sabe cuál de las dos fue."""
+    cliente = ClienteFalso(lambda url, q: Respuesta({"remark": remark, "elements": []}))
+    with pytest.raises(RuntimeError) as error:
+        dl.pedir(cliente, "q")
+    mensaje = str(error.value)
+    assert remark in mensaje and "Reintenta más tarde" in mensaje
+    assert {pieza for pieza in ("[maxsize:", "TIMEOUT_SERVIDOR_S", "`franjas`") if pieza in mensaje} == esperados
+
+
 def test_un_trozo_fallido_se_anota_y_el_resto_se_descarga(tmp_path):
     """Un trozo fallido se anota en el resumen y el resto se descarga."""
 

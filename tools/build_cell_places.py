@@ -37,15 +37,27 @@ from src.poi_client import OverpassClient  # noqa: E402
 TIMEOUT_SERVIDOR_S = 150
 TIMEOUT_HTTP_S = 240
 PAUSA_S = 12  # entre las dos consultas, para no cargar el servicio público
-# Qué hacer ante una respuesta a medias. Esta herramienta no parte la caja en franjas, así que no se propone.
-QUE_HACER_A_MEDIAS = (
-    "Reintenta más tarde. Si se repite, la consulta es demasiado grande para el servidor: sube TIMEOUT_SERVIDOR_S (y "
-    "TIMEOUT_HTTP_S por encima) en tools/build_cell_places.py."
-)
 
 
 class RespuestaIncompleta(ValueError):
     """Overpass contestó, pero avisa de que no terminó la consulta."""
+
+
+def que_hacer_a_medias(motivos: str) -> str:
+    """Qué hacer según lo que dijo Overpass. Tiempo y memoria son ajustes distintos (`timeout` y `maxsize`), y
+    aconsejar el que no es haría repetir el mismo fallo. Ante otro aviso solo se propone reintentar. No se habla de
+    franjas porque esta herramienta no parte la caja."""
+    pasos = []
+    if "out of memory" in motivos:
+        pasos.append(
+            "se quedó sin memoria, y más tiempo no la da: añade [maxsize:1073741824] (bytes; por defecto son 512 MB) a "
+            "la cabecera de las consultas; cuanto más se pida, más fácil es que el servidor la rechace"
+        )
+    if "timed out" in motivos:
+        pasos.append("agotó el tiempo: sube TIMEOUT_SERVIDOR_S (y TIMEOUT_HTTP_S por encima)")
+    if not pasos:
+        return "Reintenta más tarde."
+    return f"Reintenta más tarde. Si se repite, en tools/build_cell_places.py: {'; '.join(pasos)}."
 
 
 def construir_consulta() -> str:
@@ -75,7 +87,7 @@ def _completa(datos: dict) -> dict:
 def pedir(cliente, consulta: str):
     """Prueba cada espejo en orden; devuelve (JSON, espejo) o lanza RuntimeError si todos fallan. Una respuesta a medias
     cuenta como fallo del espejo."""
-    ultimo, a_medias = None, False
+    ultimo, a_medias = None, []
     for endpoint in cliente.endpoints:
         try:
             r = cliente.session.post(endpoint, data={"data": consulta}, timeout=TIMEOUT_HTTP_S)
@@ -83,10 +95,16 @@ def pedir(cliente, consulta: str):
             return _completa(r.json()), endpoint
         except Exception as e:  # red, HTTP o JSON inválido: se prueba el siguiente espejo
             ultimo = e
-            a_medias = a_medias or isinstance(e, RespuestaIncompleta)
+            if isinstance(e, RespuestaIncompleta):
+                a_medias.append(str(e))
     # El consejo sale aunque el último en fallar lo hiciera por otra cosa: basta con que uno no terminara la consulta.
-    consejo = f" {QUE_HACER_A_MEDIAS}" if a_medias else ""
-    raise RuntimeError(f"Todos los espejos de Overpass fallaron. Último error: {ultimo}.{consejo}")
+    detalle = f"Último error: {ultimo}."
+    if a_medias:
+        # Lo que dijo Overpass se repite si el último error fue otro: el consejo sale de ahí.
+        if a_medias[-1] != str(ultimo):
+            detalle += f" Antes, {a_medias[-1]}."
+        detalle += f" {que_hacer_a_medias(' '.join(a_medias))}"
+    raise RuntimeError(f"Todos los espejos de Overpass fallaron. {detalle}")
 
 
 def celdas_del_panorama(data_dir: Path) -> pd.DataFrame:

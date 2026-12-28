@@ -541,6 +541,12 @@ otro:
   cierre.
 - `src/ml/closure_labels.py` (`distancia_al_borde_m`): mide la distancia al borde contra la caja configurada.
 
+**Antes de rebajar el histórico para corregirlos:** solo cuatro de sus siete archivos se pidieron con `[date:]`
+(`2022-01-01_0`, `2022-01-01_1`, `2024-01-01_0` y `2024-01-01_1`). `hoy_0`, `hoy_1` y `ciclo_de_vida_0` son el
+estado del día de la descarga, el 13 de noviembre de 2026 (`docs/HUELLA_OSM_HISTORY.json`), así que volver a
+bajarlos devuelve el del día en que se haga. Con ellos pueden cambiar las etiquetas de cierre y el resultado
+publicado.
+
 **Una respuesta a medias de Overpass.** Sin tiempo o sin memoria responde 200 con un `remark` y los elementos
 incompletos, y la caja de la consulta no lo delata. `download_osm_history` ya lo rechazaba
 (`respuesta_valida`), y ahora también `download_osm_context.pedir` y `build_cell_places.pedir`. Siguen sin
@@ -550,14 +556,21 @@ mirarlo `tools/build_coastline.py` (`pedir`) y el recolector de POIs (`OverpassC
 mirar el id de OSM, y el edificado ya se pide en tres franjas. Cuántos elementos de Malta se cuentan dos veces no se
 ha medido. Es anterior a este cambio.
 
-**Tres avisos proponen regenerar sin decir dónde**, y el destino por defecto es el `data/ml` de Malta. Al replicar
-otra ciudad, añade el destino a mano:
+**Cuatro avisos proponen regenerar sin decir dónde**, y el destino por defecto es el `data/ml` de Malta. Tres
+tienen riesgo al replicar otra ciudad, donde hay que añadir el destino a mano:
 
 - artefacto de otra rejilla (`grid.problema_de_rejilla`), para el panorama (`--out-dir`, y también `--db`), las
   calles y la costa (`--data-dir`);
 - costa abierta (`AVISO_COSTA_ABIERTA`, en `panorama_section.py`), que además manda borrar
   `data/ml/cell_coast.csv`;
 - panorama no disponible (en `panorama_section.py`), cuya herramienta necesita también `--db`.
+
+El cuarto, el del coste por zona (`src/coste_zona.py`, `--out`), no tiene ese riesgo: su dato es de la NSO de
+Malta.
+
+**Un cambio de `NIVEL_LOCALIDAD` no lo detecta nadie.** La huella de rejilla no lo incluye y `verify_places` compara
+solo la caja de las consultas: tras cambiarlo, el lector y la pantalla siguen dando por buenas las localidades del
+nivel anterior. Hay que regenerar `cell_places.csv` a mano.
 
 **Un manifiesto cuya raíz no sea un objeto** (`[]`, `1`, `"x"` o `null`) hace que `places.verify_places` y
 `places.verify_coast` lancen `AttributeError`, y con ellas la pantalla. Es anterior a este cambio.

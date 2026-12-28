@@ -32,13 +32,6 @@ PAUSA_S = 12
 TIMEOUT_SERVIDOR_S = 150
 TIMEOUT_HTTP_S = 190
 FRANJAS_EDIFICIOS = 3
-# Qué hacer ante una respuesta a medias. Partir más tiene un coste que hay que decir: `osm_context.load_context` junta
-# los archivos sin mirar el id, y lo que cruce un corte sale en las dos franjas.
-QUE_HACER_A_MEDIAS = (
-    "Reintenta más tarde. Si se repite, la consulta es demasiado grande para el servidor: sube TIMEOUT_SERVIDOR_S (y "
-    "TIMEOUT_HTTP_S por encima) o las `franjas` del tema en TEMAS, en tools/download_osm_context.py; con más "
-    "franjas, lo que cruce un corte se cuenta dos veces."
-)
 
 
 class RespuestaIncompleta(ValueError):
@@ -81,6 +74,24 @@ TEMAS: Dict[str, dict] = {
 }
 
 
+def que_hacer_a_medias(motivos: str) -> str:
+    """Qué hacer según lo que dijo Overpass. Tiempo y memoria son ajustes distintos (`timeout` y `maxsize`); partir en
+    franjas sirve para los dos, pero `osm_context.load_context` junta los archivos sin mirar el id, así que lo que cruce
+    un corte sale en las dos franjas. Ante otro aviso solo se propone reintentar."""
+    franjas = "o sube las `franjas` del tema en TEMAS (lo que cruce un corte se cuenta dos veces)"
+    pasos = []
+    if "out of memory" in motivos:
+        pasos.append(
+            "se quedó sin memoria, y más tiempo no la da: añade [maxsize:1073741824] (bytes; por defecto son 512 MB) a "
+            f"la cabecera en `construir_consulta`, {franjas}"
+        )
+    if "timed out" in motivos:
+        pasos.append(f"agotó el tiempo: sube TIMEOUT_SERVIDOR_S (y TIMEOUT_HTTP_S por encima), {franjas}")
+    if not pasos:
+        return "Reintenta más tarde."
+    return f"Reintenta más tarde. Si se repite, en tools/download_osm_context.py: {'; '.join(pasos)}."
+
+
 def bbox_franjas(n: int) -> List[Tuple[float, float, float, float]]:
     """Parte la rejilla en `n` franjas de latitud contiguas (sur, oeste, norte, este) que cubren TODA el área sin
     huecos ni solapes.
@@ -116,7 +127,7 @@ def pedir(cliente, consulta: str) -> dict:
 
     Un `remark` cuenta como fallo: Overpass responde 200 con los elementos a medias cuando se queda sin tiempo o sin
     memoria, y guardarlos haría pasar por vacía la parte que no llegó a recorrer."""
-    ultimo, a_medias = None, False
+    ultimo, a_medias = None, []
     for endpoint in cliente.endpoints:
         try:
             r = cliente.session.post(endpoint, data={"data": consulta}, timeout=TIMEOUT_HTTP_S)
@@ -127,9 +138,14 @@ def pedir(cliente, consulta: str) -> dict:
             return datos
         except Exception as e:  # red, HTTP o JSON inválido: se prueba el siguiente espejo
             ultimo = e
-            a_medias = a_medias or isinstance(e, RespuestaIncompleta)
-    consejo = f" {QUE_HACER_A_MEDIAS}" if a_medias else ""
-    raise RuntimeError(f"Todos los espejos de Overpass fallaron. Último error: {ultimo}.{consejo}")
+            if isinstance(e, RespuestaIncompleta):
+                a_medias.append(str(e))
+    detalle = f"Último error: {ultimo}."
+    if a_medias:
+        if a_medias[-1] != str(ultimo):
+            detalle += f" Antes, {a_medias[-1]}."
+        detalle += f" {que_hacer_a_medias(' '.join(a_medias))}"
+    raise RuntimeError(f"Todos los espejos de Overpass fallaron. {detalle}")
 
 
 def descargar(cliente, out_dir: Path, temas: List[str], pausa_s: float = PAUSA_S, log=print) -> Dict[str, dict]:
