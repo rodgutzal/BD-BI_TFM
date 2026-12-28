@@ -536,6 +536,18 @@ def test_si_todos_los_espejos_fallan_lanza_runtimeerror():
         dl.pedir(ClienteFalso(lambda url, q: Respuesta(error=True)), "q")
 
 
+def test_un_trozo_a_medias_no_se_guarda(tmp_path):
+    """Con `remark` Overpass entrega un trozo incompleto con HTTP 200: cuenta como fallo del espejo y, si ninguno lo
+    termina, el trozo se anota como fallido y no deja archivo que parezca una zona sin nada."""
+    medias = {"remark": "runtime error: out of memory", "elements": [nodo(20, 20, tourism="hotel")]}
+    cliente = ClienteFalso(lambda url, q: Respuesta(medias if url == "https://uno" else {"elements": []}))
+    assert dl.pedir(cliente, "q") == {"elements": []}
+
+    cliente = ClienteFalso(lambda url, q: Respuesta(medias))
+    resumen = dl.descargar(cliente, tmp_path, ["alojamiento"], pausa_s=0, log=lambda *_: None)
+    assert resumen["alojamiento"]["trozos_fallidos"] == 1 and not list(tmp_path.iterdir())
+
+
 def test_un_trozo_fallido_se_anota_y_el_resto_se_descarga(tmp_path):
     """Un trozo fallido se anota en el resumen y el resto se descarga."""
 

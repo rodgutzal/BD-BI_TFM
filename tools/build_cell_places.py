@@ -54,14 +54,23 @@ def construir_consulta_calles() -> str:
     return f'[out:json][timeout:{TIMEOUT_SERVIDOR_S}];\nway["highway"]["name"]({places.bbox_consulta()});\nout geom;'
 
 
+def _completa(datos: dict) -> dict:
+    """Los mismos datos, o ValueError si Overpass avisa de que la consulta no terminó. Sin tiempo o sin memoria responde
+    200 con `remark` y los elementos a medias: el manifiesto declararía la caja de hoy sobre una zona sin cubrir."""
+    if datos.get("remark"):
+        raise ValueError(f"respuesta incompleta de Overpass: {str(datos['remark'])[:140]}")
+    return datos
+
+
 def pedir(cliente, consulta: str):
-    """Prueba cada espejo en orden; devuelve (JSON, espejo) o lanza RuntimeError si todos fallan."""
+    """Prueba cada espejo en orden; devuelve (JSON, espejo) o lanza RuntimeError si todos fallan. Una respuesta a medias
+    cuenta como fallo del espejo."""
     ultimo = None
     for endpoint in cliente.endpoints:
         try:
             r = cliente.session.post(endpoint, data={"data": consulta}, timeout=TIMEOUT_HTTP_S)
             r.raise_for_status()
-            return r.json(), endpoint
+            return _completa(r.json()), endpoint
         except Exception as e:  # red, HTTP o JSON inválido: se prueba el siguiente espejo
             ultimo = e
     raise RuntimeError(f"Todos los espejos de Overpass fallaron. Último error: {ultimo}")
@@ -91,7 +100,8 @@ def main(argv: Optional[list] = None) -> int:
 
     def traer(archivo, q):
         if archivo:
-            return json.loads(Path(archivo).read_text(encoding="utf-8")), "respuesta guardada en un archivo local"
+            datos = json.loads(Path(archivo).read_text(encoding="utf-8"))
+            return _completa(datos), "respuesta guardada en un archivo local"
         return pedir(cliente, q)
 
     datos, espejo = traer(args.crudo, consulta)

@@ -100,13 +100,19 @@ def consultas(temas: List[str]) -> List[Tuple[str, int, str]]:
 
 
 def pedir(cliente, consulta: str) -> dict:
-    """Envía la consulta probando cada espejo en orden; devuelve el JSON o lanza RuntimeError si todos fallan."""
+    """Envía la consulta probando cada espejo en orden; devuelve el JSON o lanza RuntimeError si todos fallan.
+
+    Un `remark` cuenta como fallo: Overpass responde 200 con los elementos a medias cuando se queda sin tiempo o sin
+    memoria, y guardarlos haría pasar por vacía la parte que no llegó a recorrer."""
     ultimo = None
     for endpoint in cliente.endpoints:
         try:
             r = cliente.session.post(endpoint, data={"data": consulta}, timeout=TIMEOUT_HTTP_S)
             r.raise_for_status()
-            return r.json()
+            datos = r.json()
+            if datos.get("remark"):
+                raise ValueError(f"respuesta incompleta de Overpass: {str(datos['remark'])[:140]}")
+            return datos
         except Exception as e:  # red, HTTP o JSON inválido: se prueba el siguiente espejo
             ultimo = e
     raise RuntimeError(f"Todos los espejos de Overpass fallaron. Último error: {ultimo}")

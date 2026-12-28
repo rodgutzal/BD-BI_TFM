@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**75 archivos · 1758 funciones de test · 2154 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**75 archivos · 1762 funciones de test · 2159 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -52,13 +52,13 @@
 | [`tests/test_migrations.py`](#teststest_migrationspy) | 18 | 18 |
 | [`tests/test_ml_arbol.py`](#teststest_ml_arbolpy) | 30 | 43+ |
 | [`tests/test_ml_coast.py`](#teststest_ml_coastpy) | 21 | 25+ |
-| [`tests/test_ml_context.py`](#teststest_ml_contextpy) | 38 | 40+ |
+| [`tests/test_ml_context.py`](#teststest_ml_contextpy) | 39 | 41+ |
 | [`tests/test_ml_grid.py`](#teststest_ml_gridpy) | 19 | 22 |
 | [`tests/test_ml_inputs_bundle.py`](#teststest_ml_inputs_bundlepy) | 36 | 36 |
 | [`tests/test_ml_lenses.py`](#teststest_ml_lensespy) | 38 | 38+ |
 | [`tests/test_ml_panorama.py`](#teststest_ml_panoramapy) | 36 | 36 |
 | [`tests/test_ml_panorama_view.py`](#teststest_ml_panorama_viewpy) | 50 | 58 |
-| [`tests/test_ml_places.py`](#teststest_ml_placespy) | 38 | 44+ |
+| [`tests/test_ml_places.py`](#teststest_ml_placespy) | 41 | 48+ |
 | [`tests/test_ml_text_classifier.py`](#teststest_ml_text_classifierpy) | 44 | 57 |
 | [`tests/test_ml_validation.py`](#teststest_ml_validationpy) | 31 | 33+ |
 | [`tests/test_model_manifest.py`](#teststest_model_manifestpy) | 57 | 70+ |
@@ -1363,6 +1363,7 @@
 - `test_se_espera_entre_peticiones_pero_no_despues_de_la_ultima` — Cortesía con el servicio público: pausa entre peticiones, y ninguna espera inútil al terminar.
 - `test_si_un_espejo_falla_se_prueba_el_siguiente` — Si un espejo de Overpass falla, se prueba el siguiente.
 - `test_si_todos_los_espejos_fallan_lanza_runtimeerror` — Si todos los espejos fallan, se lanza `RuntimeError`.
+- `test_un_trozo_a_medias_no_se_guarda` — Con `remark` Overpass entrega un trozo incompleto con HTTP 200: cuenta como fallo del espejo y, si ninguno lo termina, el trozo se anota como fallido y no deja archivo que parezca una zona sin nada.
 - `test_un_trozo_fallido_se_anota_y_el_resto_se_descarga` — Un trozo fallido se anota en el resumen y el resto se descarga.
 - `test_dry_run_no_hace_llamadas_de_red_ni_crea_la_carpeta` — Con `--dry-run` no se crea el cliente, no hay llamadas de red y no se crea la carpeta de salida.
 - `test_main_descarga_con_un_cliente_falso_y_devuelve_el_codigo_segun_los_fallos` — `main` devuelve 0 si la descarga va bien y 1 si algún trozo falla.
@@ -1596,7 +1597,10 @@
 - `test_una_consulta_de_otra_caja_se_detecta_y_se_avisa_sin_perder_los_rotulos` — La huella de rejilla no ve la caja consultada, así que cambiarla dejaba el CSV rancio sin que nada lo notase. El lector compara la de CADA consulta guardada (o su falta) y dice con qué regenerar; no descarta, porque los cell_id siguen señalando su sitio y solo puede fallar el borde.
 - `test_una_consulta_que_no_es_texto_avisa_en_vez_de_reventar` ×5 — Regresión de code-review: con `"consulta": null` el lector lanzaba `TypeError` y tumbaba la sección del panorama.
 - `test_lo_hecho_desde_un_volcado_no_se_presenta_como_consultado_hoy` ×3 — Regresión de code-review: la herramienta anotaba la consulta construida al ejecutar, así que rehacer el CSV con respuestas viejas declaraba la caja nueva y borraba el aviso sin haber descargado nada. Lo leído de un volcado queda dicho como tal; lo que sí se pidió conserva su consulta.
-- `test_lo_consultado_de_verdad_nace_sin_aviso` — El otro lado del anterior: si las dos consultas se envían, el manifiesto las anota y no se avisa de nada.
+- `test_lo_consultado_de_verdad_nace_sin_aviso` — El otro lado del anterior: si las dos consultas se envían, el manifiesto anota cada una en su clave, tal como salió, y no se avisa de nada. El aviso de caja no distinguiría una consulta grabada en el sitio de la otra, porque las dos llevan la misma caja: aquí se comprueba qué se preguntó por los límites y qué por las calles.
+- `test_el_comando_del_aviso_regenera_la_carpeta_leida_y_no_otra` ×2 — Regresión de QA: el aviso proponía la herramienta sin `--data-dir`, que por defecto escribe en `data/ml`, así que copiarlo al replicar otra ciudad pisaba los datos de Malta.
+- `test_una_respuesta_a_medias_no_se_da_por_buena` — Overpass sin tiempo responde 200 con `remark` y datos parciales: se prueba otro espejo, y si ninguno termina se falla. Aceptarla escribía un manifiesto con la caja de hoy y sin aviso.
+- `test_un_volcado_a_medias_no_se_escribe` — La misma respuesta guardada en un archivo tampoco sirve: no deja ni CSV ni manifiesto.
 - `test_el_aviso_de_caja_no_tapa_un_archivo_que_si_hay_que_descartar` — Que la caja solo se avise no puede abrir la puerta a un CSV alterado que además la tenga vieja.
 - `test_las_dos_consultas_llegan_al_borde_real_de_la_rejilla_y_no_mas_alla` — Regresión: límites y calles se pedían hasta la caja configurada, que la rejilla sobrepasa. Los cuatro lados se acotan por arriba y por abajo, y el borde se recalcula desde la configuración, no con lo que usa el código.
 - `test_la_tabla_publicada_se_consulto_con_la_caja_de_hoy` — Estricto a propósito: en cuanto se regenere el CSV este test pasa, falla como XPASS y obliga a quitar la marca.

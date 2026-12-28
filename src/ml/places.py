@@ -490,7 +490,7 @@ def bbox_consulta() -> str:
     return ",".join(f"{v:.6f}" for v in lados)
 
 
-def _problema_de_caja(manifiesto: Dict) -> Optional[str]:
+def _problema_de_caja(manifiesto: Dict, directorio: Path) -> Optional[str]:
     """None si consta que calles y localidades se pidieron con la caja configurada; si no, cuál no y qué hacer. La
     huella de rejilla no lo ve: las celdas pueden ser las mismas y la consulta, distinta.
 
@@ -501,7 +501,11 @@ def _problema_de_caja(manifiesto: Dict) -> Optional[str]:
 
     Avisa y no descarta, al revés que `download_osm_history.problema_de_area`: allí una cobertura distinta cambia las
     cifras de un estudio; aquí son rótulos, y con la rejilla ya comprobada cada `cell_id` señala su sitio. Descartarlos
-    dejaría TODAS las celdas sin calle en la app por lo que puede faltar en las del borde."""
+    dejaría TODAS las celdas sin calle en la app por lo que puede faltar en las del borde.
+
+    El comando del aviso lleva `--data-dir` con el directorio que se está leyendo: sin él la herramienta escribe en
+    `data/ml`, y quien replica otra ciudad pisaría los datos de Malta al copiarlo. Va relativo a la raíz del proyecto si
+    está dentro, para que el que se lee en el contenedor sirva también fuera."""
     malas = []
     for clave, que in CLAVES_CONSULTA.items():
         texto = manifiesto.get(clave)
@@ -515,10 +519,13 @@ def _problema_de_caja(manifiesto: Dict) -> Optional[str]:
         malas.append(f"{que} (`{clave}`, {motivo})")
     if not malas:
         return None
+    destino, raiz = Path(directorio).resolve(), Path(__file__).resolve().parents[2]
+    destino = destino.relative_to(raiz) if destino.is_relative_to(raiz) else destino
     return (
         f"{CAJA_SIN_CONFIRMAR}: no consta que se pidieran con la caja que hoy cubre la rejilla ({bbox_consulta()}): "
         f"{'; '.join(malas)}. Se siguen mostrando, pero en las celdas del borde pueden faltar o no ser las más "
-        "cercanas. Regenera con tools/build_cell_places.py sin --crudo"
+        "cercanas. Para regenerar, consultando de nuevo (sin --crudo ni --crudo-calles): "
+        f'`python tools/build_cell_places.py --data-dir "{destino.as_posix()}"`'
     )
 
 
@@ -568,7 +575,7 @@ def verify_places(out_dir) -> List[str]:
         return [f"falta {ARCHIVOS['places']}"]
     if file_hash(ruta) != manifiesto.get("sha256"):
         return [f"{ARCHIVOS['places']}: el contenido no coincide con el hash del manifiesto"]
-    caja = _problema_de_caja(manifiesto)
+    caja = _problema_de_caja(manifiesto, directorio)
     return [caja] if caja else []
 
 

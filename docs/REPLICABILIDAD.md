@@ -534,6 +534,14 @@ Tampoco se puede confirmar la caja de unas calles rehechas desde respuestas ya d
 `--crudo-calles` de `tools/build_cell_places.py`): no se envía ninguna consulta, el manifiesto lo dice así y el
 aviso sale aunque el volcado fuera bueno. Para quitarlo hay que consultar de nuevo.
 
+**Una respuesta a medias de Overpass.** Sin tiempo o sin memoria responde 200 con un `remark` y los elementos
+incompletos, y la caja de la consulta no lo delata. `download_osm_history` ya lo rechazaba
+(`respuesta_valida`), y ahora también `download_osm_context.pedir` y `build_cell_places.pedir`. Siguen sin
+mirarlo `tools/build_coastline.py` (`pedir`) y el recolector de POIs (`OverpassClient.fetch_pois`).
+
+**Un manifiesto cuya raíz no sea un objeto** (`[]`, `1`, `"x"` o `null`) hace que `places.verify_places` y
+`places.verify_coast` lancen `AttributeError`, y con ellas la pantalla. Es anterior a este cambio.
+
 Los otros dos **siguen sin corregir**, y habría que cambiarlos a la vez porque uno mide contra lo que descarga el
 otro:
 

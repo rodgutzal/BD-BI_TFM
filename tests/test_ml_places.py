@@ -271,8 +271,9 @@ def test_lo_hecho_desde_un_volcado_no_se_presenta_como_consultado_hoy(tmp_path, 
     assert tool.main(argv) == 0
 
     manifiesto = json.loads((destino / places.ARCHIVOS["manifest"]).read_text(encoding="utf-8"))
+    enviada = procedencia_al_dia()
     for clave in places.CLAVES_CONSULTA:
-        assert (manifiesto[clave] == places.SIN_CONSULTA) is (clave in volcadas)
+        assert manifiesto[clave] == (places.SIN_CONSULTA if clave in volcadas else enviada[clave]), clave
     (problema,) = places.verify_places(destino)
     assert {clave for clave in places.CLAVES_CONSULTA if f"`{clave}`" in problema} == set(volcadas)
     assert (
@@ -281,19 +282,88 @@ def test_lo_hecho_desde_un_volcado_no_se_presenta_como_consultado_hoy(tmp_path, 
 
 
 def test_lo_consultado_de_verdad_nace_sin_aviso(tmp_path, monkeypatch, capsys):
-    """El otro lado del anterior: si las dos consultas se envían, el manifiesto las anota y no se avisa de nada."""
+    """El otro lado del anterior: si las dos consultas se envían, el manifiesto anota cada una en su clave, tal como
+    salió, y no se avisa de nada. El aviso de caja no distinguiría una consulta grabada en el sitio de la otra, porque
+    las dos llevan la misma caja: aquí se comprueba qué se preguntó por los límites y qué por las calles."""
     destino = _destino_sin_lugares(tmp_path)
     celda = panorama.read_panorama(destino).iloc[0]
     lat, lon = celda["lat"], celda["lon"]
     cuadro = via((lat - 0.01, lon - 0.01), (lat - 0.01, lon + 0.01), (lat + 0.01, lon), (lat - 0.01, lon - 0.01))
     elementos = [relacion(5, "Prueba", [cuadro]), calle("Triq tal-Prova", (lat, lon), (lat, lon + 0.001))]
     monkeypatch.setattr(tool, "PAUSA_S", 0)
-    monkeypatch.setattr(tool, "pedir", lambda _, q: ({"elements": elementos}, "https://espejo"))
+    enviadas = []
+    monkeypatch.setattr(tool, "pedir", lambda _, q: enviadas.append(q) or ({"elements": elementos}, "https://espejo"))
 
     assert tool.main(["--data-dir", str(destino)]) == 0
 
+    manifiesto = json.loads((destino / places.ARCHIVOS["manifest"]).read_text(encoding="utf-8"))
+    assert [manifiesto["consulta"], manifiesto["consulta_calles"]] == enviadas
+    assert "relation[" in manifiesto["consulta"] and 'way["highway"]["name"]' in manifiesto["consulta_calles"]
     assert places.verify_places(destino) == []
     assert "volcado" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("en_el_repositorio", [False, True], ids=["otra-carpeta", "data-ml"])
+def test_el_comando_del_aviso_regenera_la_carpeta_leida_y_no_otra(tmp_path, en_el_repositorio):
+    """Regresión de QA: el aviso proponía la herramienta sin `--data-dir`, que por defecto escribe en `data/ml`, así que
+    copiarlo al replicar otra ciudad pisaba los datos de Malta."""
+    if en_el_repositorio:
+        directorio, esperado = DATA_ML, "data/ml"
+    else:
+        places.write_places(tmp_path, tabla_ejemplo(), {})
+        directorio, esperado = tmp_path, tmp_path.resolve().as_posix()
+
+    problemas = places.verify_places(directorio)
+
+    if not problemas:  # la publicada, ya regenerada: no hay aviso que copiar
+        assert en_el_repositorio
+        return
+    assert f'`python tools/build_cell_places.py --data-dir "{esperado}"`' in problemas[0]
+
+
+class _Respuesta:
+    def __init__(self, datos):
+        self.datos = datos
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return self.datos
+
+
+class _Cliente:
+    """Dos espejos: cada uno contesta lo que se le diga."""
+
+    def __init__(self, **respuestas):
+        self.endpoints = list(respuestas)
+        self.session = self
+        self.respuestas = respuestas
+
+    def post(self, url, data=None, timeout=None):
+        return _Respuesta(self.respuestas[url])
+
+
+A_MEDIAS = {"remark": 'runtime error: Query timed out in "query"', "elements": [{"type": "way"}]}
+
+
+def test_una_respuesta_a_medias_no_se_da_por_buena():
+    """Overpass sin tiempo responde 200 con `remark` y datos parciales: se prueba otro espejo, y si ninguno termina se
+    falla. Aceptarla escribía un manifiesto con la caja de hoy y sin aviso."""
+    entera = {"elements": []}
+    assert tool.pedir(_Cliente(uno=A_MEDIAS, dos=entera), "q") == (entera, "dos")
+    with pytest.raises(RuntimeError, match="Query timed out"):
+        tool.pedir(_Cliente(uno=A_MEDIAS, dos=A_MEDIAS), "q")
+
+
+def test_un_volcado_a_medias_no_se_escribe(tmp_path):
+    """La misma respuesta guardada en un archivo tampoco sirve: no deja ni CSV ni manifiesto."""
+    destino = _destino_sin_lugares(tmp_path)
+    volcado = tmp_path / "medias.json"
+    volcado.write_text(json.dumps(A_MEDIAS), encoding="utf-8")
+    with pytest.raises(ValueError, match="Query timed out"):
+        tool.main(["--data-dir", str(destino), "--crudo", str(volcado), "--crudo-calles", str(volcado)])
+    assert not any((destino / nombre).exists() for nombre in places.ARCHIVOS.values())
 
 
 def test_el_aviso_de_caja_no_tapa_un_archivo_que_si_hay_que_descartar(tmp_path):
