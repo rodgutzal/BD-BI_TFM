@@ -117,6 +117,20 @@ def test_los_descriptivos_no_influyen_en_la_conclusion(estudio_completo, monkeyp
     assert sin["conclusion"] == r["conclusion"] and sin["principal"] == r["principal"]
 
 
+def test_el_estudio_entero_no_depende_del_orden_en_que_lleguen_los_elementos(estudio_completo):
+    """Regresión: con la descarga partida por otra línea, los mismos locales llegaban en otro orden y el boosting
+    (`subsample=0,8`, que sortea por posición) daba otro AUC en los cuatro análisis. Se barajan las cuatro fotos y se
+    exige el resultado idéntico, no parecido: AUC, intervalos, decisión y descriptivos."""
+    fotos, puntos, esperado = estudio_completo
+    rng = np.random.default_rng(7)
+    barajadas = {nombre: [foto[i] for i in rng.permutation(len(foto))] for nombre, foto in fotos.items()}
+    assert barajadas["2022"] != fotos["2022"]
+    r = estudio_tool.estudio(
+        barajadas, foursquare_de(puntos), puntos, n_remuestreos=REMUESTREOS, repeticiones=REPETICIONES
+    )
+    assert r == esperado
+
+
 def test_la_sensibilidad_a_usa_solo_fuertes_contra_supervivientes(estudio_completo):
     _, _, r = estudio_completo
     a = r["descriptivos"]["A_solo_fuertes"]

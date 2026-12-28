@@ -10,6 +10,8 @@ elemento) y NO con esa hora base; una prueba de regresión fija que una respuest
 
 import importlib
 import json
+import math
+import re
 import sys
 from pathlib import Path
 
@@ -18,6 +20,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from src import city_config  # noqa: E402
 from src.poi_client import CATEGORY_TAGS, OverpassClient  # noqa: E402
 from tools import download_osm_history as dh  # noqa: E402
 
@@ -127,7 +130,7 @@ def sin_pausas_reales(monkeypatch):
 
 # ---- las consultas ------------------------------------------------------------------------------------------------
 def test_el_plan_pide_tres_instantes_en_dos_franjas_y_el_ciclo_de_vida_solo_para_hoy():
-    """2022, 2024 y hoy, cada uno en 2 franjas (6 consultas), más una de ciclo de vida del estado actual: 7."""
+    """2022, 2024 y «hoy», cada uno en 2 franjas (6 consultas), más una de ciclo de vida en el instante de «hoy»: 7."""
     p = dh.plan()
     assert len(p) == 7
     assert [(n, i) for n, i, _, _ in p] == [
@@ -141,13 +144,25 @@ def test_el_plan_pide_tres_instantes_en_dos_franjas_y_el_ciclo_de_vida_solo_para
     ]
 
 
-def test_las_consultas_pasadas_llevan_la_fecha_y_las_actuales_no():
-    """Solo 2022 y 2024 llevan `[date:...]`; «hoy» y el ciclo de vida piden el estado actual."""
+def test_cada_consulta_lleva_su_fecha():
+    """2022 y 2024 llevan la suya en `[date:...]`, y ninguna consulta sale sin fecha."""
     por_nombre = {(n, i): q for n, i, _, q in dh.plan()}
     assert '[date:"2022-01-01T00:00:00Z"]' in por_nombre[("2022-01-01", 0)]
     assert '[date:"2024-01-01T00:00:00Z"]' in por_nombre[("2024-01-01", 1)]
-    assert "[date:" not in por_nombre[("hoy", 0)] and "[date:" not in por_nombre[("ciclo_de_vida", 0)]
+    assert all(q.count("[date:") == 1 for q in por_nombre.values())
     assert all(q.rstrip().endswith("out center tags;") for q in por_nombre.values())
+
+
+def test_hoy_y_el_ciclo_de_vida_quedan_anclados_al_instante_del_estudio():
+    """Sin fecha, una descarga nueva traería el estado de ESE día y movería las etiquetas de cierre del estudio
+    publicado. Los dos trozos de «hoy» y el de ciclo de vida piden el 13-nov-2026, tanto en la fecha del plan (la que
+    decide el canario y la que se graba) como en la consulta que se envía."""
+    instante = "2026-11-13T21:53:44Z"
+    assert dh.INSTANTES["hoy"] is not None and dh.INSTANTES["hoy"] == instante
+    anclados = [(n, f, q) for n, _, f, q in dh.plan() if n in ("hoy", "ciclo_de_vida")]
+    assert [n for n, _, _ in anclados] == ["hoy", "hoy", "ciclo_de_vida"]
+    for nombre, fecha, consulta in anclados:
+        assert fecha == instante and f'[date:"{instante}"]' in consulta, nombre
 
 
 def test_las_clausulas_de_categorias_son_las_mismas_que_las_del_cliente_de_overpass():
@@ -173,12 +188,69 @@ def test_las_clausulas_de_ciclo_de_vida_cubren_cinco_prefijos_por_cinco_claves()
     assert len(c) == 25 and 'nwr["disused:amenity"]({bbox});' in c and 'nwr["razed:tourism"]({bbox});' in c
 
 
-def test_las_franjas_cubren_toda_el_area_sin_huecos_ni_solapes():
-    """Las franjas de latitud son contiguas y suman toda la rejilla."""
-    f = dh.bbox_franjas(2)
-    assert f[0][0] == dh.grid.SOUTH and f[-1][2] == dh.grid.NORTH and f[0][2] == f[1][0]
+@pytest.mark.parametrize("n", [1, 2, 3, 5])
+def test_las_franjas_cubren_toda_el_area_sin_huecos_ni_solapes(n):
+    """De `SOUTH` al borde norte real y de lado a lado, sin nada en medio: cada franja empieza donde acaba la anterior.
+    Se mira franja a franja porque la envolvente de todas sale igual con un hueco interior, que dejaría locales sin
+    pedir."""
+    f = dh.bbox_franjas(n)
+    assert len(f) == n
+    assert f[0][0] == dh.extension.SOUTH and f[-1][2] == dh.extension.BORDE_NORTE
+    for sur, oeste, norte, este in f:
+        assert sur < norte and (oeste, este) == (dh.extension.WEST, dh.extension.BORDE_ESTE)
+    for abajo, arriba in zip(f, f[1:]):
+        assert abajo[2] == arriba[0]
+
+
+def test_pedir_cero_franjas_es_un_error():
+    """Con 0 franjas no se pediría nada y la descarga parecería completa."""
     with pytest.raises(ValueError):
         dh.bbox_franjas(0)
+
+
+def _caja_hasta_el_borde_real():
+    """(sur, oeste, norte, este) recalculados desde la configuración, no con las constantes que usa el código."""
+    dlat = 250 / 111_320
+    dlon = 250 / (111_320 * math.cos(math.radians((city_config.SOUTH + city_config.NORTH) / 2)))
+    return (
+        city_config.SOUTH,
+        city_config.WEST,
+        city_config.SOUTH + math.ceil((city_config.NORTH - city_config.SOUTH) / dlat) * dlat,
+        city_config.WEST + math.ceil((city_config.EAST - city_config.WEST) / dlon) * dlon,
+    )
+
+
+def test_el_historico_se_pide_hasta_el_borde_real_de_la_rejilla_y_no_mas_alla():
+    """La rejilla redondea filas y columnas hacia arriba y sobrepasa la caja configurada. Se mira la consulta que de
+    verdad se enviaría, por los cuatro lados: pedir de menos deja la última fila y columna a medias, y pedir de más
+    carga un servicio público. Se exige el borde real escrito con los seis decimales de la consulta, sin tolerancia."""
+    esperada = tuple(float(f"{v:.6f}") for v in _caja_hasta_el_borde_real())
+    for tema in ("2022-01-01", "2024-01-01", "hoy", "ciclo_de_vida"):
+        cajas = [
+            tuple(float(v) for v in texto.split(","))
+            for nombre, _, _, consulta in dh.plan()
+            if nombre == tema
+            for texto in re.findall(r"\((-?[\d.]+(?:,-?[\d.]+){3})\)", consulta)
+        ]
+        sures, oestes, nortes, estes = zip(*cajas)
+        pedida = (min(sures), min(oestes), max(nortes), max(estes))
+        assert pedida == esperada, tema
+
+
+def test_el_area_que_se_graba_llega_al_borde_real():
+    """`area` es lo que queda en el manifiesto y en la huella, y con lo que se decide si unos datos son utilizables: si
+    declarase la caja configurada, diría menos de lo que se pidió."""
+    sur, oeste, norte, este = _caja_hasta_el_borde_real()
+    assert dh.area_configurada() == pytest.approx({"sur": sur, "oeste": oeste, "norte": norte, "este": este}, abs=1e-9)
+    assert dh.area_configurada()["norte"] > city_config.NORTH and dh.area_configurada()["este"] > city_config.EAST
+
+
+def test_la_huella_versionada_es_de_la_caja_que_hoy_se_pediria():
+    """Cierra el margen en el que mover `city_config` no ponía nada en rojo: la huella de rejilla omite `NORTH` y
+    `EAST`, y un cambio de un metro al norte no cambia ninguna celda pero sí la caja que se pide. Sin este test los
+    datos versionados dejaban de ser utilizables (`problema_de_area`) y solo se veía al ejecutar el análisis."""
+    huella = json.loads((ROOT / "docs" / "HUELLA_OSM_HISTORY.json").read_text(encoding="utf-8"))
+    assert dh.problema_de_area(huella["area"], "docs/HUELLA_OSM_HISTORY.json") is None
 
 
 # ---- la fecha de Overpass: el canario -----------------------------------------------------------------------------
@@ -441,8 +513,9 @@ def test_el_resumen_final_no_falla_con_un_manifiesto_de_la_version_anterior(monk
     assert "2026-11-13T21:00:00Z" in salida and "2026-11-13T21:01:00Z" in salida
 
 
-def test_una_consulta_actual_no_pide_canario():
-    """Para «hoy» (sin fecha) no hay nada que comprobar: no se gasta una consulta de canario."""
+def test_pedir_sin_fecha_no_gasta_consulta_de_canario():
+    """`plan()` ya fecha todo, así que ninguna herramienta llega hoy aquí; `pedir` conserva la rama sin fecha y, si se
+    usa, no hay nada que un canario pueda comprobar."""
     cliente = ClienteFalso({"https://a": servidor()})
     dh.pedir(cliente, "q", None, espera_s=0)
     assert cliente.canarios() == 0 and cliente.consultas_reales() == 1
@@ -648,7 +721,7 @@ def test_un_cuerpo_json_cortado_a_la_mitad_es_un_fallo_y_se_prueba_otro_espejo()
 
 def test_si_el_cuerpo_llega_cortado_en_todos_los_espejos_no_se_escribe_nada(tmp_path):
     """El trozo queda en `fallidos` con el motivo y no se crea su archivo (nunca un JSON a medias o vacío)."""
-    cliente = ClienteFalso({"https://a": [servidor(), CuerpoTruncado()]})
+    cliente = ClienteFalso({"https://a": [servidor(), servidor(), CuerpoTruncado()]})  # canario, primer trozo y cortes
     m = dh.descargar(cliente, tmp_path, ["hoy"], pausa_s=0, log=lambda *_: None, rondas=1, espera_s=0)
     # «hoy» son 3 trozos (2 franjas y el ciclo de vida): el primero llega entero y los otros dos, cortados
     assert sorted(m["archivos"]) == ["hoy_0.json"]
@@ -903,14 +976,15 @@ def test_para_un_instante_pasado_la_coincidencia_es_exacta_sin_tolerancia(tmp_pa
     assert _verificar(tmp_path, total=100, n=100)["ok"]
 
 
-def test_para_el_estado_actual_se_admite_una_diferencia_del_uno_por_ciento(tmp_path):
-    """«Hoy» cambia cada minuto: 1000 guardados frente a 1005 en el servidor (0,5 %) vale; 1030 (3 %) no."""
+def test_hoy_tambien_se_verifica_exacto(tmp_path):
+    """Anclado a su instante, «hoy» es pasado como 2022: la tolerancia del 1 % que admitía el mapa vivo daría por
+    completo un archivo al que le faltan elementos."""
     _descargado(tmp_path, n=1000, instantes=("hoy",))
-    assert _verificar(tmp_path, total=1005, n=1000, instantes=("hoy",))["ok"]
-    r = _verificar(tmp_path, total=1030, n=1000, instantes=("hoy",))
-    assert not r["ok"] and r["incorrectos"]
+    assert _verificar(tmp_path, total=1000, n=1000, instantes=("hoy",))["ok"]
+    r = _verificar(tmp_path, total=1001, n=1000, instantes=("hoy",))
+    assert not r["ok"] and len(r["incorrectos"]) == 3
     v = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))["archivos"]["hoy_0.json"]["verificacion"]
-    assert "tolerancia" in v["criterio"] and v["estado"] == "INCOMPLETO"
+    assert v["criterio"] == "exacto" and v["estado"] == "INCOMPLETO"
 
 
 def test_un_recuento_ilegible_deja_el_archivo_sin_verificar_y_no_lo_da_por_bueno(tmp_path):
@@ -1340,6 +1414,15 @@ def test_la_huella_real_versionada_tiene_la_forma_prometida():
     assert '"elements"' not in texto and '"tags"' not in texto and '"lat"' not in texto
 
 
+@pytest.mark.parametrize("documento", ["PUERTA_RIESGO_CIERRE.json", "RESULTADO_RIESGO_CIERRE.json"])
+def test_los_resultados_publicados_salen_de_los_archivos_anclados_en_la_huella(documento):
+    """Gemelo del de la caja: rehacer la descarga y la huella sin repetir el estudio dejaba la suite en verde con unos
+    resultados publicados que decían salir de otros archivos."""
+    huella = json.loads((ROOT / "docs" / "HUELLA_OSM_HISTORY.json").read_text(encoding="utf-8"))
+    publicado = json.loads((ROOT / "docs" / documento).read_text(encoding="utf-8"))
+    assert publicado["entradas_sha256"] == {a: d["sha256"] for a, d in huella["archivos"].items()}
+
+
 # ---- no perder datos anclados; escritura atómica; manifiesto tras cada trozo ---------------------------------------------
 def test_una_nueva_descarga_no_sobrescribe_los_trozos_anclados_en_la_huella(tmp_path):
     """Esos datos NO están en git: volver a descargar (`--instantes hoy` o la descarga completa) los pisaría sin remedio y,
@@ -1498,23 +1581,64 @@ def _anclado(tmp_path):
     return dh.escribir_huella(tmp_path, dh.HUELLA_POR_DEFECTO)
 
 
-@pytest.mark.parametrize("lado,paso", [("SOUTH", -0.01), ("NORTH", 0.01), ("WEST", -0.01), ("EAST", 0.0001)])
+@pytest.mark.parametrize(
+    "lado,paso", [("SOUTH", -0.01), ("BORDE_NORTE", 0.01), ("WEST", -0.01), ("BORDE_ESTE", 0.0001)]
+)
 def test_datos_descargados_para_otra_caja_no_se_analizan(tmp_path, monkeypatch, lado, paso):
     """Regresión de la revisión: mover la extensión en city_config dejaba analizar con la rejilla nueva lo descargado para
-    la caja vieja. El caso del borde este no cambia ninguna celda pero sí la cobertura: por eso se compara la caja."""
+    la caja vieja. Basta con que se mueva un lado de la caja pedida, aunque sea unos metros."""
     huella = _anclado(tmp_path)
     assert len(dh.exigir_datos_verificados(tmp_path, huella)) == 7
-    monkeypatch.setattr(dh.grid, lado, getattr(dh.grid, lado) + paso)
+    monkeypatch.setattr(dh.extension, lado, getattr(dh.extension, lado) + paso)
     for ancla in (huella, None):
         with pytest.raises(ValueError, match="registra otra área.*--out"):
             dh.exigir_datos_verificados(tmp_path, ancla)
+
+
+def _movida(lado, hasta):
+    """La caja de hoy con un lado cambiado: `hasta` recibe su valor y devuelve el que se graba."""
+    area = dict(dh.area_configurada())
+    area[lado] = hasta(area[lado])
+    assert area != dh.area_configurada()  # si no cambiara, el test no probaría nada
+    return area
+
+
+@pytest.mark.parametrize("sentido", [math.inf, -math.inf])
+@pytest.mark.parametrize("lado", ["sur", "norte", "oeste", "este"])
+def test_la_ultima_cifra_de_un_float_no_hace_rechazar_unos_datos(lado, sentido):
+    """El borde real sale de un coseno y otra plataforma puede dar el float contiguo. Con una comparación exacta se
+    rechazaban los siete archivos anclados, y se ignoraba su huella, sin que la caja pedida hubiera cambiado."""
+    otra_maquina = _movida(lado, lambda v: math.nextafter(v, sentido))
+    assert dh.problema_de_area(otra_maquina, "x") is None
+    huella = {"area": otra_maquina}
+    assert dh.huella_aplicable(huella, dh.area_configurada(), log=lambda *_: None) is huella
+
+
+@pytest.mark.parametrize("paso", [2e-9, -2e-9])
+@pytest.mark.parametrize("lado", ["sur", "norte", "oeste", "este"])
+def test_una_diferencia_por_encima_del_redondeo_si_es_otra_caja(lado, paso):
+    """La otra cara: nueve decimales absorben ruido, no cambios. 2e-9 grados (~0,2 mm) en cualquier lado ya son otra
+    caja."""
+    otra = _movida(lado, lambda v: v + paso)
+    assert "registra otra área" in dh.problema_de_area(otra, "x")
+    assert dh.huella_aplicable({"area": otra}, dh.area_configurada(), log=lambda *_: None) is None
+
+
+@pytest.mark.parametrize("sentido", [math.inf, -math.inf])
+@pytest.mark.parametrize("lado", ["sur", "norte", "oeste", "este"])
+def test_una_carpeta_escrita_en_otra_maquina_sigue_siendo_la_de_la_caja_configurada(lado, sentido):
+    """El manifiesto también puede venir de otra plataforma. Si por la última cifra no se reconociera como la caja de
+    hoy, se le aplicaría la huella de OTRA caja y sus archivos sanos saldrían por MODIFICADOS."""
+    carpeta = _movida(lado, lambda v: math.nextafter(v, sentido))
+    ajena = {"area": _movida(lado, lambda v: v + 0.01)}
+    assert dh.huella_aplicable(ajena, carpeta, log=lambda *_: None) is None
 
 
 @pytest.mark.parametrize("herramienta", ["build_closure_labels", "validate_closure_risk"])
 def test_las_herramientas_de_cierre_se_detienen_si_la_caja_cambio(tmp_path, monkeypatch, capsys, herramienta):
     """Las dos vías por las que el histórico llega a las celdas: salen con 1 y dicen qué pasa y qué hacer."""
     _anclado(tmp_path)
-    monkeypatch.setattr(dh.grid, "SOUTH", 35.830)
+    monkeypatch.setattr(dh.extension, "SOUTH", 35.830)
     modulo = importlib.import_module(f"tools.{herramienta}")
     assert modulo.main(["--out", str(tmp_path)]) == 1
     salida = capsys.readouterr().out
@@ -1545,7 +1669,7 @@ def test_no_se_descarga_otra_caja_sobre_la_misma_carpeta(tmp_path, monkeypatch, 
     seguían en la carpeta mientras `area` pasaba a la caja nueva. Ahora no se pide ni se escribe nada."""
     huella = _anclado(tmp_path)
     antes = {p.name: dh.sha256_de(p) for p in tmp_path.glob("*.json")}
-    monkeypatch.setattr(dh.grid, "SOUTH", 35.830)
+    monkeypatch.setattr(dh.extension, "SOUTH", 35.830)
     cliente = ClienteFalso({"https://x": servidor_con_recuento(n=9)})
     with pytest.raises(ValueError, match="registra otra área"):
         dh.descargar(
@@ -1565,7 +1689,7 @@ def test_la_caja_nueva_se_descarga_en_otra_carpeta_y_main_lo_explica(tmp_path, m
     """La salida que promete el mensaje existe: una carpeta vacía se descarga aunque la huella sea de la caja vieja. Y
     sobre la carpeta vieja, la descarga y `--verificar` salen con 1 sin traceback ni marcar nada como INCOMPLETO."""
     huella = _anclado(tmp_path / "vieja")
-    monkeypatch.setattr(dh.grid, "SOUTH", 35.830)
+    monkeypatch.setattr(dh.extension, "SOUTH", 35.830)
     monkeypatch.setattr(dh, "OverpassClient", lambda **kw: ClienteFalso({"https://x": servidor_con_recuento(n=4)}))
     manifiesto_antes = (tmp_path / "vieja" / "manifest.json").read_bytes()
     base = ["--out", str(tmp_path / "vieja"), "--pausa", "0", "--rondas", "1", "--espera", "0"]
@@ -1597,7 +1721,7 @@ def test_una_descarga_fallida_en_la_carpeta_nueva_se_puede_reintentar(tmp_path, 
     trozo fallido la carpeta nueva quedaba rechazada para siempre. Tampoco debe omitir como «anclados» los recién bajados.
     """
     huella = _anclado(tmp_path / "vieja")
-    monkeypatch.setattr(dh.grid, "SOUTH", 35.830)
+    monkeypatch.setattr(dh.extension, "SOUTH", 35.830)
     nueva = tmp_path / "nueva"
     comun = {"pausa_s": 0, "rondas": 1, "log": lambda *_: None, "huella": huella}
     primera = dh.descargar(_cliente_que_falla_en("2024-01-01T00:00:00Z"), nueva, None, **comun)
@@ -1653,7 +1777,7 @@ def test_verificar_una_carpeta_nueva_a_medias_no_impide_completarla(tmp_path, mo
     """La protección de lo verificado no puede reabrir el bloqueo del reintento: se omite, no se rechaza, y lo que faltaba
     se descarga."""
     huella = _anclado(tmp_path / "vieja")
-    monkeypatch.setattr(dh.grid, "SOUTH", 35.830)
+    monkeypatch.setattr(dh.extension, "SOUTH", 35.830)
     nueva = tmp_path / "nueva"
     comun = {"pausa_s": 0, "rondas": 1, "log": lambda *_: None, "huella": huella}
     dh.descargar(_cliente_que_falla_en("2024-01-01T00:00:00Z"), nueva, None, **comun)
@@ -1669,7 +1793,7 @@ def test_el_analisis_sigue_exigiendo_la_huella_donde_verificar_ya_no_la_aplica(t
     `--verificar` sale con 0 pero no hay ancla externa para esos datos, así que no se analizan. Sin este test, hacer que
     `exigir_datos_verificados` usara `huella_aplicable` no rompía nada."""
     huella = _anclado(tmp_path / "vieja")
-    monkeypatch.setattr(dh.grid, "SOUTH", 35.830)
+    monkeypatch.setattr(dh.extension, "SOUTH", 35.830)
     monkeypatch.setattr(dh, "OverpassClient", lambda **kw: ClienteFalso({"https://x": servidor_con_recuento(n=6)}))
     nueva = tmp_path / "nueva"
     base = ["--out", str(nueva), "--pausa", "0", "--rondas", "1", "--espera", "0"]
@@ -1687,7 +1811,7 @@ def test_verificar_en_la_carpeta_de_la_caja_nueva_no_acusa_de_modificados_archiv
     de la caja nueva son distintos a propósito: con los mismos, coincidirían con la huella vieja y no se probaría nada.
     """
     _anclado(tmp_path / "vieja")
-    monkeypatch.setattr(dh.grid, "SOUTH", 35.830)
+    monkeypatch.setattr(dh.extension, "SOUTH", 35.830)
     monkeypatch.setattr(dh, "OverpassClient", lambda **kw: ClienteFalso({"https://x": servidor_con_recuento(n=6)}))
     nueva = tmp_path / "nueva"
     base = ["--out", str(nueva), "--pausa", "0", "--rondas", "1", "--espera", "0"]
@@ -1710,7 +1834,7 @@ def test_interrumpir_el_primer_trozo_no_deja_la_carpeta_nueva_sin_poder_reintent
     """Un archivo escrito sin que el manifiesto declare su área sería indistinguible de uno anclado de la caja vieja: el
     área se declara antes de escribir el primero."""
     huella = _anclado(tmp_path / "vieja")
-    monkeypatch.setattr(dh.grid, "SOUTH", 35.830)
+    monkeypatch.setattr(dh.extension, "SOUTH", 35.830)
     nueva = tmp_path / "nueva"
     comun = {"pausa_s": 0, "log": lambda *_: None, "huella": huella}
     with monkeypatch.context() as m:
@@ -1736,7 +1860,7 @@ def test_sin_manifiesto_legible_la_huella_impide_pisar_la_carpeta_de_otra_caja(t
     else:
         (tmp_path / "manifest.json").write_text(manifiesto, encoding="utf-8")
     antes = {p.name: p.read_bytes() for p in tmp_path.glob("*.json")}
-    monkeypatch.setattr(dh.grid, "SOUTH", 35.830)
+    monkeypatch.setattr(dh.extension, "SOUTH", 35.830)
     cliente = ClienteFalso({"https://x": servidor_con_recuento(n=9)})
     with pytest.raises(ValueError, match="la huella versionada registra otra área"):
         dh.descargar(cliente, tmp_path, None, pausa_s=0, log=lambda *_: None, huella=huella)

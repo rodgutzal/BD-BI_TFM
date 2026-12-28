@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from src.ml import closure_labels as cl  # noqa: E402
-from src.ml import grid  # noqa: E402
+from src.ml import extension, grid  # noqa: E402
 from tools import build_closure_labels as herramienta  # noqa: E402
 from tools import download_osm_history as dh  # noqa: E402
 
@@ -188,12 +188,21 @@ def test_un_nodo_y_un_way_con_el_mismo_numero_son_elementos_distintos():
 def test_la_distancia_al_borde_se_mide_contra_los_cuatro_lados(lado):
     cerca = {
         "sur": (grid.SOUTH + 300 / M_LAT, LON0),
-        "norte": (grid.NORTH - 300 / M_LAT, LON0),
+        "norte": (extension.BORDE_NORTE - 300 / M_LAT, LON0),
         "oeste": (LAT0, grid.WEST + 300 / M_LON),
-        "este": (LAT0, grid.EAST - 300 / M_LON),
+        "este": (LAT0, extension.BORDE_ESTE - 300 / M_LON),
     }[lado]
     assert cl.distancia_al_borde_m(*cerca) == pytest.approx(300, abs=3)
     assert cl.distancia_al_borde_m(LAT0, LON0) > 4000
+
+
+@pytest.mark.parametrize("lado,metros", [("norte", 118.0), ("este", 124.1)])
+def test_la_caja_configurada_queda_dentro_del_borde_real(lado, metros):
+    """La rejilla sobrepasa `NORTH` y `EAST`: un punto sobre la caja configurada no está en el borde sino a más de 100 m
+    por dentro. Medir contra la caja excluiría de la población locales que están a más de 500 m del borde de la rejilla.
+    """
+    punto = (grid.NORTH, LON0) if lado == "norte" else (LAT0, grid.EAST)
+    assert cl.distancia_al_borde_m(*punto) == pytest.approx(metros, abs=0.2)
 
 
 def test_fuera_de_la_rejilla_la_distancia_es_negativa():
@@ -241,6 +250,40 @@ def test_el_margen_del_borde_es_estricto_a_500_m():
 def test_los_elementos_repetidos_entre_franjas_cuentan_una_vez_y_nodo_y_way_con_el_mismo_id_son_dos():
     tabla, _ = cl.poblacion_2022([nodo(1, **CAFE), nodo(1, **CAFE), via(1, mas_lejos(10, 10), **CAFE)])
     assert sorted(zip(tabla["tipo"], tabla["id"])) == [("node", 1), ("way", 1)]
+
+
+def _locales_desordenados():
+    """Nodos y ways con números repetidos entre tipos y en un orden que no es el de (tipo, id)."""
+    antes = []
+    for ident in (30, 4, 17, 2, 25, 9):
+        antes.append(via(ident, mas_lejos(ident * 10, 0), amenity="cafe", name=f"Way {ident}"))
+        antes.append(nodo(ident, mas_lejos(0, ident * 10), amenity="cafe", name=f"Nodo {ident}"))
+    return antes
+
+
+def test_la_tabla_de_la_poblacion_sale_ordenada_por_tipo_e_id_y_con_el_indice_seguido():
+    """El orden de las filas es parte del resultado del boosting, que sortea por posición: se fija por (tipo, id),
+    no por cómo llegaran los elementos. El mismo número en un nodo y en un way son dos locales y van cada uno en su
+    sitio."""
+    tabla, _ = cl.poblacion_2022(_locales_desordenados())
+    assert list(zip(tabla["tipo"], tabla["id"])) == [(t, i) for t in ("node", "way") for i in (2, 4, 9, 17, 25, 30)]
+    assert list(tabla.index) == list(range(12))
+
+
+@pytest.mark.parametrize("semilla", [0, 1, 2])
+def test_barajar_los_elementos_no_cambia_la_tabla_de_etiquetas(semilla):
+    """La garantía de fondo: la tabla no depende de en cuántos trozos venga la descarga ni del orden de los archivos.
+    Se barajan las tres entradas, y se exige la tabla idéntica: mismas filas, mismo orden, mismos tipos."""
+    antes = _locales_desordenados()
+    hoy, ciclo = antes[:5], [nodo(17, mas_lejos(0, 170), **{"disused:amenity": "cafe"})]
+    esperada, descartados = cl.etiquetar(antes, hoy, ciclo)
+    assert set(esperada["nivel"].astype(str)) >= {"fuerte", "superviviente", "probable"}
+    rng = np.random.default_rng(semilla)
+    barajadas = [[lista[i] for i in rng.permutation(len(lista))] for lista in (antes, hoy, ciclo)]
+    assert barajadas[0] != antes
+    tabla, otros = cl.etiquetar(*barajadas)
+    pd.testing.assert_frame_equal(tabla, esperada, check_exact=True)
+    assert otros == descartados
 
 
 def test_una_poblacion_vacia_da_una_tabla_vacia_con_columnas():

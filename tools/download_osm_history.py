@@ -3,18 +3,20 @@ Descarga de Overpass (OpenStreetMap) el ESTADO HISTÓRICO de los locales del ár
 docs/DISENO_ML_RECOMENDACION.md (§3.M, riesgo de cierre exploratorio).
 
 Qué hace y qué NO hace:
-  - Pide las siete categorías de `CATEGORY_TAGS` en tres instantes: 1-ene-2022, 1-ene-2024 y hoy; y, solo para hoy, los
-    elementos con marca de ciclo de vida (`disused:*`, `was:*`, `abandoned:*`, `demolished:*`, `razed:*`), que son los
-    cierres «fuertes».
+  - Pide las siete categorías de `CATEGORY_TAGS` en tres instantes: 1-ene-2022, 1-ene-2024 y «hoy»; y, solo para «hoy»,
+    los elementos con marca de ciclo de vida (`disused:*`, `was:*`, `abandoned:*`, `demolished:*`, `razed:*`), que son
+    los cierres «fuertes». «Hoy» NO es el día en que se descarga: es el instante del estudio (`INSTANTE_DEL_ESTUDIO`), y
+    se pide con `[date:]` como los otros dos.
+  - El área es la rejilla hasta su borde REAL (`extension.BORDE_NORTE` y `BORDE_ESTE`), no hasta `NORTH` ni `EAST`.
   - Guarda JSON en `--out` (por defecto `data/osm_history/`, ignorado por git) y un `manifest.json` con la fecha de
     descarga, el espejo usado, la hora base del servidor (solo informativa) y el sha256 de cada archivo. NO toca la base.
   - COMPRUEBA que cada espejo respeta cada fecha `[date:]` que se le pide, con un CANARIO por espejo y por fecha: una
     consulta pequeña de una zona muy editada con `out center meta` (el `timestamp` de cada elemento), comprobada por las dos caras:
     ningún elemento puede tener una versión posterior a la fecha (un espejo que ignora la fecha devuelve el mapa actual) y
     debe haber alguna de los 2 años anteriores (un espejo con una copia ANTIGUA de la base daría datos viejos como si fueran
-    de 2024 u hoy). El espejo que falla se rechaza y se prueba el siguiente. (No se puede usar `osm3s.timestamp_osm_base`:
-    medido en overpass-api.de, trae la hora ACTUAL del servidor aunque los datos sean de 2022, así que rechazaría
-    respuestas históricas válidas.)
+    de 2024 o del estudio). El espejo que falla se rechaza y se prueba el siguiente. (No se puede usar
+    `osm3s.timestamp_osm_base`: medido en overpass-api.de, trae la hora ACTUAL del servidor aunque los datos sean de
+    2022, así que rechazaría respuestas históricas válidas.)
   - Solo se GUARDAN type, id, lat, lon, center y tags de cada elemento (lista blanca): aunque un espejo devolviera `user`,
     `uid`, `changeset`, `version` o `timestamp` (datos de colaboradores de OSM), no se escriben a disco ni al manifiesto.
   - Rechaza también una respuesta con HTTP 200 pero un `remark` de error, sin `elements`, o un cuerpo que no sea un JSON
@@ -22,7 +24,8 @@ Qué hace y qué NO hace:
     no es un modo de fallo conocido de Overpass y no se puede distinguir de una legítima mirando solo la respuesta; por eso
     se detecta con `--verificar`: comprueba que cada archivo es el descrito por el manifiesto (sha256, instante, franja, fecha y
     número de elementos), repite su consulta como un recuento (`out count;`, que calcula el propio servidor) y compara con lo
-    guardado (exacto para el pasado; 1 % para el estado actual, que cambia cada minuto), y anota el resultado en el manifiesto. El análisis debe usar solo archivos con `verificacion.estado == "completo"`.
+    guardado (exacto: los tres instantes son pasados), y anota el resultado en el manifiesto. El análisis debe usar solo
+    archivos con `verificacion.estado == "completo"`.
     El manifiesto vive junto a los datos y por sí solo no detecta que se alteren ambos a la vez: por eso `--huella` escribe
     `docs/HUELLA_OSM_HISTORY.json` (solo hashes, recuentos y fechas, sin datos) para VERSIONARLA en git como ancla externa, y
     `--verificar` la exige si existe y es de la caja de la carpeta (`huella_aplicable`).
@@ -56,7 +59,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from src import city_config  # noqa: E402
-from src.ml import grid  # noqa: E402
+from src.ml import extension  # noqa: E402
 from src.ml.closure_features import CATEGORIAS as CATEGORIAS_PROTOCOLO  # noqa: E402
 from src.poi_client import CATEGORY_TAGS, OverpassClient, _parse_spec  # noqa: E402
 
@@ -68,11 +71,18 @@ RONDAS = 3  # veces que se recorren todos los espejos antes de rendirse (los pú
 ESPERA_RONDAS_S = 90
 FRANJAS = 2  # el área se parte en franjas de latitud para no cargar el servicio público
 
-# Instante -> fecha ISO que se le pide a Overpass (None = el estado actual).
-INSTANTES: Dict[str, Optional[str]] = {
+# El «hoy» del estudio de riesgo de cierre, que se ejecutó una sola vez: `hoy_0`, `hoy_1` y `ciclo_de_vida_0` se
+# pidieron entonces sin `[date:]` y son el estado del 13-nov-2026. Volver a bajarlos sin fecha devolvería el del día de
+# la descarga y movería las etiquetas de cierre y el resultado publicado. Medido: pedidos con este instante y la caja de
+# entonces, los tres traen los mismos elementos que lo publicado (1314, 2693 y 107; comparados uno a uno por
+# (tipo, id), ninguno de más, de menos ni con datos distintos). Un solo instante basta para los tres aunque se
+# descargaran en momentos distintos (21:53:44, 21:54:30 y 22:03:51).
+INSTANTE_DEL_ESTUDIO = "2026-11-13T21:53:44Z"
+# Instante -> fecha ISO que se le pide a Overpass.
+INSTANTES: Dict[str, str] = {
     "2022-01-01": "2022-01-01T00:00:00Z",
     "2024-01-01": "2024-01-01T00:00:00Z",
-    "hoy": None,
+    "hoy": INSTANTE_DEL_ESTUDIO,
 }
 CLAVES_CICLO_DE_VIDA = ("amenity", "shop", "office", "leisure", "tourism")
 PREFIJOS_CICLO_DE_VIDA = ("disused", "was", "abandoned", "demolished", "razed")
@@ -114,34 +124,65 @@ def clausulas_ciclo_de_vida() -> List[str]:
 
 
 def bbox_franjas(n: int) -> List[Tuple[float, float, float, float]]:
-    """`n` franjas de latitud contiguas (sur, oeste, norte, este) que cubren TODA la rejilla sin huecos ni solapes."""
+    """`n` franjas de latitud contiguas (sur, oeste, norte, este) que cubren TODA la rejilla sin huecos ni solapes.
+
+    El área acaba en el borde REAL de la rejilla (`extension.BORDE_NORTE` y `BORDE_ESTE`) y no en `NORTH` ni `EAST`:
+    filas y columnas se redondean hacia arriba, y con la caja configurada la última fila y la última columna de Malta se
+    pedían solo a medias. Es la misma regla que `download_osm_context.bbox_franjas`."""
     if n < 1:
         raise ValueError("n debe ser >= 1")
-    alto = (grid.NORTH - grid.SOUTH) / n
-    return [
-        (grid.SOUTH + i * alto, grid.WEST, grid.SOUTH + (i + 1) * alto if i < n - 1 else grid.NORTH, grid.EAST)
-        for i in range(n)
-    ]
+    sur, oeste, norte, este = extension.SOUTH, extension.WEST, extension.BORDE_NORTE, extension.BORDE_ESTE
+    alto = (norte - sur) / n
+    return [(sur + i * alto, oeste, sur + (i + 1) * alto if i < n - 1 else norte, este) for i in range(n)]
 
 
 def area_configurada() -> Dict[str, float]:
-    """La caja que se pide a Overpass, tal como queda grabada en `manifest.json` y en la huella."""
-    return {"sur": grid.SOUTH, "norte": grid.NORTH, "oeste": grid.WEST, "este": grid.EAST}
+    """La caja de la que se DERIVA la que se pide a Overpass, hasta el borde real; es la que queda grabada en
+    `manifest.json` y en la huella, y a la que este módulo llama «la configurada».
+
+    No es literalmente la de la consulta: `construir_consulta` la escribe con seis decimales, y en Malta pide unos
+    2,7 cm más al este y 0,8 mm menos al norte que lo que se graba aquí."""
+    return {
+        "sur": extension.SOUTH,
+        "norte": extension.BORDE_NORTE,
+        "oeste": extension.WEST,
+        "este": extension.BORDE_ESTE,
+    }
+
+
+def misma_caja(una, otra) -> bool:
+    """¿Son la misma caja dos áreas grabadas? Se comparan las dos redondeadas a nueve decimales de grado (~0,1 mm), el
+    mismo criterio que `grid.huella_rejilla`: el borde real sale de un coseno, cuya última cifra puede variar entre
+    plataformas, y con `==` a secas unos datos anclados en una máquina se rechazarían en otra sin que nada hubiera
+    cambiado. No afloja lo que se pide: la consulta escribe el bbox con seis decimales, mil veces más gruesos.
+
+    Algo que no sea un objeto (un manifiesto o una huella sin `area`) solo es igual a sí mismo."""
+
+    def redondeada(area):
+        if not isinstance(area, dict):
+            return area
+        return {lado: round(v, 9) if isinstance(v, float) else v for lado, v in area.items()}
+
+    return redondeada(una) == redondeada(otra)
 
 
 def problema_de_area(registrada, donde: str) -> Optional[str]:
-    """None si los datos se pidieron para la caja configurada; si no, por qué no se usan y qué hacer.
+    """None si los datos se pidieron para la caja que hoy se pediría (`area_configurada`, hasta el borde real de la
+    rejilla); si no, por qué no se usan y qué hacer.
 
     Se compara la CAJA y no `grid.huella_rejilla`: estos archivos no traen `cell_id` sino coordenadas, y las celdas se
     calculan al analizarlos. Lo que puede quedar mal es la cobertura de la descarga y la distancia al borde, que dependen de
-    los cuatro lados; la huella omite a propósito el norte y el este mientras no cambien las celdas. Sin `area` no se sabe
-    para qué caja son y se rechazan: la herramienta la ha escrito siempre."""
-    if registrada == area_configurada():
+    los cuatro lados de la caja pedida, o sea del borde real y no de `NORTH` ni `EAST`: moverlos sin cambiar de fila o
+    de columna no cambia lo que se pide. Sin `area` no se sabe para qué caja son y se rechazan: la herramienta la ha
+    escrito siempre.
+
+    La comparación es la de `misma_caja`, con nueve decimales; lo que se graba no se redondea."""
+    if misma_caja(registrada, area_configurada()):
         return None
     return (
-        f"{donde} registra otra área que la de src/city_config.py (registrada: {registrada}; configurada: "
-        f"{area_configurada()}): los datos no cubren la caja configurada. Restaura la extensión, o descarga la nueva en "
-        "otra carpeta (--out) y ánclala de nuevo"
+        f"{donde} registra otra área que la que hoy sale de src/city_config.py (registrada: {registrada}; la de hoy: "
+        f"{area_configurada()}): los datos no son de la caja que hoy se pediría, hasta el borde real de la rejilla. "
+        "Restaura la extensión, o descarga la nueva en otra carpeta (--out) y ánclala de nuevo"
     )
 
 
@@ -149,17 +190,21 @@ def huella_aplicable(huella: Optional[dict], area_de_la_carpeta, log=print) -> O
     """La `huella` versionada, o None si no habla de esta carpeta. La deciden igual la descarga y `--verificar`: cuando
     cada uno lo hacía por su cuenta, `--verificar` daba por MODIFICADOS los archivos sanos de una caja nueva.
 
+    Las cajas se comparan con `misma_caja`: con `==`, una huella de otra plataforma se tomaría por la de otra caja y se
+    ignoraría, dejando los datos sin ancla externa.
+
     La huella reconoce lo anclado por NOMBRE, y los nombres son iguales en cualquier caja. Por eso, solo si es de otra área
-    y además el manifiesto de la carpeta ya declara la configurada, se ignora entera. `not in (None, ...)`: una huella sin
-    `area` no demuestra ser de otra caja, así que sigue valiendo."""
+    y además el manifiesto de la carpeta ya declara la que hoy se pediría, se ignora entera. `is not None`: una
+    huella sin `area` no demuestra ser de otra caja, así que sigue valiendo."""
     if (
         huella is not None
-        and area_de_la_carpeta == area_configurada()
-        and huella.get("area") not in (None, area_de_la_carpeta)
+        and misma_caja(area_de_la_carpeta, area_configurada())
+        and huella.get("area") is not None
+        and not misma_caja(huella["area"], area_de_la_carpeta)
     ):
         log(
-            "   La huella versionada es de otra área y esta carpeta ya declara la configurada: no se le aplica, así que "
-            "no hay ancla externa para estos datos hasta escribir su huella."
+            "   La huella versionada es de otra área y esta carpeta ya declara la que hoy se pediría: no se le aplica, "
+            "así que no hay ancla externa para estos datos hasta escribir su huella."
         )
         return None
     return huella
@@ -189,10 +234,9 @@ def plan(instantes: Optional[List[str]] = None) -> List[Tuple[str, int, Optional
         fecha = INSTANTES[nombre]
         for i, bbox in enumerate(bbox_franjas(FRANJAS)):
             trabajo.append((nombre, i, fecha, construir_consulta(clausulas_categorias(), bbox, fecha)))
-        if nombre == "hoy":  # los cierres «fuertes» solo se miran en el estado actual
-            trabajo.append(
-                (TEMA_CICLO_DE_VIDA, 0, None, construir_consulta(clausulas_ciclo_de_vida(), bbox_franjas(1)[0], None))
-            )
+        if nombre == "hoy":  # los cierres «fuertes» solo se miran en «hoy», y en SU mismo instante
+            consulta = construir_consulta(clausulas_ciclo_de_vida(), bbox_franjas(1)[0], fecha)
+            trabajo.append((TEMA_CICLO_DE_VIDA, 0, fecha, consulta))
     return trabajo
 
 
@@ -205,9 +249,6 @@ CANARIO_MIN_ELEMENTOS = city_config.CANARIO_MIN_ELEMENTOS
 CANARIO_VENTANA_DIAS = 730
 FORMATO_FECHA = "%Y-%m-%dT%H:%M:%SZ"
 _PATRON_MARCA = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
-# Verificación de integridad: para un instante pasado el recuento del servidor debe coincidir EXACTAMENTE con lo guardado (el
-# pasado no cambia); para el estado actual («hoy», ciclo de vida) el mapa cambia cada minuto y se admite hasta un 1 %.
-TOLERANCIA_ESTADO_ACTUAL = 0.01
 # Campos de cada elemento que SE GUARDAN. `out meta` (solo el canario) devuelve además `user`, `uid`, `changeset`,
 # `timestamp` y `version`, que son datos de colaboradores de OSM y no hacen falta: aunque un espejo los incluyera en una
 # respuesta normal, no se escriben a disco.
@@ -594,8 +635,9 @@ def verificar_descarga(
     `{"correctos", "incorrectos", "sin_verificar", "sin_archivo", "alterados", "ok"}`. Antes de contar comprueba que el archivo
     es el descrito por el manifiesto (sha256, instante, franja, fecha y número de elementos) y, si se da `huella`, por la
     huella versionada en git (el ancla externa): si no, queda «MODIFICADO». La huella de otra caja no se aplica a una
-    carpeta que declara la configurada (`huella_aplicable`): esos archivos no están alterados, son otros. Los instantes pasados deben coincidir
-    exactamente; el estado actual admite `TOLERANCIA_ESTADO_ACTUAL`. NO toca los archivos de datos."""
+    carpeta que declara la configurada (`huella_aplicable`): esos archivos no están alterados, son otros. El recuento
+    debe coincidir EXACTAMENTE: todo lo que pide `plan()` es un instante pasado, y el pasado no cambia. NO toca los
+    archivos de datos."""
     out_dir = Path(out_dir)
     ruta_manifiesto = out_dir / "manifest.json"
     if not ruta_manifiesto.exists():
@@ -654,19 +696,12 @@ def verificar_descarga(
             resumen["sin_verificar"].append(archivo)
             log(f"   {archivo}: NO SE PUDO VERIFICAR ({str(e)[:120]})")
         else:
-            exacto = fecha is not None
-            coincide = (
-                total == en_archivo
-                if exacto
-                else abs(total - en_archivo) <= TOLERANCIA_ESTADO_ACTUAL * max(total, en_archivo)
-            )
+            coincide = total == en_archivo
             manifiesto["archivos"][archivo]["verificacion"] = {
                 "estado": "completo" if coincide else "INCOMPLETO",
                 "total_servidor": total,
                 "elementos_en_archivo": en_archivo,
-                "criterio": (
-                    "exacto" if exacto else f"tolerancia del {TOLERANCIA_ESTADO_ACTUAL:.0%} (el mapa actual cambia)"
-                ),
+                "criterio": "exacto",
                 "sha256_verificado": manifiesto["archivos"][archivo]["sha256"],
                 "espejo": endpoint,
                 "verificado_utc": ahora,
@@ -848,11 +883,12 @@ def main(argv: Optional[list] = None) -> int:
 
     trabajo = plan(args.instantes)
     print(
-        f"Área: lat {grid.SOUTH}-{grid.NORTH}, lon {grid.WEST}-{grid.EAST} | consultas a pedir: {len(trabajo)} | salida: {args.out}"
+        f"Área: lat {extension.SOUTH}-{extension.BORDE_NORTE:.6f}, lon {extension.WEST}-{extension.BORDE_ESTE:.6f} "
+        f"| consultas a pedir: {len(trabajo)} | salida: {args.out}"
     )
     if args.dry_run:
         for nombre, franja, fecha, consulta in trabajo:
-            print(f"\n--- {nombre} [{franja}] (fecha pedida: {fecha or 'hoy'}) ---\n{consulta}")
+            print(f"\n--- {nombre} [{franja}] (fecha pedida: {fecha}) ---\n{consulta}")
         print("\n(dry-run: no se hizo ninguna llamada de red)")
         return 0
 
