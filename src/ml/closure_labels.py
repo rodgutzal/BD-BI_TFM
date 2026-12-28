@@ -161,7 +161,11 @@ def _unicos(elementos: Iterable[dict]) -> Dict[LLAVE, dict]:
 
 def poblacion_2022(elementos: Iterable[dict]) -> Tuple[pd.DataFrame, Dict[str, int]]:
     """Población de estudio (protocolo): elementos de 2022 en las siete categorías, con nombre, dentro de la rejilla y a más
-    de 500 m de su borde, que no sean locales vacíos. Devuelve la tabla y cuántos se descartaron por cada motivo."""
+    de 500 m de su borde, que no sean locales vacíos. Devuelve la tabla y cuántos se descartaron por cada motivo.
+
+    La tabla sale ordenada por (tipo, id). El boosting sortea filas por POSICIÓN (`subsample=0,8`), así que su resultado
+    depende del orden, y el de llegada lo decidía cómo estuviera partida la descarga en archivos: al mover la línea
+    entre las dos franjas, con los mismos locales, cambiaba el AUC en la tercera cifra."""
     descartados = {"sin_categoria": 0, "sin_nombre": 0, "sin_coordenadas": 0, "borde_o_fuera": 0, "local_vacio": 0}
     filas: List[dict] = []
     for k, e in _unicos(elementos).items():
@@ -181,6 +185,7 @@ def poblacion_2022(elementos: Iterable[dict]) -> Tuple[pd.DataFrame, Dict[str, i
             descartados["local_vacio"] += 1
         else:
             filas.append({"tipo": k[0], "id": k[1], "lat": p[0], "lon": p[1], "categoria": cat, "nombre_norm": nombre})
+    filas.sort(key=lambda f: (f["tipo"], f["id"]))
     columnas = ["tipo", "id", "lat", "lon", "categoria", "nombre_norm"]
     return pd.DataFrame(filas, columns=columnas), descartados
 

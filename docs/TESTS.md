@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**75 archivos · 1771 funciones de test · 2174 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**75 archivos · 1774 funciones de test · 2179 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -22,7 +22,7 @@
 | [`tests/test_check_collection_gaps.py`](#teststest_check_collection_gapspy) | 10 | 10 |
 | [`tests/test_city_config.py`](#teststest_city_configpy) | 17 | 27+ |
 | [`tests/test_closure_features.py`](#teststest_closure_featurespy) | 22 | 23+ |
-| [`tests/test_closure_labels.py`](#teststest_closure_labelspy) | 94 | 177+ |
+| [`tests/test_closure_labels.py`](#teststest_closure_labelspy) | 96 | 181+ |
 | [`tests/test_closure_validation.py`](#teststest_closure_validationpy) | 32 | 37+ |
 | [`tests/test_clustering_pca.py`](#teststest_clustering_pcapy) | 17 | 19 |
 | [`tests/test_coast_filter.py`](#teststest_coast_filterpy) | 15 | 16+ |
@@ -82,7 +82,7 @@
 | [`tests/test_text_hibrido.py`](#teststest_text_hibridopy) | 13 | 13 |
 | [`tests/test_time_series.py`](#teststest_time_seriespy) | 10 | 10 |
 | [`tests/test_travel_time_predictor.py`](#teststest_travel_time_predictorpy) | 28 | 31 |
-| [`tests/test_validate_closure_risk.py`](#teststest_validate_closure_riskpy) | 24 | 25 |
+| [`tests/test_validate_closure_risk.py`](#teststest_validate_closure_riskpy) | 25 | 26 |
 | [`tests/test_validate_ensemble_model.py`](#teststest_validate_ensemble_modelpy) | 9 | 9 |
 | [`tests/test_validate_travel_time_model.py`](#teststest_validate_travel_time_modelpy) | 11 | 11 |
 
@@ -406,6 +406,8 @@
 - `test_la_poblacion_son_los_locales_de_las_siete_categorias_con_nombre_lejos_del_borde_y_abiertos`
 - `test_el_margen_del_borde_es_estricto_a_500_m`
 - `test_los_elementos_repetidos_entre_franjas_cuentan_una_vez_y_nodo_y_way_con_el_mismo_id_son_dos`
+- `test_la_tabla_de_la_poblacion_sale_ordenada_por_tipo_e_id_y_con_el_indice_seguido` — El orden de las filas es parte del resultado del boosting, que sortea por posición: se fija por (tipo, id), no por cómo llegaran los elementos. El mismo número en un nodo y en un way son dos locales y van cada uno en su sitio.
+- `test_barajar_los_elementos_no_cambia_la_tabla_de_etiquetas` ×3 — La garantía de fondo: la tabla no depende de en cuántos trozos venga la descarga ni del orden de los archivos. Se barajan las tres entradas, y se exige la tabla idéntica: mismas filas, mismo orden, mismos tipos.
 - `test_una_poblacion_vacia_da_una_tabla_vacia_con_columnas`
 - `test_fuerte_marca_de_ciclo_sin_categoria_activa`
 - `test_fuerte_tambien_con_la_marca_dentro_de_los_archivos_de_hoy_y_otro_prefijo`
@@ -2383,6 +2385,7 @@
 - `test_el_estudio_aplica_primero_la_puerta_y_despues_entrena`
 - `test_los_descriptivos_se_ejecutan_con_al_menos_30_positivos_y_la_c_nunca`
 - `test_los_descriptivos_no_influyen_en_la_conclusion`
+- `test_el_estudio_entero_no_depende_del_orden_en_que_lleguen_los_elementos` — Regresión: con la descarga partida por otra línea, los mismos locales llegaban en otro orden y el boosting (`subsample=0,8`, que sortea por posición) daba otro AUC en los cuatro análisis. Se barajan las cuatro fotos y se exige el resultado idéntico, no parecido: AUC, intervalos, decisión y descriptivos.
 - `test_la_sensibilidad_a_usa_solo_fuertes_contra_supervivientes`
 - `test_cada_analisis_calcula_las_variables_con_la_foto_de_su_instante_de_partida`
 - `test_el_control_de_2024_mide_los_cierres_entre_2024_y_hoy`

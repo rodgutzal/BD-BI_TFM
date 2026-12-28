@@ -252,6 +252,40 @@ def test_los_elementos_repetidos_entre_franjas_cuentan_una_vez_y_nodo_y_way_con_
     assert sorted(zip(tabla["tipo"], tabla["id"])) == [("node", 1), ("way", 1)]
 
 
+def _locales_desordenados():
+    """Nodos y ways con números repetidos entre tipos y en un orden que no es el de (tipo, id)."""
+    antes = []
+    for ident in (30, 4, 17, 2, 25, 9):
+        antes.append(via(ident, mas_lejos(ident * 10, 0), amenity="cafe", name=f"Way {ident}"))
+        antes.append(nodo(ident, mas_lejos(0, ident * 10), amenity="cafe", name=f"Nodo {ident}"))
+    return antes
+
+
+def test_la_tabla_de_la_poblacion_sale_ordenada_por_tipo_e_id_y_con_el_indice_seguido():
+    """El orden de las filas es parte del resultado del boosting, que sortea por posición: se fija por (tipo, id),
+    no por cómo llegaran los elementos. El mismo número en un nodo y en un way son dos locales y van cada uno en su
+    sitio."""
+    tabla, _ = cl.poblacion_2022(_locales_desordenados())
+    assert list(zip(tabla["tipo"], tabla["id"])) == [(t, i) for t in ("node", "way") for i in (2, 4, 9, 17, 25, 30)]
+    assert list(tabla.index) == list(range(12))
+
+
+@pytest.mark.parametrize("semilla", [0, 1, 2])
+def test_barajar_los_elementos_no_cambia_la_tabla_de_etiquetas(semilla):
+    """La garantía de fondo: la tabla no depende de en cuántos trozos venga la descarga ni del orden de los archivos.
+    Se barajan las tres entradas, y se exige la tabla idéntica: mismas filas, mismo orden, mismos tipos."""
+    antes = _locales_desordenados()
+    hoy, ciclo = antes[:5], [nodo(17, mas_lejos(0, 170), **{"disused:amenity": "cafe"})]
+    esperada, descartados = cl.etiquetar(antes, hoy, ciclo)
+    assert set(esperada["nivel"].astype(str)) >= {"fuerte", "superviviente", "probable"}
+    rng = np.random.default_rng(semilla)
+    barajadas = [[lista[i] for i in rng.permutation(len(lista))] for lista in (antes, hoy, ciclo)]
+    assert barajadas[0] != antes
+    tabla, otros = cl.etiquetar(*barajadas)
+    pd.testing.assert_frame_equal(tabla, esperada, check_exact=True)
+    assert otros == descartados
+
+
 def test_una_poblacion_vacia_da_una_tabla_vacia_con_columnas():
     tabla, descartados = cl.poblacion_2022([])
     assert len(tabla) == 0 and list(tabla.columns) == ["tipo", "id", "lat", "lon", "categoria", "nombre_norm"]

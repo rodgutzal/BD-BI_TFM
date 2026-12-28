@@ -583,6 +583,12 @@ también la línea que parte las dos franjas de latitud, así que elementos que 
 siempre en los mismos elementos. Por eso los siete sha256 de la huella cambian aunque el contenido deduplicado sea
 idéntico.
 
+Ese cambio de reparto también cambiaba el orden en que se leían los elementos, y con él la posición de las filas de la
+población. El boosting del estudio sortea por posición (`subsample=0,8`), así que daba otro AUC con los mismos datos.
+`closure_labels.poblacion_2022` ordena ahora por `(tipo, id)`: medido sobre los datos de 2022 y 2024, las tablas, las
+variables y las etiquetas de los cuatro análisis salen idénticas con los elementos barajados y con las dos descargas.
+La repetición del estudio que esto motiva está declarada en la §3.M de `docs/DISENO_ML_RECOMENDACION.md`.
+
 **La fecha de «hoy» queda fijada.** De los siete archivos del histórico, `hoy_0`, `hoy_1` y `ciclo_de_vida_0` se
 pidieron sin `[date:]` y son el estado del 13 de noviembre de 2026, así que volver a bajarlos habría devuelto el
 del día en que se hiciera, con el riesgo de cambiar las etiquetas de cierre. Ahora se piden con
