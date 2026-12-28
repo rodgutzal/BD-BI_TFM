@@ -555,10 +555,18 @@ aviso sale aunque el volcado fuera bueno. Para quitarlo hay que consultar de nue
 **Los resultados publicados son los de la caja anterior.** `docs/PUERTA_RIESGO_CIERRE.json` y
 `docs/RESULTADO_RIESGO_CIERRE.json` salieron de los datos del 13 de noviembre de 2026, y sus sha256 identifican
 aquellos archivos, no los de una descarga posterior. Mover el borde no cambia la población de estudio sobre los
-datos de 2022 ya descargados (1.772 locales, 99 excluidos por el borde, igual que antes). Lo que **no se ha medido**
-es el efecto de los elementos de la franja nueva: quedan a más de 250 m de cualquier local de la población, pero
-pueden entrar en sus recuentos a 500 m, en la distancia al más cercano de su categoría o en la marca de cadena.
-El estudio no se repite.
+datos de 2022 ya descargados (1.772 locales, 99 excluidos por el borde, igual que antes; de esos 99, 61 lo son por
+el oeste, 36 por el sur, 2 por el norte y ninguno por el este). Tampoco puede cambiarlas un elemento nuevo de la
+franja: la población excluye lo que está a 500 m o menos del borde, así que la franja entera —118 m de ancho por el
+norte y 124 m por el este— cae dentro de esa exclusión, y el re-mapeo solo mira a 60 m.
+
+Medido sobre los datos de 2022: el local de la población más al norte está a **916,0 m** de donde empieza la franja
+y el más al este a **679,5 m**. Como `closure_features.RADIOS_M` llega a 500 m, los elementos de la franja **no
+pueden** entrar en ningún recuento de densidad. Lo que sí pueden mover son dos variables, y eso **no se ha medido**:
+`dist_misma_m`, que se corta a `DISTANCIA_MAXIMA_M = 1000 m` y por tanto alcanza a la franja desde los dos lados, y
+la marca de cadena, que cuenta nombres repetidos en `closure_features.universo()` **sin mirar distancia** y por eso
+es alcanzable desde cualquier punto de la franja: `universo()` no aplica el filtro de borde, a diferencia de
+`closure_labels.poblacion_2022`. El estudio no se repite.
 
 **La fecha de «hoy» queda fijada.** De los siete archivos del histórico, `hoy_0`, `hoy_1` y `ciclo_de_vida_0` se
 pidieron sin `[date:]` y son el estado del 13 de noviembre de 2026, así que volver a bajarlos habría devuelto el
