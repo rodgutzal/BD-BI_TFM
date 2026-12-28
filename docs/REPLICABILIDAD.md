@@ -526,9 +526,20 @@ piden hasta el borde real:
 **Corregir el código no rehace lo ya descargado.** El manifiesto de calles y localidades guarda las consultas que
 se enviaron, y `places.verify_places` compara su caja con la que hoy cubre la rejilla. Si no coinciden, la
 aplicación sigue mostrando los rótulos y avisa en pantalla: con la rejilla ya comprobada, cada `cell_id` señala su
-sitio y lo que puede fallar está en el borde. `data/ml/cell_places.csv` sigue siendo el de la caja anterior, así
-que ese aviso sale hasta que se regenere. El contexto de OSM no tiene un control así: un directorio descargado
-antes de este cambio se lee sin ningún aviso.
+sitio y lo que puede fallar está en el borde. `data/ml/cell_places.csv` ya se rehízo consultando de nuevo, y salió
+**idéntico byte a byte** al anterior: las mismas 1257 filas sin una sola etiqueta distinta, y los mismos recuentos
+de lo que devolvió Overpass (46 localidades y 3925 calles con nombre, de las que en la tabla aparecen 42 y 760).
+Por el norte eso no era de cajón: los centros de la fila 44, la última con celdas, quedan a 7,0 m del borde que se
+pedía antes, así que la franja de 118 m cae entera dentro de los 150 m de `CALLE_MAX_M`. Podía haber movido a tres
+de esas cuatro celdas: `r44c07` no tiene calle, así que cualquiera con nombre a 150 m o menos se la habría puesto;
+`r44c04` tiene la suya a 18,8 m y `r44c06` a 21,4 m, así que una de la franja más cercana las habría sustituido.
+Solo `r44c05`, con la suya a 4,7 m, quedaba fuera de alcance. Por el este sí lo era: la última columna con celdas,
+la 48, está a 500,9 m del borde anterior, más que `CALLE_MAX_M`. Lo medido es que la franja no cambia la calle de
+ninguna celda: no aporta
+ninguna más cercana que la que ya tenían, ni ninguna a tiro de `r44c07`. Lo único que cambió fue el manifiesto, que
+ahora acredita la caja. **No vale como garantía general**: en otra ciudad la última fila puede tener calles en su
+franja. El contexto de OSM no tiene un control así: un directorio descargado antes de este cambio se lee sin ningún
+aviso.
 
 Tampoco se puede confirmar la caja de unas calles rehechas desde respuestas ya descargadas (`--crudo` y
 `--crudo-calles` de `tools/build_cell_places.py`): no se envía ninguna consulta, el manifiesto lo dice así y el
@@ -540,6 +551,31 @@ otro:
 - `tools/download_osm_history.py` (`bbox_franjas` y `area_configurada`): el histórico del estudio de riesgo de
   cierre.
 - `src/ml/closure_labels.py` (`distancia_al_borde_m`): mide la distancia al borde contra la caja configurada.
+
+**Y hay un margen en que ningún test se pone rojo.** La huella de rejilla deja fuera `NORTH` y `EAST` a propósito
+(ver su docstring): los mira solo a través de lo que producen, para que mover un borde sin cambiar ninguna celda no
+dé nada por rancio. `area_configurada`, en cambio, graba los cuatro lados y `problema_de_area` exige igualdad
+exacta. Entre las dos cosas queda una franja ciega para la suite:
+
+| Cambio | Huella | Tests en rojo | `problema_de_area` |
+|---|---|---|---|
+| `EAST` a 14.5810 (siguen 51 columnas) | igual | 0 | rechaza |
+| `EAST` a 14.590 (55 columnas) | cambia | sí | rechaza |
+| `NORTH` a 35.94001 (+1,11 m) | igual | 0 | rechaza |
+| `NORTH` a 35.93999 (−1,11 m) | cambia | sí | rechaza |
+| `NORTH` a 35.94005 (+5,57 m) | cambia | sí | rechaza |
+
+La franja **no es simétrica**: la huella redondea `dlon` a nueve decimales y el valor base cae cerca del borde bajo
+de su intervalo, así que subiendo `NORTH` aguanta hasta 5,43 m y bajándolo solo 0,93 m (cruces por bisección, en
+`35.9400487435` y `35.9399916165`). Fuera de ella, mover `NORTH` reescala todas las columnas —`DLON` sale del coseno
+de `(SOUTH + NORTH) / 2`— y la huella salta aunque el número de filas no cambie. Dentro, el histórico queda
+igualmente rechazado: eso está probado para el este (caso `("EAST", 0.0001)` del test citado), mientras que para el
+norte el test usa un paso de 0.01, fuera de la franja, y el rechazo se sigue de la igualdad exacta del código.
+Medido sobre el manifiesto real, hoy `problema_de_area` devuelve `None` y con `EAST = 14.5810` lo rechaza entero sin
+que caiga un solo test. **Lo que falta es un test que se ponga rojo al tocar `city_config` dentro de la franja**:
+bastaría exigir `problema_de_area(huella["area"], ...) is None` sobre `docs/HUELLA_OSM_HISTORY.json`, que está
+versionado y corre en CI; entra en el PR que corrija los dos caminos de arriba. Que la huella omita esos bordes es
+una decisión documentada; que ningún test se ponga rojo dentro de la franja, no.
 
 **Antes de rebajar el histórico para corregirlos:** solo cuatro de sus siete archivos se pidieron con `[date:]`
 (`2022-01-01_0`, `2022-01-01_1`, `2024-01-01_0` y `2024-01-01_1`). `hoy_0`, `hoy_1` y `ciclo_de_vida_0` son el

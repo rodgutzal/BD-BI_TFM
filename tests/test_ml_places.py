@@ -306,19 +306,21 @@ def test_lo_consultado_de_verdad_nace_sin_aviso(tmp_path, monkeypatch, capsys):
 @pytest.mark.parametrize("en_el_repositorio", [False, True], ids=["otra-carpeta", "data-ml"])
 def test_el_comando_del_aviso_regenera_la_carpeta_leida_y_no_otra(tmp_path, en_el_repositorio):
     """Regresión de QA: el aviso proponía la herramienta sin `--data-dir`, que por defecto escribe en `data/ml`, así que
-    copiarlo al replicar otra ciudad pisaba los datos de Malta."""
+    copiarlo al replicar otra ciudad pisaba los datos de Malta.
+
+    La carpeta publicada ya está regenerada y no da aviso, así que el caso de dentro del repositorio —el único que
+    comprueba que la ruta sale RELATIVA a la raíz— se arma su manifiesto rancio aparte, sin escribir en `data/ml`.
+    Depender de que lo publicado estuviera rancio dejaba esa comprobación sin ejercitar en cuanto se regenerara."""
+    rancio = {clave: f'way["highway"]["name"]{CAJA_ANTERIOR};' for clave in places.CLAVES_CONSULTA}
     if en_el_repositorio:
-        directorio, esperado = DATA_ML, "data/ml"
+        problema, esperado = places._problema_de_caja(rancio, DATA_ML), "data/ml"
     else:
-        places.write_places(tmp_path, tabla_ejemplo(), {})
-        directorio, esperado = tmp_path, tmp_path.resolve().as_posix()
+        places.write_places(tmp_path, tabla_ejemplo(), rancio)
+        (problema,) = places.verify_places(tmp_path)
+        esperado = tmp_path.resolve().as_posix()
 
-    problemas = places.verify_places(directorio)
-
-    if not problemas:  # la publicada, ya regenerada: no hay aviso que copiar
-        assert en_el_repositorio
-        return
-    assert f'`python tools/build_cell_places.py --data-dir "{esperado}"`' in problemas[0]
+    assert problema is not None
+    assert f'`python tools/build_cell_places.py --data-dir "{esperado}"`' in problema
 
 
 class _Respuesta:
@@ -446,12 +448,10 @@ def test_las_dos_consultas_llegan_al_borde_real_de_la_rejilla_y_no_mas_alla():
         assert tuple(float(v) for v in caja.split(",")) == pytest.approx(esperada, abs=1e-6)
 
 
-@pytest.mark.xfail(
-    strict=True, reason="data/ml/cell_places.csv se consultó con la caja anterior; quitar la marca al regenerarlo"
-)
 def test_la_tabla_publicada_se_consulto_con_la_caja_de_hoy():
-    """Estricto a propósito: en cuanto se regenere el CSV este test pasa, falla como XPASS y obliga a quitar
-    la marca."""
+    """La tabla publicada se pidió con la caja que hoy cubre la rejilla, así que `verify_places` no tiene nada que
+    avisar. Nació como xfail estricto mientras el CSV era el de la caja anterior; al regenerarlo pasó a exigirlo. Si
+    alguien ensancha la rejilla sin rehacer la descarga, esto vuelve a fallar."""
     assert places.verify_places(DATA_ML) == []
 
 
