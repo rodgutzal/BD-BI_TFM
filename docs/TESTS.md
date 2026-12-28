@@ -1607,7 +1607,7 @@
 - `test_cada_volcado_a_medias_se_rechaza_por_su_cuenta` ×2 — Regresión de QA: con el mismo archivo a medias en las dos opciones, saltaba la comprobación de los límites y la de las calles no se ejercía nunca. Aquí solo uno está a medias y el otro serviría para escribir. El error dice cuál.
 - `test_el_aviso_de_caja_no_tapa_un_archivo_que_si_hay_que_descartar` — Que la caja solo se avise no puede abrir la puerta a un CSV alterado que además la tenga vieja.
 - `test_las_dos_consultas_llegan_al_borde_real_de_la_rejilla_y_no_mas_alla` — Regresión: límites y calles se pedían hasta la caja configurada, que la rejilla sobrepasa. Los cuatro lados se acotan por arriba y por abajo, y el borde se recalcula desde la configuración, no con lo que usa el código.
-- `test_la_tabla_publicada_se_consulto_con_la_caja_de_hoy` — Estricto a propósito: en cuanto se regenere el CSV este test pasa, falla como XPASS y obliga a quitar la marca.
+- `test_la_tabla_publicada_se_consulto_con_la_caja_de_hoy` — La tabla publicada se pidió con la caja que hoy cubre la rejilla, así que `verify_places` no tiene nada que avisar. Nació como xfail estricto mientras el CSV era el de la caja anterior; al regenerarlo pasó a exigirlo. Si alguien ensancha la rejilla sin rehacer la descarga, esto vuelve a fallar.
 - `test_la_tabla_publicada_esta_integra_y_cubre_todas_las_celdas_del_panorama`
 - `test_la_consulta_es_una_sola_y_cubre_la_rejilla`
 - `test_el_dry_run_no_llama_a_la_red`
