@@ -28,7 +28,7 @@ from typing import Dict, Iterable, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
-from src.ml import grid, validation
+from src.ml import extension, grid, validation
 from src.poi_client import CATEGORY_TAGS, OverpassClient
 
 # Las SIETE categorías del protocolo 3.M y la FOTO del diccionario del recolector con la que se clasificó el día de
@@ -129,11 +129,18 @@ def llave(elemento: dict) -> Optional[LLAVE]:
 
 
 def distancia_al_borde_m(lat: float, lon: float) -> float:
-    """Metros hasta el borde más cercano de la rejilla (negativo si está fuera)."""
+    """Metros hasta el borde más cercano de la rejilla (negativo si está fuera).
+
+    El borde es el REAL (`extension.BORDE_NORTE` y `BORDE_ESTE`), no `NORTH` ni `EAST`: filas y columnas se redondean
+    hacia arriba. Es el mismo hasta el que pide la herramienta de descarga del histórico: las dos cosas cambian juntas.
+    """
     m_lat = grid._M_PER_DEG_LAT
     m_lon = grid._M_PER_DEG_LAT * math.cos(math.radians(lat))
     return min(
-        (lat - grid.SOUTH) * m_lat, (grid.NORTH - lat) * m_lat, (lon - grid.WEST) * m_lon, (grid.EAST - lon) * m_lon
+        (lat - extension.SOUTH) * m_lat,
+        (extension.BORDE_NORTE - lat) * m_lat,
+        (lon - extension.WEST) * m_lon,
+        (extension.BORDE_ESTE - lon) * m_lon,
     )
 
 

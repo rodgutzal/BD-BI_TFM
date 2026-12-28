@@ -515,13 +515,16 @@ se regeneró con ellos: 54 de aquellas 235 celdas tienen ya algún POI del recol
 una observación. Lo que aporta el código es que las recolecciones siguientes no dependan de que alguien pase ese
 margen.
 
-**Deuda del mismo tipo, corregida a medias.** Cuatro caminos tomaban como límite la caja configurada (`NORTH`
-y `EAST`) y no el borde real de la rejilla, que en Malta la sobrepasa unos 118 m al norte y 124 m al este. Dos ya
-piden hasta el borde real:
+**Deuda del mismo tipo, corregida.** Cuatro caminos tomaban como límite la caja configurada (`NORTH` y `EAST`) y
+no el borde real de la rejilla, que en Malta la sobrepasa unos 118 m al norte y 124 m al este. Los cuatro usan ya el
+borde real:
 
 - `tools/download_osm_context.py` (`bbox_franjas`): el contexto de OSM.
 - `tools/build_cell_places.py` (`construir_consulta` y `construir_consulta_calles`, con la caja de
   `places.bbox_consulta`): los límites de localidades y las calles con nombre.
+- `tools/download_osm_history.py` (`bbox_franjas` y `area_configurada`): el histórico del estudio de riesgo de
+  cierre.
+- `src/ml/closure_labels.py` (`distancia_al_borde_m`): la distancia al borde, contra lo mismo que se descarga.
 
 **Corregir el código no rehace lo ya descargado.** El manifiesto de calles y localidades guarda las consultas que
 se enviaron, y `places.verify_places` compara su caja con la que hoy cubre la rejilla. Si no coinciden, la
@@ -545,17 +548,30 @@ Tampoco se puede confirmar la caja de unas calles rehechas desde respuestas ya d
 `--crudo-calles` de `tools/build_cell_places.py`): no se envía ninguna consulta, el manifiesto lo dice así y el
 aviso sale aunque el volcado fuera bueno. Para quitarlo hay que consultar de nuevo.
 
-Los otros dos **siguen sin corregir**, y habría que cambiarlos a la vez porque uno mide contra lo que descarga el
-otro:
+**El histórico descargado antes de este cambio ya no se acepta.** Su manifiesto declara la caja configurada y
+`download_osm_history.problema_de_area` exige la del borde real, así que hay que descargarlo en otra carpeta
+(`--out`), verificarlo y volver a anclar `docs/HUELLA_OSM_HISTORY.json`.
 
-- `tools/download_osm_history.py` (`bbox_franjas` y `area_configurada`): el histórico del estudio de riesgo de
-  cierre.
-- `src/ml/closure_labels.py` (`distancia_al_borde_m`): mide la distancia al borde contra la caja configurada.
+**Los resultados publicados son los de la caja anterior.** `docs/PUERTA_RIESGO_CIERRE.json` y
+`docs/RESULTADO_RIESGO_CIERRE.json` salieron de los datos del 13 de noviembre de 2026, y sus sha256 identifican
+aquellos archivos, no los de una descarga posterior. Mover el borde no cambia la población de estudio sobre los
+datos de 2022 ya descargados (1.772 locales, 99 excluidos por el borde, igual que antes). Lo que **no se ha medido**
+es el efecto de los elementos de la franja nueva: quedan a más de 250 m de cualquier local de la población, pero
+pueden entrar en sus recuentos a 500 m, en la distancia al más cercano de su categoría o en la marca de cadena.
+El estudio no se repite.
 
-**Y hay un margen en que ningún test se pone rojo.** La huella de rejilla deja fuera `NORTH` y `EAST` a propósito
-(ver su docstring): los mira solo a través de lo que producen, para que mover un borde sin cambiar ninguna celda no
-dé nada por rancio. `area_configurada`, en cambio, graba los cuatro lados y `problema_de_area` exige igualdad
-exacta. Entre las dos cosas queda una franja ciega para la suite:
+**La fecha de «hoy» queda fijada.** De los siete archivos del histórico, `hoy_0`, `hoy_1` y `ciclo_de_vida_0` se
+pidieron sin `[date:]` y son el estado del 13 de noviembre de 2026, así que volver a bajarlos habría devuelto el
+del día en que se hiciera, con el riesgo de cambiar las etiquetas de cierre. Ahora se piden con
+`INSTANTE_DEL_ESTUDIO` (`2026-11-13T21:53:44Z`). Medido antes de cambiar la caja: pedidos con esa fecha, los tres
+salen idénticos a lo publicado (1314, 2693 y 107 elementos; ninguno de más, de menos ni con datos distintos, y el
+mismo sha256 de los elementos normalizados). Al ser un instante pasado, `--verificar` los exige exactos, ya sin la
+tolerancia del 1 % que tenía el mapa vivo, y cada espejo tiene que pasar el canario de esa fecha.
+
+**El margen en que ningún test se ponía rojo.** La huella de rejilla deja fuera `NORTH` y `EAST` a propósito (ver
+su docstring): los mira solo a través de lo que producen, para que mover un borde sin cambiar ninguna celda no dé
+nada por rancio. Cuando `area_configurada` grababa la caja configurada quedaba una franja ciega para la suite:
+`problema_de_area` rechazaba los datos y ningún test caía. Medido entonces:
 
 | Cambio | Huella | Tests en rojo | `problema_de_area` |
 |---|---|---|---|
@@ -565,23 +581,21 @@ exacta. Entre las dos cosas queda una franja ciega para la suite:
 | `NORTH` a 35.93999 (−1,11 m) | cambia | sí | rechaza |
 | `NORTH` a 35.94005 (+5,57 m) | cambia | sí | rechaza |
 
-La franja **no es simétrica**: la huella redondea `dlon` a nueve decimales y el valor base cae cerca del borde bajo
-de su intervalo, así que subiendo `NORTH` aguanta hasta 5,43 m y bajándolo solo 0,93 m (cruces por bisección, en
-`35.9400487435` y `35.9399916165`). Fuera de ella, mover `NORTH` reescala todas las columnas —`DLON` sale del coseno
-de `(SOUTH + NORTH) / 2`— y la huella salta aunque el número de filas no cambie. Dentro, el histórico queda
-igualmente rechazado: eso está probado para el este (caso `("EAST", 0.0001)` del test citado), mientras que para el
-norte el test usa un paso de 0.01, fuera de la franja, y el rechazo se sigue de la igualdad exacta del código.
-Medido sobre el manifiesto real, hoy `problema_de_area` devuelve `None` y con `EAST = 14.5810` lo rechaza entero sin
-que caiga un solo test. **Lo que falta es un test que se ponga rojo al tocar `city_config` dentro de la franja**:
-bastaría exigir `problema_de_area(huella["area"], ...) is None` sobre `docs/HUELLA_OSM_HISTORY.json`, que está
-versionado y corre en CI; entra en el PR que corrija los dos caminos de arriba. Que la huella omita esos bordes es
-una decisión documentada; que ningún test se ponga rojo dentro de la franja, no.
+La franja de la huella de rejilla **no es simétrica**: redondea `dlon` a nueve decimales y el valor base cae cerca
+del borde bajo de su intervalo, así que subiendo `NORTH` aguanta hasta 5,43 m y bajándolo solo 0,93 m (cruces por
+bisección, en `35.9400487435` y `35.9399916165`). Fuera de ella, mover `NORTH` reescala todas las columnas
+(`DLON` sale del coseno de `(SOUTH + NORTH) / 2`) y la huella salta aunque el número de filas no cambie.
 
-**Antes de rebajar el histórico para corregirlos:** solo cuatro de sus siete archivos se pidieron con `[date:]`
-(`2022-01-01_0`, `2022-01-01_1`, `2024-01-01_0` y `2024-01-01_1`). `hoy_0`, `hoy_1` y `ciclo_de_vida_0` son el
-estado del día de la descarga, el 13 de noviembre de 2026 (`docs/HUELLA_OSM_HISTORY.json`), así que volver a
-bajarlos devuelve el del día en que se haga. Con ellos pueden cambiar las etiquetas de cierre y el resultado
-publicado.
+Ahora `test_la_huella_versionada_es_de_la_caja_que_hoy_se_pediria` exige
+`problema_de_area(huella["area"], ...) is None` sobre `docs/HUELLA_OSM_HISTORY.json`, que está versionado y corre en
+CI. Con la caja del borde real las dos filas que daban 0 quedan así:
+
+- `NORTH` a 35.94001, o cualquier otro movimiento de `NORTH` dentro de la franja: el borde norte no cambia, pero el
+  este se desplaza en la novena cifra decimal (vía `DLON`), la igualdad es exacta y el test se pone rojo.
+- `EAST` a 14.5810: con las mismas 51 columnas la caja que se pide es **idéntica**, así que `problema_de_area` ya
+  no lo rechaza y el test de la huella sigue en verde: no queda nada rancio en la descarga ni en la distancia al
+  borde. Sí cae `test_la_caja_configurada_queda_dentro_del_borde_real`, que fija los 124,1 m que hay en Malta entre
+  `EAST` y el borde real.
 
 **Una respuesta a medias de Overpass.** Sin tiempo o sin memoria responde 200 con un `remark` y los elementos
 incompletos, y la caja de la consulta no lo delata. `download_osm_history` ya lo rechazaba

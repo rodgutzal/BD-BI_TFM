@@ -6,7 +6,7 @@
 > añade su archivo a la tabla de la sección *Tests* del README (si es un archivo nuevo) y
 > regenera este catálogo.
 
-**75 archivos · 1766 funciones de test · 2168 casos** (un caso es una ejecución: un test parametrizado genera varios).
+**75 archivos · 1771 funciones de test · 2174 casos** (un caso es una ejecución: un test parametrizado genera varios).
 
 | Archivo | Funciones | Casos |
 |---|---:|---:|
@@ -22,7 +22,7 @@
 | [`tests/test_check_collection_gaps.py`](#teststest_check_collection_gapspy) | 10 | 10 |
 | [`tests/test_city_config.py`](#teststest_city_configpy) | 17 | 27+ |
 | [`tests/test_closure_features.py`](#teststest_closure_featurespy) | 22 | 23+ |
-| [`tests/test_closure_labels.py`](#teststest_closure_labelspy) | 93 | 175+ |
+| [`tests/test_closure_labels.py`](#teststest_closure_labelspy) | 94 | 177+ |
 | [`tests/test_closure_validation.py`](#teststest_closure_validationpy) | 32 | 37+ |
 | [`tests/test_clustering_pca.py`](#teststest_clustering_pcapy) | 17 | 19 |
 | [`tests/test_coast_filter.py`](#teststest_coast_filterpy) | 15 | 16+ |
@@ -34,7 +34,7 @@
 | [`tests/test_database.py`](#teststest_databasepy) | 11 | 13+ |
 | [`tests/test_database_windows.py`](#teststest_database_windowspy) | 12 | 12 |
 | [`tests/test_demographics.py`](#teststest_demographicspy) | 15 | 15 |
-| [`tests/test_download_osm_history.py`](#teststest_download_osm_historypy) | 142 | 196+ |
+| [`tests/test_download_osm_history.py`](#teststest_download_osm_historypy) | 146 | 200+ |
 | [`tests/test_ensemble_predictor.py`](#teststest_ensemble_predictorpy) | 17 | 17 |
 | [`tests/test_forecasting.py`](#teststest_forecastingpy) | 9 | 9 |
 | [`tests/test_formatter_pins.py`](#teststest_formatter_pinspy) | 4 | 4 |
@@ -401,6 +401,7 @@
 - `test_un_elemento_sin_coordenadas_validas_no_tiene_punto`
 - `test_un_nodo_y_un_way_con_el_mismo_numero_son_elementos_distintos`
 - `test_la_distancia_al_borde_se_mide_contra_los_cuatro_lados` ×4
+- `test_la_caja_configurada_queda_dentro_del_borde_real` ×2 — La rejilla sobrepasa `NORTH` y `EAST`: un punto sobre la caja configurada no está en el borde sino a más de 100 m por dentro. Medir contra la caja excluiría de la población locales que están a más de 500 m del borde de la rejilla.
 - `test_fuera_de_la_rejilla_la_distancia_es_negativa`
 - `test_la_poblacion_son_los_locales_de_las_siete_categorias_con_nombre_lejos_del_borde_y_abiertos`
 - `test_el_margen_del_borde_es_estricto_a_500_m`
@@ -819,11 +820,15 @@
 > elemento) y NO con esa hora base; una prueba de regresión fija que una respuesta histórica con hora base actual se acepta.
 
 - `test_el_plan_pide_tres_instantes_en_dos_franjas_y_el_ciclo_de_vida_solo_para_hoy` — 2022, 2024 y hoy, cada uno en 2 franjas (6 consultas), más una de ciclo de vida del estado actual: 7.
-- `test_las_consultas_pasadas_llevan_la_fecha_y_las_actuales_no` — Solo 2022 y 2024 llevan `[date:...]`; «hoy» y el ciclo de vida piden el estado actual.
+- `test_cada_consulta_lleva_su_fecha` — 2022 y 2024 llevan la suya en `[date:...]`, y ninguna consulta sale sin fecha.
+- `test_hoy_y_el_ciclo_de_vida_quedan_anclados_al_instante_del_estudio` — Sin fecha, una descarga nueva traería el estado de ESE día y movería las etiquetas de cierre del estudio publicado. Los dos trozos de «hoy» y el de ciclo de vida piden el 13-nov-2026, tanto en la fecha del plan (la que decide el canario y la que se graba) como en la consulta que se envía.
 - `test_las_clausulas_de_categorias_son_las_mismas_que_las_del_cliente_de_overpass` — Si CATEGORY_TAGS o el cliente cambian, este archivo no se queda pidiendo otra cosa que el resto del proyecto.
 - `test_las_siete_categorias_estan_en_la_consulta` — Cada etiqueta de cada categoría aparece en la consulta (nada se queda sin pedir).
 - `test_las_clausulas_de_ciclo_de_vida_cubren_cinco_prefijos_por_cinco_claves` — `disused:`, `was:`, `abandoned:`, `demolished:` y `razed:` sobre amenity, shop, office, leisure y tourism.
-- `test_las_franjas_cubren_toda_el_area_sin_huecos_ni_solapes` — Las franjas de latitud son contiguas y suman toda la rejilla.
+- `test_las_franjas_cubren_toda_el_area_sin_huecos_ni_solapes` — Las franjas de latitud son contiguas: el norte de una es el sur de la siguiente; 0 franjas no vale.
+- `test_el_historico_se_pide_hasta_el_borde_real_de_la_rejilla_y_no_mas_alla` — La rejilla redondea filas y columnas hacia arriba y sobrepasa la caja configurada. Se mira la consulta que de verdad se enviaría, por los cuatro lados y por los dos lados de la desigualdad: pedir de menos deja la última fila y columna a medias, y pedir de más carga un servicio público.
+- `test_el_area_que_se_graba_llega_al_borde_real` — `area` es lo que queda en el manifiesto y en la huella, y con lo que se decide si unos datos son utilizables: si declarase la caja configurada, diría menos de lo que se pidió.
+- `test_la_huella_versionada_es_de_la_caja_que_hoy_se_pediria` — Cierra el margen en el que mover `city_config` no ponía nada en rojo: la huella de rejilla omite `NORTH` y `EAST`, y un cambio de un metro al norte no cambia ninguna celda pero sí la caja que se pide. Sin este test los datos versionados dejaban de ser utilizables (`problema_de_area`) y solo se veía al ejecutar el análisis.
 - `test_la_consulta_del_canario_lleva_la_fecha_que_se_va_a_pedir_y_pide_meta` — El canario es una consulta pequeña en LA FECHA PEDIDA con `out center meta` (para ver el `timestamp` de cada elemento); hay uno por fecha, no uno fijo.
 - `test_el_canario_acepta_un_espejo_que_respeta_la_fecha` — Todas las versiones son anteriores a la fecha y alguna es de los 2 años previos: es un estado de esa fecha.
 - `test_el_canario_acepta_una_version_justo_en_la_fecha` — El límite superior es inclusivo: una versión con la fecha exacta no es posterior.
@@ -848,7 +853,7 @@
 - `test_hay_un_canario_por_cada_fecha_que_se_pide_y_se_recuerda_por_separado` — Pedir 2022 y 2024 al mismo espejo gasta DOS canarios (uno por fecha), y cada uno se recuerda aparte; con la misma fecha varias veces solo se gasta uno.
 - `test_un_espejo_atrasado_se_rechaza_para_2024_aunque_hubiera_pasado_el_canario_de_2022` — Un espejo con una copia vieja pasa el canario de 2022 pero no el de 2024: no se le piden los datos de 2024.
 - `test_el_resumen_final_no_falla_con_un_manifiesto_de_la_version_anterior` — Un `manifest.json` heredado con la clave antigua `osm_base` (sin `osm_base_servidor`) no hace reventar el resumen.
-- `test_una_consulta_actual_no_pide_canario` — Para «hoy» (sin fecha) no hay nada que comprobar: no se gasta una consulta de canario.
+- `test_una_consulta_actual_no_pide_canario` — Sin fecha no hay nada que comprobar: no se gasta una consulta de canario.
 - `test_un_error_de_red_en_un_espejo_pasa_al_siguiente` — Un fallo HTTP no detiene la descarga mientras otro espejo responda.
 - `test_descargar_escribe_los_json_y_un_manifiesto_con_hora_del_servidor_y_hash` — Cada trozo queda en su archivo; el manifiesto guarda recuento, sha256 y la hora del servidor solo como informativa.
 - `test_descargar_pide_un_canario_por_espejo_y_por_fecha_en_toda_la_descarga` — Con 2022 y 2024 (4 consultas fechadas) hay 2 canarios (uno por fecha) y 4 consultas reales, no uno por consulta.
@@ -884,7 +889,7 @@
 - `test_una_descarga_completa_se_verifica_y_queda_anotado_en_el_manifiesto` — Si el recuento del servidor coincide con lo guardado, el archivo es `completo` y el manifiesto lo registra con el criterio, las dos cifras y el espejo. Los archivos de datos no se tocan.
 - `test_un_archivo_con_menos_elementos_que_el_servidor_es_incompleto_aunque_su_json_sea_valido` — El caso que no se podía detectar de otro modo: una respuesta parcial pero JSON válido y sin `remark`. El servidor dice 10 y el archivo tiene 4: INCOMPLETO, `ok` falso, y queda anotado.
 - `test_para_un_instante_pasado_la_coincidencia_es_exacta_sin_tolerancia` — El pasado no cambia: una diferencia de UN solo elemento ya es un fallo (también por arriba).
-- `test_para_el_estado_actual_se_admite_una_diferencia_del_uno_por_ciento` — «Hoy» cambia cada minuto: 1000 guardados frente a 1005 en el servidor (0,5 %) vale; 1030 (3 %) no.
+- `test_hoy_tambien_se_verifica_exacto` — Anclado a su instante, «hoy» es pasado como 2022: la tolerancia del 1 % que admitía el mapa vivo daría por completo un archivo al que le faltan elementos.
 - `test_un_recuento_ilegible_deja_el_archivo_sin_verificar_y_no_lo_da_por_bueno` — Si el servidor no contesta un recuento válido, el archivo queda `sin_verificar` (no `completo`) y `ok` es falso.
 - `test_un_archivo_que_falta_se_informa_y_no_se_da_por_verificado` — Si algún trozo no está descargado, `ok` es falso aunque los demás estén completos.
 - `test_sin_manifiesto_no_hay_nada_que_verificar` — Verificar una carpeta sin descargar da un error claro, no un informe vacío «correcto».
@@ -928,7 +933,7 @@
 - `test_exigir_datos_verificados_se_niega_si_algo_no_esta_verificado` — Descargado pero sin `--verificar`: el análisis no puede usarlo.
 - `test_exigir_datos_verificados_se_niega_si_el_archivo_en_disco_ya_no_es_el_verificado` — Una descarga interrumpida (archivo nuevo junto a un manifiesto antiguo «completo») no pasa: se compara el sha256 del archivo EN DISCO con el verificado.
 - `test_exigir_datos_verificados_lista_todos_los_problemas_y_sin_manifiesto_falla` — Sin descargar nada: error claro. Con varios problemas: se listan todos, no solo el primero.
-- `test_datos_descargados_para_otra_caja_no_se_analizan` ×4 — Regresión de la revisión: mover la extensión en city_config dejaba analizar con la rejilla nueva lo descargado para la caja vieja. El caso del borde este no cambia ninguna celda pero sí la cobertura: por eso se compara la caja.
+- `test_datos_descargados_para_otra_caja_no_se_analizan` ×4 — Regresión de la revisión: mover la extensión en city_config dejaba analizar con la rejilla nueva lo descargado para la caja vieja. Basta con que se mueva un lado de la caja pedida, aunque sea unos metros.
 - `test_las_herramientas_de_cierre_se_detienen_si_la_caja_cambio` ×2 — Las dos vías por las que el histórico llega a las celdas: salen con 1 y dicen qué pasa y qué hacer.
 - `test_la_huella_y_el_manifiesto_se_comparan_por_separado` ×2 — Cualquiera de los dos que declare otra caja basta: el manifiesto vive junto a los datos y se puede reescribir, y una huella sin `area` no dice para qué caja se ancló.
 - `test_no_se_descarga_otra_caja_sobre_la_misma_carpeta` ×3 — El agravante: al volver a descargar tras el cambio, los archivos conservados (anclados o de otros instantes) seguían en la carpeta mientras `area` pasaba a la caja nueva. Ahora no se pide ni se escribe nada.

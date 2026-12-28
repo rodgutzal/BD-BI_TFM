@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from src.ml import closure_labels as cl  # noqa: E402
-from src.ml import grid  # noqa: E402
+from src.ml import extension, grid  # noqa: E402
 from tools import build_closure_labels as herramienta  # noqa: E402
 from tools import download_osm_history as dh  # noqa: E402
 
@@ -188,12 +188,21 @@ def test_un_nodo_y_un_way_con_el_mismo_numero_son_elementos_distintos():
 def test_la_distancia_al_borde_se_mide_contra_los_cuatro_lados(lado):
     cerca = {
         "sur": (grid.SOUTH + 300 / M_LAT, LON0),
-        "norte": (grid.NORTH - 300 / M_LAT, LON0),
+        "norte": (extension.BORDE_NORTE - 300 / M_LAT, LON0),
         "oeste": (LAT0, grid.WEST + 300 / M_LON),
-        "este": (LAT0, grid.EAST - 300 / M_LON),
+        "este": (LAT0, extension.BORDE_ESTE - 300 / M_LON),
     }[lado]
     assert cl.distancia_al_borde_m(*cerca) == pytest.approx(300, abs=3)
     assert cl.distancia_al_borde_m(LAT0, LON0) > 4000
+
+
+@pytest.mark.parametrize("lado,metros", [("norte", 118.0), ("este", 124.1)])
+def test_la_caja_configurada_queda_dentro_del_borde_real(lado, metros):
+    """La rejilla sobrepasa `NORTH` y `EAST`: un punto sobre la caja configurada no está en el borde sino a más de 100 m
+    por dentro. Medir contra la caja excluiría de la población locales que están a más de 500 m del borde de la rejilla.
+    """
+    punto = (grid.NORTH, LON0) if lado == "norte" else (LAT0, grid.EAST)
+    assert cl.distancia_al_borde_m(*punto) == pytest.approx(metros, abs=0.2)
 
 
 def test_fuera_de_la_rejilla_la_distancia_es_negativa():
