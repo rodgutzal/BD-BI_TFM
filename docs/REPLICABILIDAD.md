@@ -585,8 +585,12 @@ Lo que sí cambia son los recuentos **por archivo**, y no porque haya datos dist
 también la línea que parte las dos franjas de latitud, así que elementos que caían en la franja 1 pasan a la 0. En
 2022 los archivos van de 743 + 1370 a 764 + 1350, en 2024 de 810 + 1504 a 832 + 1483 y en «hoy» de 1314 + 2693 a
 1345 + 2662; la suma cruda se mueve como mucho en 1 porque el solape del corte, que `_unicos` deduplica, no cae
-siempre en los mismos elementos. Por eso los siete sha256 de la huella cambian aunque el contenido deduplicado sea
-idéntico.
+siempre en los mismos elementos. Eso explica que cambie el sha256 de los seis archivos partidos en franjas, pero no
+es la causa principal: el séptimo, `ciclo_de_vida_0.json`, no se parte, sus 107 elementos salen idénticos y en el
+mismo orden (el sha256 de solo `elements` coincide), y aun así cambió. Lo que cambia en los siete es la **cabecera**:
+`fecha_pedida` pasa de `null` a la fecha anclada en los tres que no la llevaban, y `osm_base_servidor` guarda la hora
+del servidor en el momento de la descarga. Los siete sha256 habrían cambiado aunque ningún elemento se hubiera movido
+de archivo.
 
 Ese cambio de reparto también cambiaba el orden en que se leían los elementos, y con él la posición de las filas de la
 población. El boosting del estudio sortea por posición (`subsample=0,8`), así que daba otro AUC con los mismos datos.
@@ -643,8 +647,9 @@ un coseno cuya última cifra puede variar entre plataformas, y con la igualdad e
 histórico anclado, o ignorado su huella, sin que nada cambiara. No afloja nada de lo que se pide, porque un cambio
 visible en la consulta (sexto decimal, ~11 cm) es mil veces mayor. Sí deja de rechazar lo que quede por debajo de
 ~0,1 mm: como el este se mueve unos 8e-9 grados por cada metro de `NORTH`, solo está garantizado el rechazo de
-movimientos de `NORTH` de más de unos 12 cm. Los floats salen bit a bit iguales en Windows con CPython 3.13 y en Linux
-con 3.11 y 3.12; macOS/ARM y musl siguen sin comprobarse.
+movimientos de `NORTH` de más de unos 12 cm. La igualdad **bit a bit** de esos floats solo está medida en Windows con
+CPython 3.13: el CI corre en Linux con 3.11 y 3.12, pero sus comprobaciones pasan por este mismo redondeo, así que un
+CI en verde no demuestra que los bits coincidan. Linux, macOS/ARM y musl siguen sin comprobarse a ese nivel.
 
 **Los resultados publicados tienen que salir de los archivos anclados.**
 `test_los_resultados_publicados_salen_de_los_archivos_anclados_en_la_huella` compara los `entradas_sha256` de
