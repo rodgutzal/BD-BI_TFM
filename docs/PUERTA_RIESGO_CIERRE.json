@@ -9,13 +9,13 @@
     "sin_nombre": 240
   },
   "entradas_sha256": {
-    "2022-01-01_0.json": "8807fb5a32b3d8a5ce9d9e7002ae3e10a4bb84a1880501dea9aae318ceba2780",
-    "2022-01-01_1.json": "c734cdd0f0c91ca311bfb1d86dfff77d3aaade8ae5f18a9896a1fdfde7790a44",
-    "2024-01-01_0.json": "f64b8dfd815bf5cb0cc534ac9e8907dfa44f3a6be7da0ab677ac49b9640c0348",
-    "2024-01-01_1.json": "08db0ff1e9d460d2e4da46797f9481386088b86d29dc4931a114286eb147b0b7",
-    "ciclo_de_vida_0.json": "4d1cd13fc64cb870a193c3c9621ebf95c69cad9a23f72c65856ebb7b07a27e8f",
-    "hoy_0.json": "eb5bff85efbc04317d2d1f8e1290da1b21fb4e9ce8398c98025437de73d8de20",
-    "hoy_1.json": "da17dcf509fb44af24006c8b0bc493338b929f0f220e43fec05ebbd60feabc04"
+    "2022-01-01_0.json": "a93954e6e8dde9a30afb4fe3988b8eda5f53b9d5c956c1c0dc54e85d4aeb583a",
+    "2022-01-01_1.json": "0617cb43e09f36e041d084d09afdb1c557747d11126668a5d3180b7fe13af24a",
+    "2024-01-01_0.json": "72764f37aa7116e661316ce4c1107547a96627c57741e44a40fae2a1fdc8ac73",
+    "2024-01-01_1.json": "da43c3c3f916e7ea8dee8a1a598aafdd284f737dd6e222fa28bbb542aabd7e8b",
+    "ciclo_de_vida_0.json": "eb523ea7b7cd2fdd6d177eb98cfaca82197b2da9fd41e909932dc50ea7bf8d31",
+    "hoy_0.json": "2292cccd6df504f07a30291d5b7a26d3acca4e403577c45fbbc84d66de1158ef",
+    "hoy_1.json": "8316d31295531fdd20309bdb3ab417b6708bd882ea9ca9b7a1361183e8759389"
   },
   "minimos": {
     "bloques_con_cierre": 30,

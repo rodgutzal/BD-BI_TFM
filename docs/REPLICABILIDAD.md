@@ -552,13 +552,15 @@ aviso sale aunque el volcado fuera bueno. Para quitarlo hay que consultar de nue
 `download_osm_history.problema_de_area` exige la del borde real, así que hay que descargarlo en otra carpeta
 (`--out`), verificarlo y volver a anclar `docs/HUELLA_OSM_HISTORY.json`.
 
-**Los resultados publicados son los de la caja anterior.** `docs/PUERTA_RIESGO_CIERRE.json` y
-`docs/RESULTADO_RIESGO_CIERRE.json` salieron de los datos del 13 de noviembre de 2026, y sus sha256 identifican
-aquellos archivos, no los de una descarga posterior. Mover el borde no cambia la población de estudio sobre los
-datos de 2022 ya descargados (1.772 locales, 99 excluidos por el borde, igual que antes; de esos 99, 61 lo son por
-el oeste, 36 por el sur, 2 por el norte y ninguno por el este). Tampoco puede cambiarlas un elemento nuevo de la
-franja: la población excluye lo que está a 500 m o menos del borde, así que la franja entera —118 m de ancho por el
-norte y 124 m por el este— cae dentro de esa exclusión, y el re-mapeo solo mira a 60 m.
+**Los resultados publicados se rehicieron con la descarga nueva.** `docs/PUERTA_RIESGO_CIERRE.json` y
+`docs/RESULTADO_RIESGO_CIERRE.json` llevan ahora los `entradas_sha256` de los siete archivos del 28 de diciembre de
+2026, de modo que el ancla de integridad vuelve a cuadrar con `docs/HUELLA_OSM_HISTORY.json`. Esa repetición está
+declarada, con sus causas y sus cifras, en la §3.M de [`DISENO_ML_RECOMENDACION.md`](DISENO_ML_RECOMENDACION.md),
+como exige el propio protocolo. Mover el borde no cambia la población de estudio (1.772 locales, 99 excluidos por el
+borde, igual que antes; de esos 99, 61 lo son por el oeste, 36 por el sur, 2 por el norte y ninguno por el este).
+Tampoco podría cambiarla un elemento nuevo de la franja: la población excluye lo que está a 500 m o menos del borde,
+así que la franja entera —118 m de ancho por el norte y 124 m por el este— cae dentro de esa exclusión, y el
+re-mapeo solo mira a 60 m.
 
 Medido sobre los datos de 2022: el local de la población más al norte está a **916,0 m** de donde empieza la franja
 y el más al este a **679,5 m**. Como `closure_features.RADIOS_M` llega a 500 m, los elementos de la franja no pueden
