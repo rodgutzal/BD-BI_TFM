@@ -1283,42 +1283,29 @@ def render_regression(d: pd.DataFrame) -> None:
 # --------------------------------------------------------------------------
 
 
-# Horas seguidas de un hueco que se interpolan (para el ajuste y para la línea dibujada).
-MAX_HUECO_HORAS = 3
-
-
 @st.cache_resource(show_spinner="Ajustando el modelo de series temporales...", **_CACHE_MODELO)
-def _fit_temporal(d: pd.DataFrame, max_gap_hours: int = MAX_HUECO_HORAS):
+def _fit_temporal(d: pd.DataFrame):
     s = forecasting.hourly_share(
         d.assign(alta=(d["mobility_level"] == "Alta demora").astype(int)).set_index("timestamp")["alta"]
     )
 
-    # A diferencia del fill(down) del .Rmd (que arrastra el valor plano sobre huecos de varios
-    # días), las horas sin dato NO se rellenan más allá de `max_gap_hours` consecutivas: quedan
-    # como NaN y el modelo de espacio de estados las trata como datos faltantes.
+    # Las horas sin dato quedan como NaN y el modelo de espacio de estados las trata como faltantes.
     #
     # La serie se modela ENTERA (con sus huecos como NaN), no "el bloque continuo más reciente":
     # `resample("1h")` crea un índice horario REGULAR, así que la diferencia entre horas consecutivas
     # es siempre 1 h y nunca se parte en bloques. Dividir por los huecos reales dejaría, con un equipo
     # que se apaga cada noche, un bloque de pocas horas, inútil para una estacionalidad de 24 h.
-    gap = s.index.to_series().diff().dt.total_seconds() / 3600
-    block_id = (gap > max_gap_hours).cumsum()
-    last_block = block_id.iloc[-1]
-    s_block = s[block_id == last_block]
+    s_block = s
 
     # El modelo (SARIMA con diferenciación estacional, serie en escala 0-100) vive en
     # src/forecasting.py, que también usa tools/validate_forecast.py: lo que se valida es lo que se muestra.
-    fc = forecasting.forecast_sarima(s_block, steps=forecasting.HORIZON, max_gap_hours=max_gap_hours)
-
-    # La misma interpolación que aplica `forecasting.fit_sarima` antes de ajustar. Las horas observadas se cuentan
-    # ANTES: contarlas sobre la serie interpolada daba por medidas horas que no lo están.
-    dibujada = s_block.interpolate(limit=max_gap_hours)
+    fc = forecasting.forecast_sarima(s_block, steps=forecasting.HORIZON)
     observadas = int(s_block.notna().sum())
 
     return {
-        "series": dibujada,
+        "series": s_block,
         "observed_hours": observadas,
-        "interpolated_hours": int(dibujada.notna().sum()) - observadas,
+        "interpolated_hours": 0,
         "order": forecasting.ORDER,
         "seasonal_order": forecasting.SEASONAL_ORDER,
         "forecast_mean": fc["mean"],
@@ -1353,25 +1340,21 @@ def _texto_forecast(media: pd.Series, intervalo: pd.DataFrame, referencia: pd.Se
     return (
         "**Cómo leer la gráfica:** el eje es el porcentaje de mediciones en «Alta demora» de cada hora. La "
         f"banda es el intervalo de predicción al 80% del SARIMA (de media, {ancho:.1f} puntos porcentuales de ancho): "
-        "cuanto más ancha, menos dice el pronóstico. La «media por hora del día» es la línea base a batir: si el "
+        "cuanto más ancha, menos dice el pronóstico. El SARIMA no restringe sus resultados al rango 0–100 %, "
+        "así que el pronóstico o su intervalo pueden quedar ligeramente fuera de ese rango. La «media por hora "
+        "del día» es la línea base a batir: si el "
         f"SARIMA va pegado a ella (aquí se separan {separacion:.1f} puntos de media), no ha encontrado estructura que "
         f"la media horaria no tuviera. La vista arranca en el pronóstico y las {_horas_de_historia(media)} h "
         "anteriores; con «Autoscale», en la barra de la gráfica, se ve toda la serie."
     )
 
 
-def _texto_huecos(n_total: int, n_observadas: int, n_interpoladas: int, max_hueco: int) -> str:
-    """Cuántas horas están medidas y qué se hace con las demás.
-
-    `interpolate(limit=n)` rellena hasta n horas de CADA hueco, también las primeras de uno más largo, y lo hacen
-    igual la línea dibujada y `forecasting.fit_sarima`: por eso no se dice que solo se rellenan los huecos cortos ni
-    que el modelo no recibe ninguna hora rellenada.
-    """
+def _texto_huecos(n_total: int, n_observadas: int) -> str:
+    """Cuántas horas tienen mediciones; las demás se conservan como faltantes para el modelo."""
     return (
         f"Modelado sobre {n_total:,} horas de calendario, de las cuales {n_observadas:,} tienen mediciones "
-        f"({n_observadas / n_total:.0%}). De cada hueco de la recolección se interpolan en línea recta hasta "
-        f"{max_hueco} horas seguidas ({n_interpoladas:,} horas en total), tanto en la línea azul como en la serie que "
-        "recibe el modelo; el resto queda como datos faltantes."
+        f"({n_observadas / n_total:.0%}); las {n_total - n_observadas:,} horas restantes se conservan como datos "
+        "faltantes y no se interpolan."
     )
 
 
@@ -1379,8 +1362,7 @@ def render_temporal(d: pd.DataFrame) -> None:
     st.subheader("📈 Forecasting horario de congestión (extensión)")
     st.caption(
         "Serie horaria de % 'Alta demora'. Se ajusta un SARIMA con diferenciación estacional de 24 h sobre toda "
-        f"la serie: de cada hueco (equipo apagado) solo se interpolan hasta {MAX_HUECO_HORAS} horas; el resto el "
-        "modelo lo trata como datos faltantes."
+        "la serie; las horas sin mediciones se conservan como datos faltantes, sin interpolación."
     )
 
     res = _fit_temporal(d)
@@ -1391,7 +1373,7 @@ def render_temporal(d: pd.DataFrame) -> None:
             x=res["series"].index,
             y=res["series"].values,
             mode="lines",
-            name="Observado (con interpolación)",
+            name="Observado (sin rellenar huecos)",
             line=dict(color="#2c7fb8"),
         )
     )
@@ -1444,7 +1426,7 @@ def render_temporal(d: pd.DataFrame) -> None:
     iteraciones = res["iterations"]
     estado = "convergió" if res["converged"] else "**NO convergió**"
     detalle = f" en {iteraciones} iteraciones" if iteraciones else ""
-    huecos = _texto_huecos(len(res["series"]), res["observed_hours"], res["interpolated_hours"], MAX_HUECO_HORAS)
+    huecos = _texto_huecos(len(res["series"]), res["observed_hours"])
     st.caption(f"{huecos} El ajuste {estado}{detalle}.")
     if not res["converged"]:
         st.warning("El optimizador no convergió en este ajuste: tómese el pronóstico como orientativo.")
@@ -1542,6 +1524,8 @@ def _fit_clustering(d: pd.DataFrame, k: int):
         return {**vacio, "motivo": f"hay {len(agg)} corredor(es); el clustering necesita al menos 2."}
 
     Xs = StandardScaler().fit_transform(agg[feats])
+    if np.unique(Xs, axis=0).shape[0] < 2:
+        return {**vacio, "motivo": "los corredores tienen perfiles idénticos; no hay grupos distintos que separar."}
 
     wss = []
     max_k = min(MAX_K_EVALUADO, len(agg) - 1)

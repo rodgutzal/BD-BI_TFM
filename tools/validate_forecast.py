@@ -1,19 +1,19 @@
 """
 Valida el pronóstico horario de 'Alta demora' con una validación de origen móvil (rolling origin).
 
-Para cada corte (medianoche UTC) ajusta el modelo SOLO con lo anterior al corte, pronostica las 24 h
-siguientes y mide el error sobre las horas de ese día que SÍ tienen dato. Compara el SARIMA del dashboard
-(src/forecasting.py) con referencias triviales:
+Para cada corte (medianoche UTC) ajusta el SARIMA sin imputación y el SARIMA histórico con interpolación
+SOLO con lo anterior al corte, pronostica las 24 h siguientes y mide el error sobre las mismas horas
+observadas. Compara ambos tratamientos y referencias triviales:
   - perfil horario      media de cada hora del día en el entrenamiento
   - mismo hora de ayer  el valor de hace 24 h (el perfil si falta)
   - media global, y persistencia del último valor observado.
-La comparación es PAREADA por corte (diferencia de MAE frente al perfil horario, con su intervalo de
-confianza al 95 %): con pocos cortes y datos con huecos, una diferencia pequeña puede ser ruido.
+La comparación es PAREADA por corte tanto frente al perfil horario como entre los dos tratamientos SARIMA.
+Los intervalos normales son aproximados porque los cortes diarios tienen entrenamientos solapados.
 
 Es de SOLO LECTURA: abre la base con `immutable=1` (no crea archivos ni escribe). Con el stack apagado.
 
 Uso (desde la raíz del proyecto):
-    python tools/validate_forecast.py                    # los cortes elegibles (unos 4 min con 35 cortes)
+    python tools/validate_forecast.py                    # los cortes elegibles
     python tools/validate_forecast.py --max-cuts 10      # más rápido
     python tools/validate_forecast.py --include-legacy   # añade el ARIMA anterior (no converge) para comparar
 """
@@ -40,6 +40,7 @@ AYER = "Mismo hora de ayer (el perfil si falta)"
 MEDIA = "Media global del entrenamiento"
 PERSISTENCIA = "Último valor observado"
 SARIMA = "SARIMA del dashboard (src/forecasting.py)"
+SARIMA_INTERPOLATED = "SARIMA con interpolación (comportamiento anterior)"
 LEGACY = "ARIMA anterior (escala 0-1, tope de 50 iteraciones)"
 
 
@@ -104,7 +105,7 @@ def evaluate(
     progress: Optional[Callable[[int, int], None]] = None,
 ) -> Tuple[pd.DataFrame, Dict[str, List[bool]]]:
     """Error de cada modelo en cada corte. Devuelve (DataFrame corte/modelo/n/mae/rmse, banderas de convergencia)."""
-    filas, conv = [], {SARIMA: []}
+    filas, conv = [], {SARIMA: [], SARIMA_INTERPOLATED: []}
     if include_legacy:
         conv[LEGACY] = []
     for i, d in enumerate(cutoffs):
@@ -120,6 +121,13 @@ def evaluate(
             except Exception:
                 preds[SARIMA], converged = np.full(horizon, np.nan), False
             conv[SARIMA].append(converged)
+            try:
+                fc_interp = forecasting.forecast_sarima(pasado, steps=horizon, interpolate=True)
+                preds[SARIMA_INTERPOLATED] = fc_interp["mean"].values
+                conv[SARIMA_INTERPOLATED].append(fc_interp["converged"])
+            except Exception:
+                preds[SARIMA_INTERPOLATED] = np.full(horizon, np.nan)
+                conv[SARIMA_INTERPOLATED].append(False)
             if include_legacy:
                 try:
                     preds[LEGACY], c = _legacy_forecast(pasado, horizon)
@@ -140,6 +148,24 @@ def evaluate(
         if progress:
             progress(i + 1, len(cutoffs))
     return pd.DataFrame(filas), conv
+
+
+def compare_sarima_variants(results: pd.DataFrame) -> dict:
+    """Diferencia pareada de MAE (sin interpolación menos interpolado), por corte."""
+    pivot = results.pivot(index="corte", columns="modelo", values="mae")
+    paired = pivot[[SARIMA, SARIMA_INTERPOLATED]].dropna()
+    delta = paired[SARIMA] - paired[SARIMA_INTERPOLATED]
+    se = delta.std(ddof=1) / np.sqrt(len(delta)) if len(delta) > 1 else np.nan
+    return {
+        "cortes": len(paired),
+        "mae_sin_interpolar": paired[SARIMA].mean(),
+        "mae_interpolado": paired[SARIMA_INTERPOLATED].mean(),
+        "dif_sin_menos_con": delta.mean(),
+        "ic95_aprox": 1.96 * se,
+        "gana_sin_interpolar": int((delta < 0).sum()),
+        "empates": int((delta == 0).sum()),
+        "gana_interpolado": int((delta > 0).sum()),
+    }
 
 
 def summarize(results: pd.DataFrame) -> pd.DataFrame:
@@ -212,6 +238,13 @@ def main(argv=None) -> int:
     print("\nConvergencia:")
     for m, v in conv.items():
         print(f"   {m:55} {sum(v)}/{len(v)} cortes")
+    cmp = compare_sarima_variants(results)
+    print("\nComparación pareada de tratamientos (MAE sin interpolar - interpolado):")
+    print(
+        f"   {cmp['dif_sin_menos_con']:+.4f} ± {cmp['ic95_aprox']:.4f} (IC 95 % aprox.); "
+        f"sin interpolar gana/empata/pierde: {cmp['gana_sin_interpolar']}/"
+        f"{cmp['empates']}/{cmp['gana_interpolado']} de {cmp['cortes']} cortes"
+    )
     print(f"\nEscala de referencia: la serie tiene media {series.mean():.3f} y desviación típica {series.std():.3f}.")
     return 0
 

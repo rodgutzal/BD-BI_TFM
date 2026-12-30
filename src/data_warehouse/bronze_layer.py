@@ -2,7 +2,7 @@
 
 import logging
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, Optional
 
@@ -155,7 +155,7 @@ class BronzeLayer:
         df["data_quality_score"] = quality_scores
 
         # 7. Store in bronze
-        df["ingestion_timestamp"] = datetime.utcnow().isoformat()
+        df["ingestion_timestamp"] = datetime.now(timezone.utc).isoformat()
         df["validation_status"] = "validated"
 
         # BD_BI_TFM fix: la tabla bronze_measurements define la columna

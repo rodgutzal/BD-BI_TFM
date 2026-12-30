@@ -502,14 +502,18 @@ class CausalAnalysis:
             after_mean = after.mean()
             effect = after_mean - before_mean
 
-            # Statistical significance
-            t_stat, p_val = stats.ttest_ind(after, before)
-
             # Effect size (Cohen's d)
             pooled_std = np.sqrt(
                 ((len(before) - 1) * before.std() ** 2 + (len(after) - 1) * after.std() ** 2)
                 / (len(before) + len(after) - 2)
             )
+            # A t-test on two identical constant samples emits a precision-loss warning; its
+            # exact result is no effect and p=1. For unequal constants the variance is zero,
+            # so the test statistic is undefined rather than spuriously finite.
+            if pooled_std == 0:
+                t_stat, p_val = (0.0, 1.0) if effect == 0 else (float("nan"), float("nan"))
+            else:
+                t_stat, p_val = stats.ttest_ind(after, before)
             cohens_d = effect / pooled_std if pooled_std > 0 else 0
 
             return {

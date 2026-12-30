@@ -5,10 +5,9 @@ import warnings
 import numpy as np
 import pandas as pd
 from scipy import stats
+from statsmodels.tools.sm_exceptions import InterpolationWarning, SingularMatrixWarning
 from statsmodels.tsa.seasonal import seasonal_decompose
 from statsmodels.tsa.stattools import acf, adfuller, kpss, pacf
-
-warnings.filterwarnings("ignore")
 
 
 class TimeSeriesAnalytics:
@@ -31,7 +30,7 @@ class TimeSeriesAnalytics:
             if len(series) < 2 * period:
                 return {"error": "Insufficient data"}
 
-            decomposition = seasonal_decompose(series, model="additive", period=period, extrapolate_trend="freq")
+            decomposition = seasonal_decompose(series, model="additive", period=period, extrapolate_trend="period")
 
             return {
                 "trend": decomposition.trend.tolist(),
@@ -56,7 +55,9 @@ class TimeSeriesAnalytics:
 
         # ADF test
         try:
-            adf_result = adfuller(series, autolag="AIC")
+            with warnings.catch_warnings():
+                warnings.filterwarnings("ignore", category=SingularMatrixWarning)
+                adf_result = adfuller(series, autolag="AIC", result_object=False)
             results["adf"] = {
                 "statistic": float(adf_result[0]),
                 "pvalue": float(adf_result[1]),
@@ -69,7 +70,10 @@ class TimeSeriesAnalytics:
 
         # KPSS test
         try:
-            kpss_result = kpss(series, regression="c", nlags="auto")
+            with warnings.catch_warnings():
+                warnings.filterwarnings("ignore", category=SingularMatrixWarning)
+                warnings.filterwarnings("ignore", category=InterpolationWarning)
+                kpss_result = kpss(series, regression="c", nlags="auto", result_object=False)
             results["kpss"] = {
                 "statistic": float(kpss_result[0]),
                 "pvalue": float(kpss_result[1]),

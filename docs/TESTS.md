@@ -1960,7 +1960,7 @@
 - `test_el_clima_de_un_extremo_nunca_sale_como_identidad_del_corredor` — Regresión de revisión: filtrar por el prefijo `origin_`/`destination_` colaba clima como «corredor».
 - `test_casi_perfecto_solo_se_dice_cuando_el_auc_llega_al_umbral` — En el umbral o por encima el aviso dice «casi perfecto», con la cifra del ajuste.
 - `test_por_debajo_del_umbral_se_mantiene_el_aviso_sin_exagerar_el_auc` — Regresión de revisión: la pantalla decía «casi perfecto» saliera el AUC que saliera.
-- `test_las_horas_interpoladas_no_cuentan_como_medidas` — Regresión de revisión: el recuento se hacía sobre la serie ya interpolada, bajo un «sin rellenarlos».
+- `test_las_horas_sin_dato_llegan_al_sarima_sin_interpolacion` — La serie regular conserva como NaN las 10 horas de dos huecos antes de llegar al ARIMA.
 - `test_el_eje_del_pronostico_se_lee_en_porcentaje` — Regresión de revisión: el eje decía «% Alta demora» sobre valores de 0 a 1.
 - `test_si_los_casos_completos_traen_un_solo_proveedor_no_se_dice_que_los_modelos_lo_reciben` — Regresión de revisión: la carga mezcla fuentes, pero el clima falta en todas las filas de una.
 - `test_el_pronostico_arranca_acercado_sin_recortar_la_serie` — La vista inicial abarca el pronóstico y un tramo de historia derivado de él; las trazas llevan todo.

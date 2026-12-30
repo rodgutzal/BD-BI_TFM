@@ -1,7 +1,7 @@
 """Gold layer: Analytics-ready data and KPIs."""
 
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, Optional
 
@@ -102,7 +102,7 @@ class GoldLayer:
     def calculate_kpis(self, date: Optional[str] = None) -> Dict:
         """Calculate daily KPIs for all routes."""
         if date is None:
-            date = datetime.utcnow().date().isoformat()
+            date = datetime.now(timezone.utc).date().isoformat()
 
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
@@ -209,7 +209,7 @@ class GoldLayer:
         `no such column: reliability` en cuanto se llamaba sin argumentos.
         """
         if date is None:
-            date = datetime.utcnow().date().isoformat()
+            date = datetime.now(timezone.utc).date().isoformat()
 
         valid_metrics = {"reliability_score", "avg_travel_time"}
         if metric not in valid_metrics:

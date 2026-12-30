@@ -557,6 +557,8 @@ pytest tests/ -v --cov=src --cov-report=term
 
 Convenciones: un archivo por módulo o tema; **ningún test toca `data/mobility.db`** (usan bases temporales; la API se apunta a una con `MOBILITY_DB_PATH`); `tests/conftest.py` fija el backend `Agg` de matplotlib (con el backend Tk por defecto, los tests de dashboards con `AppTest` hacían caer a pytest al cerrar).
 
+**Última ejecución local de la suite (29-dic-2026):** `pytest -q` terminó con **2398 passed, 1 skipped y 0 warnings** en 17 min 44 s. Se quitaron los avisos de `datetime.utcnow()` usando fechas UTC conscientes de zona; se actualizaron llamadas de statsmodels para pedir explícitamente resultados en formato tuple y se ajustó la extrapolación estacional; se tratan por separado las series sin varianza y los perfiles idénticos; y el caso de prueba SARIMA que solo comprueba la transmisión de NaN captura su aviso de convergencia, que no es el objeto de esa prueba. Pytest desactiva el plugin `anyio` porque el proyecto no tiene pruebas asíncronas y su importación emitía una advertencia de compatibilidad con pytest 9. Los warnings de SingularMatrix e interpolación de statsmodels se acotan al cálculo de estacionariedad que los produce.
+
 <!-- tests:inicio -->
 | Archivo | Qué cubre |
 |---|---|
@@ -812,7 +814,7 @@ Con los dos CSV de `data/processed/` se fue la carpeta entera, que no tenía nad
 
 Esos 445 s son cómputo puro de una sola CPU: lo que cambió es que ya **no se pagan al abrir la pantalla** y que la memoria deja de acumularse. Si se quiere reducirlos hay que cambiar los modelos (menos árboles, rejilla más pequeña, menos candidatos ARIMA), lo que altera la metodología respecto al `.Rmd` y no se hizo.
 
-**Corrección de un texto engañoso:** el comentario del forecast temporal decía que se modelaba "el bloque continuo más reciente". No es así: `resample("1h")` crea un índice horario *regular*, así que la serie nunca se parte y se modela **entera** (82 días y ~46% de horas vacías **cuando se escribió esto**; la serie crece con la recolección). **Este paréntesis decía además «tratadas como datos faltantes, sin rellenar», y eso no es cierto del todo:** lo es para el grueso de cada hueco, pero las **tres primeras horas de cada uno sí se rellenan** antes de ajustar — declarado abajo, en la excepción de la sección de recolección. Remedido el 25-dic-2026 sobre la serie de hoy: **3.165 horas de calendario, 1.356 observadas, 190 rellenadas y 1.619 que siguen vacías**. Se dejó el comportamiento y se corrigió el texto: dividir por los huecos reales dejaría, con un equipo que se apaga cada noche, un bloque de pocas horas, inútil para una estacionalidad de 24 h. Además, **los 4 candidatos ARIMA terminaban con avisos de convergencia del optimizador** (ver la sección siguiente).
+**Corrección de un texto engañoso:** el comentario del forecast temporal decía que se modelaba "el bloque continuo más reciente". No es así: `resample("1h")` crea un índice horario *regular*, así que la serie nunca se parte y se modela **entera**. La variante actual conserva las horas vacías como NaN; la interpolación limitada descrita en la medición del 25-dic-2026 era el comportamiento anterior. Dividir por los huecos reales dejaría, con un equipo que se apaga cada noche, un bloque de pocas horas, inútil para una estacionalidad de 24 h. Además, **los 4 candidatos ARIMA anteriores terminaban con avisos de convergencia del optimizador** (ver la sección siguiente).
 
 #### Forecast temporal: no convergía y no mejora a la referencia
 
@@ -820,20 +822,22 @@ Esos 445 s son cómputo puro de una sola CPU: lo que cambió es que ya **no se p
 - Los 4 candidatos `(p,d,q)x(1,0,1,24)` se detenían en el tope de 50 iteraciones del optimizador (`warnflag=1`), con el AR estacional pegado a ~0,99 (casi raíz unitaria que se cancela con el MA ≈ −0,9) y una serie en escala 0-1 (`sigma2` ≈ 4·10⁻⁴). En la validación convergía en **10 de 35** cortes.
 - La serie es el % de mediciones con `travel_time_min > 20`: tiene un ciclo diario claro (autocorrelación a 24 h = 0,84; media por hora de 0,18 de noche a 0,31 de día), pero su desviación típica es solo 0,061.
 
-**Cambio (aprobado):** SARIMA `(1,0,1)x(0,1,1,24)` (diferenciación estacional) con la serie en escala 0-100, en `src/forecasting.py`. Converge en **35 de 35** cortes y deja de probar 4 candidatos. Se corrigió además un error previo: `fit(low_memory=True)` dejaba el intervalo de confianza del pronóstico en **NaN** (la banda del gráfico nunca se dibujaba); ahora, tras optimizar con poca memoria, una pasada `smooth` con los parámetros ya estimados lo calcula. El dashboard dibuja además la referencia (media por hora del día) y muestra la nota de validación.
+**Cambio (aprobado):** SARIMA `(1,0,1)x(0,1,1,24)` (diferenciación estacional) con la serie en escala 0-100, en `src/forecasting.py`. La variante de producción conserva los `NaN`; `tools/validate_forecast.py` también corre el tratamiento anterior con interpolación para comparar ambos con idénticos cortes y horas observadas. Se corrigió además un error previo: `fit(low_memory=True)` dejaba el intervalo de confianza del pronóstico en `NaN` (la banda del gráfico nunca se dibujaba); ahora, tras optimizar con poca memoria, una pasada `smooth` con los parámetros ya estimados lo calcula.
 
-**Validación de origen móvil** (35 cortes diarios, 28-ago a 26-oct-2026; se ajusta con el pasado y se pronostican las 24 h siguientes; error sobre las horas con dato; menos es mejor):
+**Validación de origen móvil** (corrida del 29-dic-2026, 47 cortes diarios del 28-ago al 28-dic; se ajusta con el pasado y se pronostican las 24 h siguientes; error sobre las horas con dato; menos es mejor):
 
 | Modelo | MAE | Frente al perfil horario (IC 95%) |
 |---|---|---|
-| Mismo hora de ayer | 0,0208 | −0,0015 ± 0,0044 · indistinguible |
-| **Perfil horario (media por hora del día)** | **0,0222** | referencia |
-| **SARIMA nuevo** | 0,0233 | +0,0011 ± 0,0019 · indistinguible |
-| ARIMA anterior | 0,0247 | +0,0025 ± 0,0030 · indistinguible |
-| Media global | 0,0479 | +0,0256 ± 0,0051 · peor |
-| Último valor | 0,0608 | +0,0386 ± 0,0075 · peor |
+| **SARIMA sin interpolación (producción)** | **0,0231** | −0,0017 ± 0,0023 · indistinguible |
+| SARIMA con interpolación (anterior) | 0,0239 | −0,0010 ± 0,0023 · indistinguible |
+| Mismo hora de ayer | 0,0223 | −0,0025 ± 0,0035 · indistinguible |
+| **Perfil horario (media por hora del día)** | **0,0248** | referencia |
+| Media global | 0,0509 | +0,0261 ± 0,0044 · peor |
+| Último valor | 0,0599 | +0,0351 ± 0,0072 · peor |
 
-**Limitación para el TFM:** el SARIMA captura el ciclo diario (gana a la media global y a la persistencia) pero **no aporta evidencia de mejorar a la media por hora del día**; con estos datos (54% de horas con dato) un pronóstico tan simple rinde igual. Se reproduce con `python tools/validate_forecast.py` (con `--include-legacy` añade el ARIMA anterior).
+Ambos SARIMA convergieron en **47/47** cortes. La diferencia pareada de MAE (sin interpolación menos interpolado) fue **−0,0007 ± 0,0011** (IC 95 % aproximado); la variante sin interpolación tuvo menor MAE en **31/47** cortes y mayor MAE en 16. El intervalo es aproximado porque los cortes diarios usan entrenamientos solapados. Reproducir con `python tools/validate_forecast.py`.
+
+**Limitación para el TFM:** el SARIMA captura el ciclo diario (gana a la media global y a la persistencia) pero **no aporta evidencia de mejorar a la media por hora del día**; con esta serie (44% de horas con dato) un pronóstico tan simple rinde igual. La comparación entre tratamientos no muestra una diferencia concluyente. `--include-legacy` añade el ARIMA anterior.
 
 #### En Windows, `./data` como bind mount de Docker es ~30 veces más lento
 
@@ -998,7 +1002,7 @@ docker compose ps                                           # ¿está arriba el 
 
 **Consecuencia para los análisis:** las horas sin datos **no deben rellenarse** (ni con `ffill` ni interpolando). El notebook de la Asignatura 7 rellenaba con el último valor conocido: eso fabricó 110 de 337 horas (un tercio de la serie) y el RMSE del modelo temporal salía 0,016; sin horas inventadas es 0,025. Corregido en ambos notebooks.
 
-**Excepción que hoy está en el código, y se declara aquí porque contradice esa regla** (25-dic-2026). `fit_sarima` (`src/forecasting.py:81`) interpola antes de ajustar, así que **el modelo recibe horas inventadas**, no solo la línea que se dibuja. Y no es «solo los huecos cortos», que es lo que su *docstring* decía: `interpolate(limit=3)` rellena **las tres primeras horas de cualquier hueco**, sea de 3 horas o de 30. Medido sobre una serie con un hueco de 2 h y otro de 8 h, se inventan **5 de las 10** horas que faltan. Hay tres comportamientos distintos, los tres comprobados: en un hueco **interior** interpola en línea recta; en uno que **cierra la serie** no hay dato posterior al que tirar la recta, así que **repite el último valor** hasta tres horas —que es el `ffill` de arriba, en miniatura—; y las horas **anteriores al primer dato** no se rellenan en absoluto. En la app no se dan ni el segundo ni el tercero, porque la serie empieza y acaba en una medición; en un corte de validación que termine en hueco, el segundo sí. Es mucho menos que el tercio de serie que fabricaba el `ffill` del notebook, pero es la misma clase de cosa, y la única justificación escrita en el repositorio es el comentario de `predictive_modeling_dashboard.py` que lo contrasta con ese `ffill` — o sea, «menos malo que lo anterior», que no es lo mismo que justificado. **Queda pendiente decidirlo midiendo**, no opinando: el ARIMA de espacio de estados admite NaN, así que quitarlo es posible, pero movería las cifras de validación ya publicadas (35 de 35 convergencias) y eso no se toca sin medir antes qué pasa sin él.
+**Medición de la excepción de interpolación (29-dic-2026).** Se compararon ambas variantes en los mismos 47 cortes de validación. Sin interpolación, el SARIMA converge en **47/47**, con MAE **0,0231** y RMSE **0,0313**; con la interpolación histórica también converge en **47/47**, con MAE **0,0239** y RMSE **0,0320**. La diferencia pareada de MAE (sin interpolar menos interpolado) es **−0,0007 ± 0,0011** (IC 95 % aproximado): la diferencia no es concluyente, y la variante sin interpolación gana en 31 de 47 cortes. `fit_sarima` conserva ahora los NaN por defecto, en concordancia con la regla metodológica de no inventar horas. El validador reproduce la comparación con `python tools/validate_forecast.py`.
 
 ## Sistema de recomendación de ubicación (`src/location_scoring.py`)
 
