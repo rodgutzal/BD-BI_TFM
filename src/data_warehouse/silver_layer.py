@@ -1,7 +1,7 @@
 """Silver layer: Cleaned and transformed data."""
 
 import sqlite3
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict
 
@@ -131,7 +131,7 @@ class SilverLayer:
         df["is_weekend"] = (df["day_of_week"].isin([5, 6])).astype(int)
 
         # 5. Store in silver
-        df["transformation_timestamp"] = datetime.utcnow().isoformat()
+        df["transformation_timestamp"] = datetime.now(timezone.utc).isoformat()
 
         # BD_BI_TFM fix: el df que llega de bronze_measurements trae
         # columnas propias de esa capa (id, ingestion_timestamp,
@@ -235,7 +235,7 @@ class SilverLayer:
             )
 
             grouped = grouped.rename(columns={"hour_bucket": "timestamp"})
-            grouped["created_at"] = datetime.utcnow().isoformat()
+            grouped["created_at"] = datetime.now(timezone.utc).isoformat()
 
             cursor = conn.cursor()
             columns = [
@@ -276,7 +276,7 @@ class SilverLayer:
         # (los timestamps se guardan como '2026-08-17T04:00:40+00:00'), en vez
         # de datetime('now', ...), que devuelve el formato con espacio y
         # compara mal contra el separador 'T'.
-        start_time = (datetime.utcnow() - timedelta(days=days)).isoformat()
+        start_time = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
         query = """
             SELECT hour, day_of_week, travel_time_min
             FROM silver_measurements

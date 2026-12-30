@@ -8,6 +8,7 @@ sintéticos.
 
 import json
 import sys
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -19,6 +20,7 @@ pytest.importorskip("streamlit")
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from statsmodels.tools.sm_exceptions import ConvergenceWarning
 from statsmodels.tsa.arima import model as modelo_arima
 from streamlit.testing.v1 import AppTest
 
@@ -107,6 +109,8 @@ def test_el_pronostico_dice_ancho_de_banda_y_distancia_a_la_referencia():
     texto = pm._texto_forecast(media, intervalo, pd.Series([0.28, 0.46], index=horas))
     assert "25.0 puntos porcentuales" in texto and "3.0 puntos de media" in texto
     assert "intervalo de predicción al 80%" in texto and "el eje es el porcentaje" in texto
+    assert "no restringe sus resultados al rango 0–100 %" in texto
+    assert "pueden quedar ligeramente fuera de ese rango" in texto
 
 
 def test_el_codo_calcula_la_bajada_en_el_k_elegido_y_no_finge_un_codo():
@@ -152,7 +156,7 @@ def test_las_explicaciones_llegan_a_la_pantalla(llamadas):  # noqa: F811
         "impureza (Gini)",
         "umbral fijo de 0,5",
         "proxy de la longitud del trayecto",
-        "horas en total",
+        "no se interpolan",
         "En minutos:",
         "predicción perfecta",
         "error cuadrático en los cortes",
@@ -213,13 +217,8 @@ def test_por_debajo_del_umbral_se_mantiene_el_aviso_sin_exagerar_el_auc():
     assert "identidad del corredor" in texto and "proxy de la longitud" in texto
 
 
-def test_las_horas_interpoladas_no_cuentan_como_medidas(monkeypatch):
-    """Regresión de revisión: el recuento se hacía sobre la serie ya interpolada, bajo un «sin rellenarlos».
-
-    Serie sintética de 6 días con un hueco de 2 h y otro de 8 h: faltan 10 horas, se interpolan 2 + 3. Se espía lo que
-    recibe el ARIMA porque el tablero interpola por su cuenta: si `fit_sarima` dejara de hacerlo, el texto de la
-    pantalla («en la serie que recibe el modelo») pasaría a ser falso sin que nada más lo notara.
-    """
+def test_las_horas_sin_dato_llegan_al_sarima_sin_interpolacion(monkeypatch):
+    """La serie regular conserva como NaN las 10 horas de dos huecos antes de llegar al ARIMA."""
     horas = pd.date_range("2026-09-01", periods=144, freq="h", tz="UTC")
     faltan = set(horas[30:32]) | set(horas[60:68])
     medidas = [h for h in horas if h not in faltan]
@@ -235,17 +234,21 @@ def test_las_horas_interpoladas_no_cuentan_como_medidas(monkeypatch):
 
     monkeypatch.setattr(modelo_arima, "ARIMA", espia)  # `fit_sarima` lo importa en cada llamada
     pm._fit_temporal.clear()  # con el ajuste en caché el espía no vería nada
-    res = pm._fit_temporal(d)
+    # This case checks that NaNs reach the ARIMA intact; convergence on this tiny synthetic
+    # sample is not what the test measures.
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", category=ConvergenceWarning)
+        res = pm._fit_temporal(d)
     assert len(recibidas) == 1
     np.testing.assert_allclose(recibidas[0].to_numpy(), res["series"].to_numpy() * pm.forecasting.SCALE)
-    assert int(recibidas[0].isna().sum()) == 5  # las 5 últimas horas del hueco largo
+    assert int(recibidas[0].isna().sum()) == 10
     assert len(res["series"]) == 144
-    assert res["observed_hours"] == 134 and res["interpolated_hours"] == 5
-    assert int(res["series"].notna().sum()) == 139
+    assert res["observed_hours"] == 134 and res["interpolated_hours"] == 0
+    assert int(res["series"].notna().sum()) == 134
 
-    texto = pm._texto_huecos(144, res["observed_hours"], res["interpolated_hours"], pm.MAX_HUECO_HORAS)
-    assert "134 tienen mediciones (93%)" in texto and "(5 horas en total)" in texto
-    assert "en la serie que recibe el modelo" in texto and "sin rellenar" not in texto
+    texto = pm._texto_huecos(144, res["observed_hours"])
+    assert "134 tienen mediciones (93%)" in texto and "10 horas restantes" in texto
+    assert "no se interpolan" in texto
 
 
 def test_el_eje_del_pronostico_se_lee_en_porcentaje(llamadas):  # noqa: F811
@@ -257,11 +260,9 @@ def test_el_eje_del_pronostico_se_lee_en_porcentaje(llamadas):  # noqa: F811
     figura = json.loads(at.get("plotly_chart")[0].proto.spec)
     assert figura["layout"]["yaxis"]["tickformat"] == "~%"
     assert figura["layout"]["yaxis"]["hoverformat"] == ".1%"
-    assert figura["data"][0]["name"] == "Observado (con interpolación)"
+    assert figura["data"][0]["name"] == "Observado (sin rellenar huecos)"
     subtitulo = next(c.value for c in at.caption if c.value.startswith("Serie horaria"))
-    assert f"solo se interpolan hasta {pm.MAX_HUECO_HORAS} horas" in subtitulo
-    assert "el resto el modelo lo trata como datos faltantes" in subtitulo
-    assert "no se rellenan" not in subtitulo
+    assert "las horas sin mediciones se conservan como datos faltantes" in subtitulo
 
 
 def test_si_los_casos_completos_traen_un_solo_proveedor_no_se_dice_que_los_modelos_lo_reciben(

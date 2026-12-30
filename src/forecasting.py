@@ -12,12 +12,13 @@ Medido sobre la base real (tools/validate_forecast.py, ver README):
     con el AR estacional pegado a ~0,99 (casi una raíz unitaria que se cancela con el MA ~-0,9) y
     `sigma2` ~ 1e-4, una escala mala para el optimizador. Convergía en 10 de 35 cortes de validación.
   * Pasar la parte estacional a diferenciación (D=1) es lo que pide esa casi raíz unitaria, y escalar
-    la serie a 0-100 arregla la escala: (1,0,1)x(0,1,1,24) converge en 35 de 35 cortes, con 11-35
-    iteraciones, y es el mejor de los ARIMA probados.
+    la serie a 0-100 arregla la escala: (1,0,1)x(0,1,1,24) convergió en 35 de 35 cortes en la corrida
+    histórica, con 11-35 iteraciones, y fue el mejor de los ARIMA probados.
   * Pero NINGÚN ARIMA mejora de forma demostrable a la referencia más simple (la media de cada hora
     del día): ver VALIDATION_NOTE. Por eso el dashboard dibuja esa referencia junto al pronóstico.
 """
 
+import warnings
 from typing import Optional
 
 import numpy as np
@@ -32,14 +33,15 @@ SCALE = 100  # la serie (0-1) se ajusta en escala 0-100: con 0-1, sigma2 ~ 1e-4 
 MAXITER = 200  # converge en 11-35 iteraciones; el tope solo es una red de seguridad
 HORIZON = 24
 
-# Resultado de tools/validate_forecast.py sobre la base real (35 cortes diarios, ago-oct 2026). Es una
+# Resultado de tools/validate_forecast.py sobre la base real (47 cortes diarios, ago-dic 2026). Es una
 # fotografía con fecha: se vuelve a calcular ejecutando la herramienta.
 # MEDICIÓN LOCAL (Malta), NO es configuración: en otra ciudad este texto sería falso.
 VALIDATION_NOTE = (
-    "Validación con 35 cortes (ajustar con el pasado y pronosticar las 24 h siguientes; tools/validate_forecast.py, "
-    "6-nov-2026): este modelo converge en 35/35 y su error (MAE 0,0233) es estadísticamente indistinguible del de la "
-    "referencia más simple, la media de cada hora del día (0,0222; diferencia +0,0011 ± 0,0019, IC 95 %). "
-    "O sea: aquí el ARIMA no aporta evidencia de ser mejor que la referencia."
+    "Validación con 47 cortes (28-ago a 28-dic-2026; tools/validate_forecast.py, 29-dic-2026): este modelo sin "
+    "interpolación converge en 47/47 y su error (MAE 0,0231) es estadísticamente indistinguible del de la referencia "
+    "más simple, la media de cada hora del día (0,0248; diferencia -0,0017 ± 0,0023, IC 95 % aproximado). "
+    "La variante anterior con interpolación también converge en 47/47 (MAE 0,0239); diferencia pareada entre "
+    "tratamientos: -0,0007 ± 0,0011 (IC 95 % aproximado)."
 )
 
 
@@ -65,13 +67,11 @@ def profile_forecast(series: pd.Series, horizon_index: pd.DatetimeIndex) -> pd.S
     return pd.Series([perfil.get(h.hour, media) for h in horizon_index], index=horizon_index)
 
 
-def fit_sarima(series: pd.Series, max_gap_hours: int = 3):
+def fit_sarima(series: pd.Series, max_gap_hours: int = 3, interpolate: bool = False):
     """Ajusta el SARIMA sobre `series` (0-1, con NaN) y devuelve el resultado de statsmodels.
 
-    Antes de ajustar se rellenan las primeras `max_gap_hours` horas de CADA hueco, sea corto o largo
-    (`interpolate(limit=max_gap_hours)`): en línea recta hasta el siguiente dato o, si el hueco cierra la
-    serie, repitiendo el último. El resto del hueco sigue siendo NaN, igual que las horas anteriores al primer
-    dato, y el modelo de espacio de estados lo trata como datos faltantes.
+    Por defecto conserva los NaN: el modelo de espacio de estados los trata como datos faltantes.
+    `interpolate=True` reproduce el comportamiento histórico rellenando hasta `max_gap_hours` de cada hueco.
 
     La optimización (lo que gasta memoria) se hace con low_memory=True: mismo pronóstico y ~la mitad de
     memoria (~405 MB en vez de ~870 MB). PERO low_memory=True deja el intervalo de confianza del pronóstico
@@ -79,22 +79,29 @@ def fit_sarima(series: pd.Series, max_gap_hours: int = 3):
     parámetros ya estimados, se hace una única pasada `smooth` completa, barata, que sí lo calcula. Se
     conserva en `mle_retvals` el diagnóstico de convergencia de la optimización.
     """
+    from statsmodels.tools.sm_exceptions import EstimationWarning
     from statsmodels.tsa.arima.model import ARIMA
 
-    y = series.interpolate(limit=max_gap_hours) * SCALE
+    y = (series.interpolate(limit=max_gap_hours) if interpolate else series) * SCALE
     modelo = ARIMA(y, order=ORDER, seasonal_order=SEASONAL_ORDER)
-    ajuste = modelo.fit(low_memory=True, method_kwargs={"maxiter": MAXITER})
+    # statsmodels warns while initializing some gappy series, then resets those
+    # parameters to zero; keep convergence warnings visible after initialization.
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", category=EstimationWarning)
+        ajuste = modelo.fit(low_memory=True, method_kwargs={"maxiter": MAXITER})
     completo = modelo.smooth(ajuste.params)
     completo.mle_retvals = ajuste.mle_retvals
     return completo
 
 
-def forecast_sarima(series: pd.Series, steps: int = HORIZON, max_gap_hours: int = 3, alpha: float = 0.2) -> dict:
+def forecast_sarima(
+    series: pd.Series, steps: int = HORIZON, max_gap_hours: int = 3, alpha: float = 0.2, interpolate: bool = False
+) -> dict:
     """Pronóstico a `steps` horas, en la escala original (0-1).
 
     Devuelve: mean (Serie), ci (DataFrame lower/upper al nivel 1-alpha), converged (bool), iterations (int).
     """
-    res = fit_sarima(series, max_gap_hours)
+    res = fit_sarima(series, interpolate=interpolate, max_gap_hours=max_gap_hours)
     pred = res.get_forecast(steps=steps)
     ret = res.mle_retvals or {}
     return {
