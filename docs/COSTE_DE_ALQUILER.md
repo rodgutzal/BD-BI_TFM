@@ -4,7 +4,7 @@
 > Este documento es el resultado de esa investigación y de lo que se construyó después (pasos 3 a 5, §6): el criterio existe como **proxy declarado** y **ningún dato de la NSO está en el repositorio**.
 > Fecha de la investigación: **26-dic-2026**.
 
-> **Por qué este documento no trae ni una cifra de las fuentes que describe.** La primera versión sí las traía —índices del NSO, medianas de alquiler, rentas de oficina por localidad— y eso contradecía su propio apartado 2.1, que dice que sin leer la licencia no se versiona nada derivado de esas tablas. Lo destapó la revisión del código, no yo. Se han quitado todas, y no solo las del NSO: dejar unas y no otras habría sido una incoherencia peor que cualquiera de las dos posturas. **Para decidir entre fuentes importa su forma —si es comercial o residencial, de alquiler o de venta, por localidad o nacional—, no sus valores**, así que el argumento no pierde nada. Las cifras concretas están en las publicaciones enlazadas, que es donde su licencia las ampara.
+> **Por qué este documento no trae cifras de las fuentes que describe.** La primera versión sí las traía —índices del NSO, medianas de alquiler, rentas de oficina por localidad— y se retiraron al comprobar que no se habían documentado sus condiciones de reutilización. La revisión del 29-dic-2026 encontró los términos públicos de reutilización del NSO: permiten reutilizar sus datos con atribución y declaración de modificaciones. Este documento conserva el análisis de la forma de las fuentes —si son comerciales o residenciales, de alquiler o de venta, por localidad o nacionales—; la ficha y las condiciones actuales del NSO están en [`DATOS_Y_LICENCIAS.md`](DATOS_Y_LICENCIAS.md).
 
 ## 1. Por qué el dato vale, y qué dato exactamente hace falta
 
@@ -29,9 +29,9 @@ Pero conviene decir con precisión qué hace falta, porque de ello depende todo 
 - **Relative Apartment Price Levels by Locality.** Esta sí es **por localidad** y en **€/m²**, expresada como índice con la media nacional = 100. Es la forma de dato que el proyecto querría… pero es **residencial** y es **precio de venta**, no alquiler. Y la propia NSO la marca como **experimental**: «compiled on an ad-hoc basis», «not part of the official RPPI and should be interpreted with caution». Además **suprime localidades** cuando el recuento es bajo o el orden es inestable entre años.
 - **IRIS**, su base de datos en línea (`iris.nso.gov.mt`), es la vía para automatizar. No he podido comprobar si expone una API.
 
-**Y aquí está el problema que bloquea esta fuente:** `nso.gov.mt` **devuelve HTTP 403 a cualquier petición automatizada**. No he podido leer sus condiciones de reutilización, ni su política de copyright, ni confirmar que se pueda redistribuir una cifra derivada de sus tablas en un repositorio público. El agente que lo intentó **se negó a rodear el bloqueo** por el Internet Archive, y hizo bien: un 403 es una negativa del propio sitio, y esquivarla para luego citar su licencia sería empezar el bloque de los permisos saltándose uno. Lo que sí se ha leído de esas páginas viene del índice de un buscador, no de una visita.
+**Condiciones de reutilización verificadas el 29-dic-2026.** La página oficial [Access and Re-use of Data](https://nso.gov.mt/access-and-re-use-of-data/) permite reutilizar gratuitamente los datos publicados por la NSO para fines comerciales y no comerciales. Exige indicar NSO, fecha de publicación y nombre completo de la publicación; si se modifica, adapta o traduce el contenido, hay que declararlo claramente. Excluye logos, marcas y material identificado como perteneciente a terceros. La *Dissemination Policy*, §6.1.6, también permite usar, copiar y citar la información publicada si se reconoce a la NSO como fuente. **Estas condiciones no dan un nombre de licencia** (no identifican, por ejemplo, una licencia Creative Commons).
 
-> **Pendiente, y es un bloqueo real:** abrir en un navegador el aviso legal del NSO (enlace «Legal» en el pie de `nso.gov.mt`) y comprobar si exige atribución, si permite redistribuir y si nombra alguna licencia. **Sin esa comprobación no se puede versionar ninguna cifra derivada de sus tablas.** Es exactamente la misma disciplina que se aplicó con TomTom, y por el mismo motivo: el repositorio es público.
+La página separada de [Terms of Use](https://nso.gov.mt/terms-of-use/) reserva los derechos y prohíbe la extracción automatizada de contenido sin consentimiento escrito previo. Las peticiones automatizadas probadas por el proyecto recibieron HTTP 403; esto se documenta como una restricción de acceso automatizado, no como una determinación sobre la reutilización de datos. La descarga manual sigue siendo el flujo del proyecto. La publicación concreta [Relative Apartment Price Levels by Locality](https://nso.gov.mt/statistical_insights/apartment-prices-per-square-metre-a-locality-perspective/) está sujeta a la atribución y declaración de modificaciones anteriores.
 
 ### 2.2 Autoridad de Vivienda (Housing Authority) y registro de arrendamientos
 
@@ -71,17 +71,17 @@ Además, los portales publican **precios pedidos**, no contratados, y en su mayo
 **El dato que el recomendador necesita —alquiler comercial por localidad— no existe en ninguna fuente abierta y redistribuible.** Existe en tres formas, y ninguna es la buena:
 
 - **comercial + alquiler + por localidad**, pero en informes privados con copyright y solo para dos de las siete zonas;
-- **por localidad + abierto**, pero residencial, de venta y declarado experimental por quien lo publica;
+- **por localidad + publicado y reutilizable bajo condiciones**, pero residencial, de venta y declarado experimental por quien lo publica;
 - **alquiler real + público**, pero residencial y sin desglose por localidad.
 
 De modo que el bloque 7 no se resuelve eligiendo fuente: se resuelve **eligiendo qué se está dispuesto a afirmar**. Hay tres caminos honestos y uno deshonesto.
 
 1. **No añadir el criterio.** Dejar escrito en la memoria que el coste es la dimensión que falta, por qué falta, y qué haría falta para tenerla. Cuesta nada y no miente.
-2. **Añadirlo como proxy declarado.** Usar el nivel de precio residencial por localidad del NSO —*si su licencia lo permite*— como **indicador del coste relativo de la zona**, diciendo en pantalla que es residencial, que es de venta, que es experimental y que **no es el alquiler de un local**. Es defendible si lo que se afirma es «esta zona es cara», no «aquí el local cuesta X».
+2. **Añadirlo como proxy declarado.** Usar el nivel de precio residencial por localidad del NSO como **indicador del coste relativo de la zona**, cumpliendo la atribución y declarando cualquier modificación. La pantalla debe decir que es residencial, que es de venta, que es experimental y que **no es el alquiler de un local**. Es defendible si lo que se afirma es «esta zona es cara», no «aquí el local cuesta X».
 3. **Citar los informes privados en la memoria sin versionar sus cifras**, como contexto para interpretar el proxy.
 4. ~~Raspar los portales y publicar medianas por zona.~~ Es el camino que el asesor sugirió y el que menos recomiendo: mezcla precios pedidos con contratados, es residencial, y además uno de los seis portales rechaza a los clientes que no son navegadores y otro advierte sobre la reserva de derechos del artículo 4 (§2.4).
 
-**Mi recomendación es la 2 combinada con la 3**, y condicionada a leer antes la licencia del NSO. Si esa licencia no permite redistribuir, la recomendación pasa a ser la 1.
+**Mi recomendación es la 2 combinada con la 3.** La reutilización está permitida bajo las condiciones de atribución y declaración indicadas arriba; que el indicador sea un precio residencial experimental de venta sigue siendo la limitación metodológica principal.
 
 ## 4. Si algún día se raspa, las reglas no cambian
 
@@ -101,7 +101,7 @@ Quedan escritas por si el camino 4 se reabre, no porque se vaya a tomar:
 
 ## 6. Lo que se construyó (pasos 3 a 5)
 
-Se tomó el camino 2 de §3, **sin resolver el bloqueo de la licencia**: como no se puede versionar, el dato es local. Sin él, el recomendador se comporta exactamente igual que antes.
+Se tomó el camino 2 de §3. La descarga se mantiene manual porque los términos del sitio prohíben el scraping automatizado sin consentimiento escrito. El artefacto generado permanece local por la configuración actual del proyecto, no porque los términos de reutilización prohíban redistribuir los datos. Sin él, el recomendador se comporta exactamente igual que antes.
 
 **Cómo activarlo**, en cada máquina:
 
